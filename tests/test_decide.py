@@ -4,13 +4,17 @@ fail loudly instead of being repaired into a plausible one.
 
     python3 tests/test_decide.py
 
-Stdlib only, no device: every case goes through `--response`, which feeds the
-model reply in directly. Nothing here is skippable.
+Stdlib only, no device: reply cases go through `--response`, which feeds the
+model reply in directly; network cases run against a stand-in listener on an
+ephemeral 127.0.0.1 port. Nothing here is skippable.
 """
+import http.server
 import json
 import os
 import subprocess
 import sys
+import tempfile
+import threading
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HELPER = os.path.join(REPO, "bin", "tiiny-decide.py")
@@ -158,6 +162,179 @@ try:
           all(s in text for s in ("choice", "scores", "reason", "JSON", "600")), text)
 except Exception as e:
     check("build_messages is importable and works", False, e)
+
+def run_bytes(data, extra=("--json",), response="-"):
+    r = subprocess.run([sys.executable, HELPER, "Which one?", *AB, *ROUTE, "--response", response, *extra],
+                       input=data, capture_output=True, timeout=30, env=ENV)
+    return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
+
+
+def one_line_refusal(intent, result, says):
+    """Exit 2 with ONE line on stderr: exit 1 would tell a script to retry the device."""
+    code, out, err = result
+    check(intent, code == 2 and not out and says in err and len(err.splitlines()) == 1
+          and "Traceback" not in err, (code, out[:200], err[-300:]))
+
+
+print("== every bad reply exits 2 with one line, never a traceback ==")
+surrogate = json.dumps(with_(reason="\ud800")).encode()
+one_line_refusal("a lone surrogate in the reason is a bad reply (--json)",
+                 run_bytes(surrogate), "surrogate")
+one_line_refusal("a lone surrogate in the reason is a bad reply (summary)",
+                 run_bytes(surrogate, extra=()), "surrogate")
+one_line_refusal("non-UTF-8 bytes on --response - are a bad reply",
+                 run_bytes(b"\xff"), "UTF-8")
+with tempfile.TemporaryDirectory() as tmp:
+    path = os.path.join(tmp, "reply")
+    with open(path, "wb") as f:
+        f.write(json.dumps(GOOD).encode().replace(b"cheaper", b"cheap\xff"))
+    one_line_refusal("non-UTF-8 bytes in a --response file are refused, not replaced",
+                     run_bytes(b"", response=path), "UTF-8")
+one_line_refusal("200000 nested brackets are a bad reply",
+                 run_bytes(b"[" * 200000), "not valid JSON")
+deep = "[" * 5000 + "]" * 5000
+one_line_refusal("a deeply nested choice is a bad reply, even while it is being named",
+                 run_bytes(('{"choice":%s}' % deep).encode()), "tiiny-decide:")
+one_line_refusal("a 5000-digit score is a bad reply",
+                 run_bytes(('{"choice":"A","scores":{"A":%s,"B":3},"reason":"r"}' % ("9" * 5000)).encode()),
+                 "not valid JSON")
+
+print("== duplicate keys are refused: last-one-wins is a silent repair ==")
+one_line_refusal("a second choice does not overwrite the first",
+                 run_bytes(b'{"choice":"B","choice":"A","scores":{"A":8,"B":3},"reason":"r"}'),
+                 "duplicate key")
+one_line_refusal("a second score cannot hide an out-of-range one",
+                 run_bytes(b'{"choice":"A","scores":{"A":99,"A":8,"B":3},"reason":"r"}'),
+                 "duplicate key")
+one_line_refusal("a duplicate key deep in an ignored field is refused too",
+                 run_bytes(b'{"choice":"A","scores":{"A":8,"B":3},"reason":"r","x":[{"k":1,"k":2}]}'),
+                 "duplicate key")
+
+print("== the summary cannot drive the terminal ==")
+hostile = with_(reason="\u001b[2Jwiped\u009b31m\u007f\rover")
+code, out, err = run(hostile)
+check("control characters in model text are replaced in the human summary",
+      code == 0 and "wiped" in out and not any(c in out for c in "\x1b\x9b\x7f\r"), (code, out, err))
+code, out, err = run(hostile, extra=("--json",))
+check("--json keeps the model text exact",
+      code == 0 and json.loads(out)["reason"] == hostile["reason"], (code, out, err))
+
+
+# --- the network call, against a stand-in listener ----------------------------
+
+def listener(status=200, body=b"", headers=()):
+    """A one-reply HTTP server on an ephemeral loopback port. Returns (url, hits, server)."""
+    hits = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def reply(self):
+            hits.append((self.command, self.path))
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            self.send_response(status)
+            for k, v in headers:
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)  # HTTP/1.0: closing the connection ends the body
+
+        do_GET = do_POST = reply
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{srv.server_address[1]}/v1/chat/completions", hits, srv
+
+
+# Load the helper, point its URL at the stand-in, then run it as the CLI would.
+SHIM = """
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("decide", sys.argv[1])
+d = importlib.util.module_from_spec(spec)
+sys.modules["decide"] = d
+spec.loader.exec_module(d)
+d.URL = sys.argv[2]
+sys.exit(d.main(sys.argv[3:]))
+"""
+NO_PROXY_VARS = {k: v for k, v in ENV.items() if not k.lower().endswith("_proxy")}
+
+
+def ask(url, env=NO_PROXY_VARS):
+    r = subprocess.run([sys.executable, "-c", SHIM, HELPER, url, "Which one?", *AB, *ROUTE, "--json"],
+                       capture_output=True, text=True, timeout=30, env=env)
+    return r.returncode, r.stdout, r.stderr
+
+
+def event(obj):
+    return b"data: " + json.dumps(obj).encode() + b"\n\n"
+
+
+def piece(text, finish=None):
+    return event({"choices": [{"delta": {"content": text}, "finish_reason": finish}]})
+
+
+def served(**kw):
+    url, hits, srv = listener(**kw)
+    try:
+        return ask(url), hits
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def device_error(intent, result, says):
+    code, out, err = result
+    check(intent, code == 1 and not out and "device error" in err and says in err
+          and "Traceback" not in err, (code, out, err))
+
+
+print("== the device call ==")
+text = json.dumps(GOOD)
+DONE = b"data: [DONE]\n\n"
+(code, out, err), hits = served(body=piece(text[:10]) + piece(text[10:], "stop") + DONE)
+check("a normal stream is joined into one record",
+      code == 0 and json.loads(out)["model_raw"] == text and len(hits) == 1, (code, out, err))
+(code, out, err), _ = served(body=piece(text, "stop"))
+check("a finish_reason is enough to call the stream complete", code == 0, (code, err))
+(code, out, err), _ = served(body=piece(text) + DONE)
+check("[DONE] is enough to call the stream complete", code == 0, (code, err))
+result, _ = served(body=piece(text[:10]))
+device_error("a truncated stream is a device error, not a bad reply", result, "ended early")
+result, _ = served(body=piece(text))
+device_error("a truncated stream is refused even when the text so far parses", result, "ended early")
+oops = event({"error": {"message": "NPU fell over"}})
+result, _ = served(body=piece(text[:10]) + oops + DONE)
+device_error("an error event after partial text is a device error with the device's message",
+             result, "NPU fell over")
+result, _ = served(body=oops)
+device_error("an error event alone keeps the device's message", result, "NPU fell over")
+result, _ = served(body=b'event: error\ndata: model not loaded\n\n')
+device_error("a named SSE error event keeps its plain-text message", result, "model not loaded")
+result, _ = served(body=piece(text[:10], "length") + DONE)
+device_error("a reply cut off at the token limit is a device error", result, "--smart")
+result, _ = served(status=500)
+device_error("HTTP 500 is a device error", result, "500")
+(code, out, err), _ = served(
+    body=piece('{"choice":"A","scores":{"A":8,"B":3},"reason":"\ud800"}', "stop"))
+check("a literal lone surrogate streamed by the device is a bad reply",
+      code == 2 and not out and "surrogate" in err and "Traceback" not in err, (code, out, err[-300:]))
+
+target, target_hits, target_srv = listener(body=piece(text, "stop") + DONE)
+result, hits = served(status=302, headers=(("Location", target.replace("127.0.0.1", "localhost")),))
+device_error("a redirect is refused", result, "302")
+check("the redirect target never sees the request or its Authorization header",
+      len(hits) == 1 and not target_hits, (hits, target_hits))
+target_srv.shutdown()
+target_srv.server_close()
+
+proxy, proxy_hits, proxy_srv = listener(status=502)
+url, hits, srv = listener(body=piece(text, "stop") + DONE)
+code, out, err = ask(url, {**NO_PROXY_VARS, "http_proxy": proxy.split("/v1")[0]})
+check("http_proxy is ignored, so the question does not leave the machine",
+      code == 0 and len(hits) == 1 and not proxy_hits, (code, err, hits, proxy_hits))
+for s in (proxy_srv, srv):
+    s.shutdown()
+    s.server_close()
 
 print(f"\n{passed + failed} cases: {passed} passed, {failed} failed, 0 skipped")
 sys.exit(1 if failed else 0)

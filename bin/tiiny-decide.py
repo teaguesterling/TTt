@@ -19,11 +19,21 @@ import dataclasses
 import json
 import os
 import re
+import reprlib
 import sys
 import urllib.request
 
 URL = "http://127.0.0.1:47600/v1/chat/completions"
 REASON_MAX = 600
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None  # urllib then raises HTTPError for the 3xx
+
+
+# No proxy and no redirect: the question and the header go to URL and nowhere else.
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
 
 
 class DecisionError(ValueError):
@@ -70,6 +80,21 @@ def build_messages(question, options, criteria=()):
     return [{"role": "system", "content": system}, {"role": "user", "content": user}]
 
 
+def unique_keys(pairs):
+    # json.loads keeps the last of two equal keys, which would repair the reply silently.
+    d = {}
+    for key, value in pairs:
+        if key in d:
+            raise DecisionError(f"the reply has a duplicate key {reprlib.repr(key)}")
+        d[key] = value
+    return d
+
+
+def printable(text):
+    """Replace control characters, so model or device text cannot drive the terminal."""
+    return re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", text)
+
+
 def parse_response(text, options, question="", criteria=(), route=""):
     check_options(options)
     body = text.strip()
@@ -79,33 +104,42 @@ def parse_response(text, options, question="", criteria=(), route=""):
     if fenced:
         body = fenced.group(1)
     try:
-        d = json.loads(body)
-    except json.JSONDecodeError as e:
+        d = json.loads(body, object_pairs_hook=unique_keys)
+    except DecisionError:
+        raise
+    except (ValueError, RecursionError) as e:  # bad syntax, a huge integer, deep nesting
         raise DecisionError(f"the reply is not valid JSON ({e}): {text[:200]!r}") from None
     if not isinstance(d, dict):
         raise DecisionError(f"the reply is not a JSON object: {text[:200]!r}")
 
     choice = d.get("choice")
     if choice not in options:
-        raise DecisionError(f"choice {choice!r} is not one of the options {options!r}")
+        # reprlib, not repr: it bounds the depth and length of whatever the model sent.
+        raise DecisionError(f"choice {reprlib.repr(choice)} is not one of the options {options!r}")
     scores = d.get("scores")
     if not isinstance(scores, dict):
-        raise DecisionError(f"scores must be an object of option -> score, got {scores!r}")
+        raise DecisionError(
+            f"scores must be an object of option -> score, got {reprlib.repr(scores)}")
     missing = [o for o in options if o not in scores]
     if missing:
         raise DecisionError(f"scores are missing for {missing!r}")
     unknown = [k for k in scores if k not in options]
     if unknown:
-        raise DecisionError(f"scores name unknown options {unknown!r}")
+        raise DecisionError(f"scores name unknown options {reprlib.repr(unknown)}")
     for option, score in scores.items():
         # type(), not isinstance(): True is an int, and it is not a score.
         if type(score) is not int or not 0 <= score <= 10:
-            raise DecisionError(f"score for {option!r} must be an integer 0-10, got {score!r}")
+            raise DecisionError(
+                f"score for {option!r} must be an integer 0-10, got {reprlib.repr(score)}")
     reason = d.get("reason")
     if not isinstance(reason, str) or not reason.strip():
         raise DecisionError("reason is missing or empty")
     if len(reason) > REASON_MAX:
         raise DecisionError(f"reason is {len(reason)} characters; the limit is {REASON_MAX}")
+    try:
+        (text + reason).encode("utf-8")  # both are printed; a lone surrogate cannot be
+    except UnicodeEncodeError:
+        raise DecisionError("the reply holds a lone surrogate, which is not valid text") from None
 
     return DecisionRecord(question, list(options), list(criteria), choice,
                           {o: scores[o] for o in options}, reason, route, text)
@@ -120,18 +154,33 @@ def ask_device(messages, route, max_tokens):
     req = urllib.request.Request(
         URL, method="POST", data=json.dumps(body).encode(),
         headers={"Authorization": "Bearer local", "Content-Type": "application/json"})
-    parts, finish = [], None
+    parts, finish, done, error, event = [], None, False, None, ""
     try:
-        with urllib.request.urlopen(req, timeout=600) as resp:
+        with OPENER.open(req, timeout=600) as resp:
             for raw in resp:
                 line = raw.decode("utf-8", "replace").strip()
+                if not line:
+                    event = ""  # a blank line ends an SSE event
+                if line.startswith("event:"):
+                    event = line[6:].strip()
                 if not line.startswith("data:"):
                     continue
                 data = line[5:].strip()
                 if data == "[DONE]":
+                    done = True
                     break
                 try:
-                    chunk = json.loads(data)["choices"][0]
+                    payload = json.loads(data)
+                except (ValueError, RecursionError):
+                    payload = None
+                reported = payload.get("error") if isinstance(payload, dict) else None
+                if reported or event == "error":
+                    if isinstance(reported, dict):
+                        reported = reported.get("message") or reported
+                    error = str(reported or data)
+                    break
+                try:
+                    chunk = payload["choices"][0]
                 except Exception:
                     continue
                 piece = (chunk.get("delta") or {}).get("content")
@@ -141,9 +190,13 @@ def ask_device(messages, route, max_tokens):
     except Exception as e:
         raise DeviceError(f"{type(e).__name__}: {e}; retry "
                           "(first call after a model swap can 500)") from None
+    if error is not None:
+        raise DeviceError(f"the device reported: {printable(error)}")
     if finish == "length":
         raise DeviceError("the reply was cut off at the token limit; try --smart "
                           "(a larger limit) or a shorter question")
+    if not (finish or done):
+        raise DeviceError("the stream ended early (no finish_reason, no [DONE]); retry")
     if not parts:
         raise DeviceError("the device sent no text; retry")
     return "".join(parts)
@@ -151,10 +204,10 @@ def ask_device(messages, route, max_tokens):
 
 def summary(r):
     width = max(len(o) for o in r.options)
-    lines = [f"choice: {r.choice}", ""]
-    lines += [f"  {o:<{width}}  {r.scores[o]:>2}/10"
+    lines = [f"choice: {printable(r.choice)}", ""]
+    lines += [f"  {printable(o):<{width}}  {r.scores[o]:>2}/10"
               for o in sorted(r.options, key=lambda o: -r.scores[o])]
-    return "\n".join(lines + ["", f"reason: {r.reason}"])
+    return "\n".join(lines + ["", f"reason: {printable(r.reason)}"])
 
 
 def main(argv=None):
@@ -179,14 +232,19 @@ def main(argv=None):
         if not a.question.strip():
             raise DecisionError("the question is empty")
         check_options(a.option)  # before the device call, not after it
-        if a.response == "-":
-            reply = sys.stdin.read()
-        elif a.response:
+        if a.response:
             try:
-                with open(a.response, encoding="utf-8", errors="replace") as f:
-                    reply = f.read()
+                if a.response == "-":
+                    # Strict: some locales would smuggle bad bytes through as surrogates.
+                    sys.stdin.reconfigure(encoding="utf-8", errors="strict")
+                    reply = sys.stdin.read()
+                else:
+                    with open(a.response, encoding="utf-8") as f:
+                        reply = f.read()
             except OSError as e:
                 raise DecisionError(f"cannot read --response file: {e}") from None
+            except UnicodeDecodeError as e:
+                raise DecisionError(f"the --response reply is not valid UTF-8: {e}") from None
         else:
             print(f"deciding on {route}…", file=sys.stderr)
             reply = ask_device(build_messages(a.question, a.option, a.criteria), route, max_tokens)
