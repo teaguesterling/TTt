@@ -25,6 +25,8 @@ resolves, so a host with the `*.tiiny` bridge behaves exactly as before.
 """
 import json
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -46,6 +48,16 @@ with tempfile.TemporaryDirectory() as home:
     env["TIINY_AUTH_HOST"] = "no-bridge.invalid"
     for k in ("TIINY_IP", "TIINY_AUTH_KEY", "TIINY_MGMT"):
         env.pop(k, None)
+
+    # `ttt` also probes the local woollama router with curl. A test must not
+    # touch that port on the machine running it, so a stub curl fails those URLs
+    # (as curl does when nothing listens) and passes every other call through.
+    stub = os.path.join(home, "curl")
+    with open(stub, "w") as f:
+        f.write('#!/bin/sh\nfor a in "$@"; do case "$a" in *127.0.0.1:47600*) exit 7;; esac; done\n'
+                'exec %s "$@"\n' % shlex.quote(shutil.which("curl")))
+    os.chmod(stub, 0o755)
+    env["PATH"] = home + os.pathsep + env["PATH"]
 
     p = subprocess.run([TTT, "doctor"], capture_output=True, text=True, env=env, timeout=180)
     out = p.stdout + p.stderr
