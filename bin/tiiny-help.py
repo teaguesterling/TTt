@@ -68,10 +68,11 @@ HELP = {
     "do": (["ttt do TEXT"],
            'A sandboxed file task, run by lackpy. Phrase it as "return X". Needs lackpy.', [
                ("--path DIR", "Work in DIR.")]),
-    "image": (["ttt image TEXT"], "Make a picture from a description.", [
+    "image": (["ttt image TEXT"], "Make a picture from a description. Needs the vendor "
+                                  "tiiny CLI.", [
         ("--transparent", "Transparent background. Needs Pillow."),
         ("--px N", "An N by N pixel sprite. Needs Pillow."),
-        OUT]),
+        MODEL, OUT]),
     "ocr": (["ttt ocr IMAGE"], "Read the text in a picture. IMAGE can be - for stdin.", [
         ("--engine NAME", "tiiny (the device, default) or rapidocr (this computer's CPU; "
                           "needs rapidocr_onnxruntime)."),

@@ -8,7 +8,9 @@ cases at another checkout.
 """
 import os
 import socket
+import struct
 import sys
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # `python3 -I` drops the script's directory
@@ -188,9 +190,72 @@ def b_load():
           r[0] == 0 and h.vendor_argv()[-1] == CHAT2, (r, h.vendor_argv()))
 
 
+def png(w, h):
+    """A solid green PNG, by hand: the stub vendor CLI's picture."""
+    def chunk(tag, data):
+        return (struct.pack(">I", len(data)) + tag + data
+                + struct.pack(">I", zlib.crc32(tag + data)))
+    rows = (b"\x00" + b"\x14\xc8\x14" * w) * h
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def vendor_painter(h, mode="ok"):
+    """A `tiiny` whose `run image` writes a picture to -o, or fails to."""
+    src = os.path.join(h.root, "painted.png")
+    with open(src, "wb") as f:
+        f.write(png(64, 64))
+    os.rename(os.path.join(h.bin, "tiiny"), os.path.join(h.bin, "tiiny.base"))
+    body = {"ok": 'cp %s "$out"' % src, "fail": 'echo "HTTP 500 from the device" >&2; exit 1',
+            "silent": "exit 0"}[mode]
+    script(os.path.join(h.bin, "tiiny"), '''#!/bin/sh
+case " $* " in *" run image "*)
+  printf "%%s\\n" "$@" > %s
+  out=; prev=; for a in "$@"; do [ "$prev" = -o ] && out="$a"; prev="$a"; done
+  %s; exit 0;; esac
+exec %s "$@"
+''' % (h.tiiny_log, body, os.path.join(h.bin, "tiiny.base")))
+
+
+def c_image():
+    print("== C: `image` runs the vendor CLI with the image model this unit has ==")
+    h = Home()
+    dev = FakeDevice(running=[CHAT], installed=[CHAT, QIMG]).start()
+    h.unit("unit-a", dev)
+    vendor_painter(h)
+    out = os.path.join(h.root, "apple.png")
+    r = h.ttt("-C", "unit-a", "image", "a red apple", "--out", out)
+    argv = h.vendor_argv()
+    check("it writes the picture and prints its path",
+          r[0] == 0 and r[1].strip() == out and os.path.exists(out)
+          and open(out, "rb").read()[:4] == b"\x89PNG", r)
+    path = os.path.join(h.root, ".local/tiiny/unit-a.json")
+    check("…through `tiiny --config <unit> run image -m <installed model>`",
+          argv[:5] == ["--config", path, "run", "image", "-m"] and QIMG in argv, argv)
+    check("…after loading the model beside the chat model",
+          dev.running == [CHAT, QIMG] and not dev.paths("/stop"), dev.running)
+
+    r = h.ttt("-C", "unit-a", "image", "a red apple", "--px", "16", "--out", out)
+    size = struct.unpack(">II", open(out, "rb").read()[16:24]) if r[0] == 0 else None
+    check("--px is still applied to the vendor's picture", size == (16, 16), (r, size))
+    r = h.ttt("-C", "unit-a", "image", "a red apple", "--transparent", "--out", out)
+    kind = open(out, "rb").read()[25] if r[0] == 0 else None
+    check("--transparent still gives an RGBA picture", kind == 6, (r, kind))
+
+    for mode, what in (("fail", "the vendor fails"), ("silent", "the vendor writes no file")):
+        h2 = Home()
+        h2.unit("unit-a", dev)
+        vendor_painter(h2, mode)
+        old = h2.write("old.png", "an earlier picture")
+        r = h2.ttt("-C", "unit-a", "image", "a red apple", "--out", old)
+        check("when %s, ttt exits non-zero and leaves the old file alone" % what,
+              r[0] not in (0, 124) and open(old).read() == "an earlier picture"
+              and "Traceback" not in r[2], r)
+
+
 GROUPS = {f.__name__: f for f in (a_pending, a_ocr_default, a_not_installed, a_api, a_host_mgmt,
                                   a_dialog,
-                                  a_unreachable, b_aliases, b_load)}
+                                  a_unreachable, b_aliases, b_load, c_image)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:

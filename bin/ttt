@@ -534,38 +534,49 @@ PYEOF
     ;;
 
   image)
-    IMG_PROMPT="$(payload_text 'ttt image "<prompt>" | FILE | -   [--transparent] [--px N] [--out FILE]')"
+    IMG_PROMPT="$(payload_text 'ttt image "<prompt>" | FILE | -   [--transparent] [--px N] [--model ID] [--out FILE]')"
     ARGS=("$IMG_PROMPT")
-    IMG_MODEL="Tongyi-MAI/Z-Image-Turbo"
     OUT="${OUT_ARG:-./ttt-image-$(date +%H%M%S).png}"
     if [ "$TRANSPARENT" = 1 ] || [ -n "$PX_ARG" ]; then
       "$PY" -c 'import PIL' 2>/dev/null \
         || missing "Pillow for --transparent/--px" "install it: $PY -m pip install pillow"
     fi
+    IMG_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_IMAGE_MODEL:-image}}")" || exit 1
     ensure_service_model "$IMG_MODEL" || exit 1
-    echo "generating 512x512 (~38s)…" >&2
-    PROMPT="${ARGS[0]}" TRANSPARENT="$TRANSPARENT" PX="$PX_ARG" OUT="$OUT" \
-      NEG="blurry, washed out, gradient background, shadow, deformed" tl - <<'PYEOF'
-import os,sys,base64, tiinylib as t
+    command -v tiiny >/dev/null || missing "the vendor tiiny CLI" "it renders the picture; put it on PATH"
+    echo "generating 512x512 with $IMG_MODEL (about 30s)…" >&2
+    PROMPT="${ARGS[0]}" TRANSPARENT="$TRANSPARENT" PX="$PX_ARG" OUT="$OUT" MODEL="$IMG_MODEL" \
+      tl - <<'PYEOF'
+import os,shutil,subprocess,sys,tempfile, tiinylib as t
 prompt=os.environ["PROMPT"]; transparent=os.environ.get("TRANSPARENT")=="1"; out=os.environ["OUT"]
+model=os.environ["MODEL"]
 # --transparent needs a keyable flat plate; add one if the prompt doesn't ask for a bg
 if transparent and "background" not in prompt.lower():
     prompt=prompt+", flat solid green screen background, no shadow"
-# device text-encoder caps ~77 tokens; overlong prompts return HTTP 500 (code 150004)
-if len(prompt)>260:
+# Z-Image's text encoder caps ~77 tokens; overlong prompts return HTTP 500 (code 150004)
+if "z-image" in model.lower() and len(prompt)>260:
     sys.stderr.write(f"warning: prompt is {len(prompt)} chars; the device may 500 over ~260. Trimming.\n")
     prompt=prompt[:260]
-body={"model":"Tongyi-MAI/Z-Image-Turbo","prompt":prompt,"n":1,"size":"512x512",
-      "response_format":"b64_json","negative_prompt":os.environ.get("NEG","")}
+
 def go():
-    try:
-        return t.resolve().infer_json("/v1/images/generations", body, timeout=240)
-    except t.DeviceError as e:
-        if e.kind!="http": raise
-        raise t.DeviceError(f"{e} (note: size is fixed at 512x512 and prompts must be short)",
-                            e.kind, e.status) from None
-d=t.run("image", go)
-open(out,"wb").write(base64.b64decode(d["data"][0]["b64_json"]))
+    # The vendor CLI renders: it is the path that has been seen to work. It
+    # writes into a temporary directory, so a failure never leaves a stale
+    # file looking like the result.
+    with tempfile.TemporaryDirectory() as tmp:
+        shot=os.path.join(tmp,"image.png")
+        argv=["tiiny",*t.vendor_flags(),"run","image","-m",model,"-p",prompt,"-o",shot]
+        try:
+            with t.resolve().lock():
+                code=subprocess.run(argv, stdout=sys.stderr, stdin=subprocess.DEVNULL,
+                                    timeout=300).returncode
+        except subprocess.TimeoutExpired:
+            raise t.DeviceError("`tiiny run image` did not finish in 300s", "timeout") from None
+        if code or not (os.path.isfile(shot) and os.path.getsize(shot)):
+            raise t.DeviceError("`tiiny run image` %s" % ("exited %d" % code if code
+                                else "exited 0 but wrote no picture"), "reply")
+        shutil.move(shot,out)
+
+t.run("image", go)
 if transparent:
     from PIL import Image, ImageFilter
     from collections import deque

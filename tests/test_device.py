@@ -68,6 +68,9 @@ class Home:
                '  [ -n "$k" ] || { echo "not logged in" >&2; exit 1; }\n'
                '  echo "Provider: tiiny"; echo "API Credentials: $k"; exit 0\n'
                'fi\n'
+               'case " $* " in *" run image "*)\n'
+               '  prev=; for a in "$@"; do [ "$prev" = -o ] && printf PNGfake > "$a"; prev="$a"; done;;\n'
+               'esac\n'
                'printf "%%s\\n" "$@" > %s\necho stub-tiiny\n'
                'if [ -f %s ]; then exit $(cat %s); fi\n'
                % tuple(map(shlex.quote, (self.tiiny_log, self.root + "/tiiny.exit",
