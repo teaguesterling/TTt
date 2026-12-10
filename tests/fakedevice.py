@@ -151,9 +151,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 {"model_id": m, "npu_usage": 10, "active_request_count": 0} for m in d.running],
                 "pending": waiting}})
         if path == "/api/v1/models/":
-            return self.send(200, [{"model_id": m, "type": t, "total_size": 2 ** 30,
+            return self.send(200, [{"model_id": m, "type": TYPES.get(m, ""),
+                                    "total_size": 2 ** 30,
                                     "status": "running" if m in d.running else "downloaded"}
-                                   for m, t in TYPES.items() if m in d.installed])
+                                   for m in d.installed])
         if path == "/api/v1/models/npu/status":
             return self.send(200, {"npu_total": 100, "npu_used": 40, "npu_available": 60})
         if path == "/api/v1/models/unload_all":

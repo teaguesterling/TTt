@@ -135,9 +135,62 @@ def a_unreachable():
               and ("cannot reach" in err[0] or "no route" in err[0]), r)
 
 
+T36 = "Qwen/Qwen3.6-35B-A3B-Turbo"
+GEMMA = "google/gemma-4-26B-A4B-it"
+QIMG = "abenzerps/Qwen-Image-2.1-Uncensored-Quantized"
+ROLES = ("fast", "smart", "coder", "embed", "rerank", "ocr", "image", "tts", "asr", "music")
+
+
+def table(text):
+    return {ln.split()[0]: ln.split(None, 1)[1].strip() for ln in text.splitlines()
+            if len(ln.split()) > 1}
+
+
+def b_aliases():
+    print("== B: roles resolve against what this device has installed ==")
+    h = Home()
+    dev = FakeDevice(running=[], installed=[CHAT2, T36, GEMMA, QIMG, "Qwen/Qwen3-Embedding-4b"]
+                     ).start()
+    env = h.legacy(dev)
+    r = h.ttt("models", "--aliases", env=env)
+    t = table(r[1])
+    check("`ttt models --aliases` lists every role", r[0] == 0 and set(ROLES) <= set(t), r)
+    check("the first installed preference wins, and the 30B family does not lead",
+          t.get("fast") == T36 and t.get("smart") == T36 and t.get("coder") == T36, t)
+    check("a role takes what is there when its first choice is not",
+          t.get("embed") == "Qwen/Qwen3-Embedding-4b" and t.get("image") == QIMG, t)
+    check("a role with nothing installed says so",
+          all(t.get(x) == "not installed" for x in ("tts", "asr", "rerank", "music")), t)
+
+    dev.installed[:] = [CHAT2]
+    t = table(h.ttt("models", "--aliases", env=env)[1])
+    check("with only a 30B installed, `fast` uses it", t.get("fast") == CHAT2, t)
+
+
+def b_load():
+    print("== B: `load` takes a role name ==")
+    h = Home()
+    dev = FakeDevice(running=[], installed=[CHAT2, T36]).start()
+    h.unit("unit-a", dev)
+    path = os.path.join(h.root, ".local/tiiny/unit-a.json")
+    r = h.ttt("-C", "unit-a", "load", "fast")
+    check("`ttt load fast` loads the first installed preference",
+          r[0] == 0 and h.vendor_argv() == ["--config", path, "load", "-y", T36],
+          (r, h.vendor_argv()))
+    os.remove(h.tiiny_log)
+    r = h.ttt("-C", "unit-a", "load", "tts", timeout=15)
+    check("a role with nothing installed fails, saying what to download",
+          r[0] not in (0, 124) and "no tts model" in r[2] and "unit-a" in r[2]
+          and "tiiny download Supertone/supertonic-3" in r[2] and not h.vendor_argv(), r)
+    h.write(".config/ttt/models", "fast = %s   # mine\n" % CHAT2)
+    r = h.ttt("-C", "unit-a", "load", "fast")
+    check("a line in ttt/models still wins over the built-in list",
+          r[0] == 0 and h.vendor_argv()[-1] == CHAT2, (r, h.vendor_argv()))
+
+
 GROUPS = {f.__name__: f for f in (a_pending, a_ocr_default, a_not_installed, a_api, a_host_mgmt,
                                   a_dialog,
-                                  a_unreachable)}
+                                  a_unreachable, b_aliases, b_load)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:

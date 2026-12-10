@@ -100,11 +100,13 @@ HELP = {
     "status": (["ttt status"], "Device health. " + VENDOR, [JSON]),
     "top": (["ttt top"], "NPU use and loaded models. " + VENDOR, [JSON]),
     "models": (["ttt models"], "The models loaded now. " + VENDOR, [
-        ("--all", "Every model downloaded to the device."), JSON]),
+        ("--all", "Every model downloaded to the device."),
+        ("--aliases", "What each role name means on this device."), JSON]),
     "load": (["ttt load NAME"],
-             "Load a model. NAME is a model ID or an alias: fast smart 35b small coder "
-             "tts asr music embed. Set your own aliases in ttt/models, in your config "
-             "directory. " + VENDOR, [JSON]),
+             "Load a model. NAME is a model ID or a role: fast smart coder embed rerank "
+             "ocr image tts asr music. A role means the best such model on the device "
+             "(see ttt models --aliases). Set your own aliases in ttt/models, in your "
+             "config directory. " + VENDOR, [JSON]),
     "unload": (["ttt unload NAME"], "Unload a model. NAME is a model ID or an alias. "
                + VENDOR, [("--all", "Unload every model."), JSON]),
     "unlock": (["ttt unlock"],

@@ -392,7 +392,7 @@ def vendor():
               % (" ".join(argv), " ".join(want)),
               r[0] == 0 and h.vendor_argv() == ["--config", path] + want and not a.requests
               and all(q["method"] == "GET" for q in b.requests), (r, h.vendor_argv()))
-        if argv[0] != "load":
+        if argv[0] not in ("load", "unload"):  # a role name is looked up on the device
             check("`ttt %s` sends no request of its own" % " ".join(argv), not b.requests,
                   b.requests)
         del b.requests[:]

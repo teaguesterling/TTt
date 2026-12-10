@@ -91,30 +91,11 @@ bearer() { printf 'Authorization: Bearer %s\n' "$KEY"; }
 # The resident chat model, or exit with the real reason there is none to use.
 require_model() { tl "$HERE/tiinylib.py" require-model "$1"; }
 
-# Model aliases: ~/.config/ttt/models, one `alias = model id` per line, with
-# the built-ins below as the fallback. Anything unrecognised is passed through
-# untouched, so a full model id always works.
-MODELS_CONF="${TTT_MODELS:-${XDG_CONFIG_HOME:-$HOME/.config}/ttt/models}"
-resolve_model() {
-  local a="$1" hit=""
-  if [ -f "$MODELS_CONF" ]; then
-    hit="$(sed -n "s/^[[:space:]]*${a}[[:space:]]*=[[:space:]]*//p" "$MODELS_CONF" | head -1)"
-    hit="${hit%%#*}"; hit="${hit%"${hit##*[![:space:]]}"}"
-  fi
-  if [ -n "$hit" ]; then printf '%s' "$hit"; return; fi
-  case "$a" in
-    fast|instruct)  printf 'Qwen/Qwen3-30B-A3B-Instruct';;
-    smart|thinking) printf 'Qwen/Qwen3-30B-A3B-Thinking';;
-    35b)            printf 'Qwen/Qwen3.6-35B-A3B';;
-    small)          printf 'Qwen/Qwen3-8B';;
-    coder)          printf 'Qwen/Qwen3-Coder-30B-A3B-Instruct';;
-    tts|voice)      printf 'Supertone/supertonic-3';;
-    asr|speech)     printf 'Qwen/Qwen3-ASR-1.7B';;
-    music)          printf 'tencent/SongGeneration-v2-large';;
-    embed)          printf 'Qwen/Qwen3-Embedding-0.6B';;
-    *)              printf '%s' "$a";;
-  esac
-}
+# Model names: a role (fast, smart, embed, tts…) resolves to the first model in
+# its preference list that the device has installed; the user's own lines in
+# ttt/models in the config directory (`alias = model id`) win; anything else is
+# passed through as a model id. The lists are in tiinylib.py.
+resolve_model() { tl "$HERE/tiinylib.py" resolve-model "$cmd" "$1"; }
 
 # Load a NON-chat model (TTS, ASR, embeddings, images) beside the resident chat
 # model. These cost a few percent of the NPU; this never stops anything.
@@ -310,11 +291,12 @@ if [ "$cmd" = decide ]; then exec "$PY" "$HERE/tiiny-decide.py" "$@"; fi
 # collect optional flags
 PATH_ARG="$PWD"; SMART=0; TRANSPARENT=0; OUT_ARG=""; PX_ARG=""; FILE_ARG=""; ALL=0; ENGINE_ARG=""; MODEL_ARG=""; STAMPS=0; ARGS=()
 ERRORS=0; N_ARG=""; POST_ARG=""; SESSION_ARG=""; VOICE_ARG=""; LANG_ARG=""; PLAY=0; SECS_ARG=""; DIALOG=0; TEXT_ARG=""; TEMPLATE_ARG=""; FULL=0; DRYRUN=0; ANSWER=0; ALLOWWHERE=0
-LIBRARIAN=0; TOPK_ARG=""; RAW=0; CHARS_ARG=""; CORPUS_ARG=""; CODE=0; PATH_SET=0; JSON=0
+LIBRARIAN=0; TOPK_ARG=""; RAW=0; CHARS_ARG=""; CORPUS_ARG=""; CODE=0; PATH_SET=0; JSON=0; ALIASES=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --dialog) DIALOG=1; shift;;
     --json) JSON=1; shift;;
+    --aliases) ALIASES=1; shift;;
     --librarian) LIBRARIAN=1; shift;;
     --topk) TOPK_ARG="$2"; shift 2;;
     --topk=*) TOPK_ARG="${1#*=}"; shift;;
@@ -835,6 +817,8 @@ PYEOF
 
   models)
     # --all: everything downloaded to the device; else what is loaded now.
+    # --aliases: what each role name means on this device.
+    if [ "$ALIASES" = 1 ]; then tl "$HERE/tiinylib.py" aliases; exit $?; fi
     if [ "$ALL" = 1 ]; then manage ls -d ${ARGS[@]+"${ARGS[@]}"}; fi
     manage ls -l ${ARGS[@]+"${ARGS[@]}"}
     ;;
@@ -842,10 +826,10 @@ PYEOF
   load)
     if [ -z "${ARGS[0]:-}" ]; then
       echo "usage: ttt load <alias|MODEL_ID>" >&2
-      echo "aliases: fast smart 35b small coder tts asr music embed (override in $MODELS_CONF)" >&2
+      echo "or a role: fast smart coder embed rerank ocr image tts asr music (see: ttt models --aliases)" >&2
       exit 2
     fi
-    MODEL="$(resolve_model "${ARGS[0]}")"
+    MODEL="$(resolve_model "${ARGS[0]}")" || exit 1
     tl "$HERE/tiinylib.py" require-installed load "$MODEL" || exit 1
     manage load -y "$MODEL"
     ;;
@@ -853,7 +837,7 @@ PYEOF
   unload)
     if [ "${ARGS[0]:-}" = "--all" ] || [ "$ALL" = 1 ]; then manage unload --all -y; fi
     if [ -z "${ARGS[0]:-}" ]; then echo "usage: ttt unload <alias|MODEL_ID> | --all" >&2; exit 2; fi
-    MODEL="$(resolve_model "${ARGS[0]}")"
+    MODEL="$(resolve_model "${ARGS[0]}")" || exit 1
     manage unload -y "$MODEL"
     ;;
 
@@ -901,7 +885,7 @@ PYEOF
     # than making the caller do it.
     SAY_TEXT="$(payload_text 'ttt say "<text>" | FILE | -   [--voice F1..F5|M1..M5] [--lang L] [--play] [--out FILE]')"
     if [ -z "$SAY_TEXT" ]; then echo "ttt say: nothing to speak" >&2; exit 1; fi
-    SAY_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_TTS_MODEL:-tts}}")"
+    SAY_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_TTS_MODEL:-tts}}")" || exit 1
     SAY_VOICE="${VOICE_ARG:-${TTT_VOICE:-F1}}"
     SAY_LANG="${LANG_ARG:-${TTT_SAY_LANG:-auto}}"
     SAY_OUT="${OUT_ARG:-}"
@@ -955,7 +939,7 @@ PYEOF
     # inside `config`; a top-level key is rejected as an extra input.
     MUS_TEXT="$(payload_text 'ttt music "<description>" | FILE | -   [--seconds N] [--full] [--play] [--out FILE]')"
     if [ -z "$MUS_TEXT" ]; then echo "ttt music: nothing to generate from" >&2; exit 1; fi
-    MUS_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_MUSIC_MODEL:-music}}")"
+    MUS_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_MUSIC_MODEL:-music}}")" || exit 1
     MUS_SECS="${SECS_ARG:-10}"
     MUS_OUT="${OUT_ARG:-}"
     if [ -z "$MUS_OUT" ]; then MUS_OUT="$(mktemp -t ttt-music-XXXXXX.wav)"; TMP_MUS=1; else TMP_MUS=0; fi
