@@ -65,7 +65,7 @@ ttt ocr    <image> [--engine tiiny|rapidocr] [--model ID] [--out F]  image → t
 ttt asr    <audio> [--model ID] [--out F]        speech → text (~6x real time)
 ttt say    "<text>" [--voice F1] [--lang L] [--play] [--out F]   text → speech
 ttt listen [--seconds N] [--out F]               microphone → text
-ttt music  "<description>" [--seconds N] [--full] [--play] [--out F]
+ttt music  "<description>" [--seconds N] [--full] [--play] [--out F] [--keep]
 ttt rerank "<query>" <candidate> … | --file F    order candidates by relevance
 ttt prompt ["<text>"] [--template FILE]          ask the device; text in, text out
 ttt dialog ["<text>"] [--template FILE]          the same, in a zenity window
@@ -152,9 +152,10 @@ Three things about this API are worth knowing before you poke at it directly:
   session it just minted. `resume` needs the session id *and* the config.
 
 Everything the model takes goes inside `config`; a top-level `generation_type`
-is rejected as an extra input. And because a render outlives the bridge's 60 s
-cap, `ttt music` talks to `:8800` directly and refuses up front — before loading
-anything — if it can't find a direct route.
+is rejected as an extra input. `ttt music` uses the unit's main port, and `:8800`
+only if that port answers 404. A long render can outlive the gateway's 60 s cap;
+try a shorter `--seconds` if you get HTTP 504. If the device unloads other models
+to fit the music model, `ttt` loads them again afterwards, unless `--keep`.
 
 **`rerank` uses the device's `/v1/rerank` when a reranker is installed.**
 Without one it asks the resident chat model to order the candidates: fine for a
@@ -199,13 +200,11 @@ and falls back to text rather than failing.
 whole chain together — microphone → selector → `duckeye -Q` retrieval →
 summary → speech — as five pipes and nothing else.
 
-**`logs` finds its own route.** The log API answers only on the device's own
-`:8800` and 404s through the gateway, unlike the rest of the model API — so
-`ttt logs` probes for a direct route instead of asking you for one: it tries
-`TIINY_LOGS_BASE`, then the `:8800` of the device it resolved (`TIINY_IP`, or
-the address in the vendor CLI's config), then the proxy, and uses the first that
-actually answers. It tries no fixed address, because the request carries your
-key; for the USB link, set `TIINY_LOGS_BASE`. If none answer it says
+**`logs` finds its own route.** It tries `TIINY_LOGS_BASE`, then the management
+API's port. If that answers 404, as some firmware does, it tries the `:8800` of
+the device it resolved (`TIINY_IP`, or the address in the vendor CLI's config).
+It uses the first that actually answers. It tries no fixed address, because the
+request carries your key; for the USB link, set `TIINY_LOGS_BASE`. If none answer it says
 so rather than returning an empty log, which is the failure this whole command
 exists to avoid.
 

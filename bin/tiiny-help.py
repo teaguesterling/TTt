@@ -108,7 +108,8 @@ HELP = {
     "music": (["ttt music TEXT"], "Make music from a description.", [
         ("--seconds N", "Length (default 10)."),
         ("--full", "A track three times as long, with --seconds of preview."),
-        MODEL, PLAY, OUT]),
+        MODEL, PLAY, OUT,
+        ("--keep", "Leave the music model loaded, and do not reload what it displaced.")]),
     "status": (["ttt status"], "Device health. " + VENDOR, [JSON]),
     "top": (["ttt top"], "NPU use and loaded models. " + VENDOR, [JSON]),
     "models": (["ttt models"], "The models loaded now. " + VENDOR, [

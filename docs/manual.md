@@ -535,6 +535,32 @@ ttt music: no music model on mytiiny: tencent/SongGeneration-v2-large is not ins
 
 `say --play` and `music --play` also need an audio player.
 
+### Making music
+
+Captured later, after the music model was installed. `music` loads the model if needed and talks to the unit's main port.
+
+````text
+$ ttt -C mytiiny music "slow piano, rainy evening" --seconds 5 --out piano.wav
+loading tencent/SongGeneration-v2-large on the device…
+generating 5s (about 40s of work)…
+5.0s, 48000 Hz, 2 channels, 960044 bytes
+wrote piano.wav
+````
+
+*exit 0 · 52.4 s*
+
+````text
+$ ffprobe -v error -show_entries format=duration:stream=codec_name,sample_rate,channels -of default=noprint_wrappers=1 piano.wav
+codec_name=pcm_s16le
+sample_rate=48000
+channels=2
+duration=5.000000
+````
+
+*exit 0 · 0.1 s*
+
+The model fitted beside the chat model, so it stayed loaded; `ttt unload` frees it. When it does not fit, the device unloads other models, and `ttt` loads them again after the render unless you pass `--keep` (not captured here: tested on a fake device only).
+
 ## The device
 
 `status` is the vendor's health view.

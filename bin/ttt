@@ -991,69 +991,80 @@ PYEOF
     # So: preview first (fast, gives you something to hear), then --full
     # resumes THAT session to the full length. Everything the model takes goes
     # inside `config`; a top-level key is rejected as an extra input.
-    MUS_TEXT="$(payload_text 'ttt music "<description>" | FILE | -   [--seconds N] [--full] [--play] [--out FILE]')"
+    MUS_TEXT="$(payload_text 'ttt music "<description>" | FILE | -   [--seconds N] [--full] [--play] [--out FILE] [--keep]')"
     if [ -z "$MUS_TEXT" ]; then echo "ttt music: nothing to generate from" >&2; exit 1; fi
     MUS_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_MUSIC_MODEL:-music}}")" || exit 1
     MUS_SECS="${SECS_ARG:-10}"
     MUS_OUT="${OUT_ARG:-}"
     if [ -z "$MUS_OUT" ]; then MUS_OUT="$(mktemp -t ttt-music-XXXXXX.wav)"; TMP_MUS=1; else TMP_MUS=0; fi
-    # Resolve the route BEFORE loading anything: generation outlives the
-    # bridge's 60s response-header cap (networking.md), so this must talk to the
-    # model service DIRECTLY on :8800 — the same constraint `ttt logs` has. If
-    # there's no such route, say so while the NPU is still untouched rather than
-    # loading a 28% model and then refusing to use it.
-    MUS_BASE="$TL_PORT8800"
-    case "$MUS_BASE" in
-      *:8800) ;;
-      *) echo "ttt music: no direct route to the device — a render takes minutes and the" >&2
-         echo "       gateway cuts every request at 60s. Select a device, or set TIINY_IP." >&2
-         exit 1;;
-    esac
-    ensure_service_model "$MUS_MODEL" || exit 1
-    echo "generating ${MUS_SECS}s (about $((MUS_SECS * 8))s of work)…" >&2
     MUS_TEXT="$MUS_TEXT" MUS_MODEL="$MUS_MODEL" MUS_SECS="$MUS_SECS" MUS_OUT="$MUS_OUT" \
-    MUS_FULL="$FULL" MUS_BASE="$MUS_BASE" tl - <<'PYEOF'
+    MUS_FULL="$FULL" KEEP="$KEEP" tl - <<'PYEOF'
 import base64, os, sys, tiinylib as t
 
-base = os.environ["MUS_BASE"]
 model, secs = os.environ["MUS_MODEL"], float(os.environ["MUS_SECS"])
 full = os.environ.get("MUS_FULL") == "1"
+out = os.environ["MUS_OUT"]
 cfg = {"caption": os.environ["MUS_TEXT"], "generation_type": "bgm",
        "seconds_total": secs * 3 if full else secs, "preview_seconds": secs}
 
-device = t.run("music", t.resolve)
+def render(d):
+    base = d.base
 
-def post(path, body, timeout=1800):
+    def post(path, body):
+        try:
+            return d.fetch_json(base + path, body, timeout=1800)
+        except t.DeviceError as e:
+            if e.status != 504:
+                raise
+            raise t.DeviceError("HTTP 504 from %s: the gateway cut a long render; try a "
+                                "shorter --seconds" % base, e.kind, e.status) from None
+
+    ask = {"model": model, "config": cfg}
     try:
-        with device.lock():
-            return device.fetch_json(base + path, body, timeout=timeout)
+        r = post("/v1/music/generate/preview", ask)
     except t.DeviceError as e:
-        if e.status == 504:
-            sys.exit("ttt music: HTTP 504 from %s — a render takes minutes, so this is usually "
-                     "a proxy cutting the request short. Use a direct :8800 route." % base)
-        sys.exit("ttt music: %s" % e)
+        # Some firmware serves music only on the model service's own port.
+        if (e.kind, e.status) != ("http", 404) or not d.direct_8800:
+            raise
+        base = d.direct_8800
+        r = post("/v1/music/generate/preview", ask)
+    if r.get("error"):
+        raise t.DeviceError(str(r["error"]), "reply")
+    sid = r.get("session_id")
+    if full and sid:
+        # resume needs BOTH the session and the config; with only the session it
+        # answers "config.lyrics, config.caption, config.instruction, or prompt
+        # field is required".
+        print("preview done (%.0fs); resuming to full length…" % (r.get("duration") or 0),
+              file=sys.stderr, flush=True)
+        longer = post("/v1/music/generate/resume", dict(ask, session_id=sid))
+        if not longer.get("error") and longer.get("audio_data"):
+            r = longer
+    if not r.get("audio_data"):
+        raise t.DeviceError("the device returned no audio", "reply")
+    return r
 
-d = post("/v1/music/generate/preview", {"model": model, "config": cfg})
-if d.get("error"):
-    sys.exit("ttt music: %s" % d["error"])
-sid = d.get("session_id")
+def go():
+    d = t.resolve()
+    written = False
+    try:
+        # One lock over load, render and restore, as for `image`.
+        with d.lock(), d.borrowed(model, keep=os.environ["KEEP"] == "1"):
+            print("generating %gs (about %gs of work)…" % (secs, secs * 8),
+                  file=sys.stderr, flush=True)
+            r = render(d)
+            raw = base64.b64decode(r["audio_data"])
+            with open(out, "wb") as f:
+                f.write(raw)
+            written = True
+            print("%.1fs, %s Hz, %s channels, %d bytes" % (r.get("duration") or 0,
+                  r.get("sample_rate"), r.get("channels"), len(raw)), file=sys.stderr, flush=True)
+    except t.DeviceError as e:
+        if not written:
+            raise
+        raise t.DeviceError("the audio was written to %s, but ttt %s" % (out, e), e.kind) from None
 
-if full and sid:
-    # resume needs BOTH the session and the config; with only the session it
-    # answers "config.lyrics, config.caption, config.instruction, or prompt
-    # field is required".
-    print("preview done (%.0fs); resuming to full length…" % (d.get("duration") or 0), file=sys.stderr)
-    r = post("/v1/music/generate/resume", {"model": model, "session_id": sid, "config": cfg})
-    if not r.get("error") and r.get("audio_data"):
-        d = r
-
-audio = d.get("audio_data")
-if not audio:
-    sys.exit("ttt music: the device returned no audio")
-raw = base64.b64decode(audio)
-open(os.environ["MUS_OUT"], "wb").write(raw)
-print("%.1fs, %s Hz, %s channels, %d bytes" % (d.get("duration") or 0, d.get("sample_rate"),
-                                               d.get("channels"), len(raw)), file=sys.stderr)
+t.run("music", go)
 PYEOF
     if [ "$PLAY" = 1 ]; then
       player=""
@@ -1266,32 +1277,31 @@ PYEOF
     # where the REAL error lives: a store download that reports only "download
     # failed" logs the HTTP status and URL it actually got, and a 500 from an
     # inference route logs the traceback. Searchable by text, level and time.
-    # The log API answers ONLY on the device's own :8800 — it 404s through the
-    # p8800 vhost and through api.tiiny, unlike the rest of the model API. So
-    # find a direct route instead of making the caller supply one: TIINY_LOGS_BASE,
-    # then the resolved device's :8800, then the proxy (harmless, and right if a
-    # later firmware exposes it). The first 200 wins.
+    # The main port serves the log API on current firmware. Some firmware 404s it
+    # there (gateway and p8800 vhost alike) and answers only on the device's own
+    # :8800. So: TIINY_LOGS_BASE, then the management API's port, then :8800 if
+    # that one said 404. The first 200 wins.
     #
     # Deliberately side-effect free: pick-device-ip.sh would find the device for
     # us, but it REWRITES pcsvr's hosts file (and can trigger UDP discovery) as
     # part of doing so, which is not something reading a log should do.
     logs_base() {
-      local c code ip
-      local -a cands=()
-      if [ -n "${TIINY_LOGS_BASE:-}" ]; then cands+=("$TIINY_LOGS_BASE"); fi
-      # The selected device's own :8800 (or the address the vendor CLI records).
-      if [ -n "$TL_PORT8800" ]; then cands+=("$TL_PORT8800/api/v1"); fi
-      # The proxy answers fast (404 today, and correctly if a later firmware
-      # exposes this). No fixed address is tried: the key goes only to the
-      # resolved device. For the USB link, set TIINY_LOGS_BASE.
-      cands+=("$MGMT")
-      local refused=1
-      for c in "${cands[@]}"; do
-        code="$(curl -s -m 6 --connect-timeout 2 -o /dev/null -w '%{http_code}' "$c/model-logs/sessions" \
+      local c code="" refused=1
+      # No fixed address is tried: the key goes only to the resolved device.
+      # For the USB link, set TIINY_LOGS_BASE.
+      logs_code() {
+        code="$(curl -s -m 6 --connect-timeout 2 -o /dev/null -w '%{http_code}' "$1/model-logs/sessions" \
                 -H @<(bearer) 2>/dev/null || true)"
-        if [ "$code" = "200" ]; then printf '%s' "$c"; return 0; fi
         if [ "$code" = "401" ]; then refused=2; fi
+        [ "$code" = "200" ]
+      }
+      for c in ${TIINY_LOGS_BASE:+"$TIINY_LOGS_BASE"} "$MGMT"; do
+        if logs_code "$c"; then printf '%s' "$c"; return 0; fi
       done
+      # The selected device's own :8800 (or the address the vendor CLI records).
+      if [ "$code" = "404" ] && [ -n "$TL_PORT8800" ] && logs_code "$TL_PORT8800/api/v1"; then
+        printf '%s' "$TL_PORT8800/api/v1"; return 0
+      fi
       return "$refused"
     }
     LOGS="$(logs_base)" && rc=0 || rc=$?
@@ -1300,7 +1310,7 @@ PYEOF
       exit 1
     fi
     if [ -z "$LOGS" ]; then
-      echo "ttt logs: no route to the device's log API (it answers only on the device's own :8800; tried TIINY_LOGS_BASE, that port and ${MGMT})" >&2
+      echo "ttt logs: no route to the device's log API (tried TIINY_LOGS_BASE and ${MGMT}, and the device's :8800 if that answered 404)" >&2
       exit 1
     fi
     SID="${SESSION_ARG:-$(curl -s -m 15 "${LOGS}/model-logs/sessions" -H @<(bearer) 2>/dev/null \
@@ -1323,8 +1333,8 @@ print(run[0]['session_id'] if run else '')" 2>/dev/null)}"
     if [ -n "$TEXT_ARG" ]; then Q="$TEXT_ARG"
     elif [ "${ARGS[0]:-}" = "-" ]; then Q="$(cat)"
     elif [ -n "${ARGS[0]:-}" ]; then Q="${ARGS[0]}"; fi
-    # $LOGS, not $MGMT: the entries query has to go to the same direct route the
-    # session lookup used, or it 404s through the gateway and reads as "no
+    # $LOGS, not $MGMT: the entries query has to go to the same route the
+    # session lookup used, or it can 404 and reads as "no
     # matching entries" — an empty result that looks like an answer.
     URL="${LOGS}/model-logs/sessions/${SID}/entries?order=desc&limit=${N_ARG:-40}"
     if [ -n "$Q" ]; then URL="$URL&q=$("$PY" -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1]))" "$Q")"; fi
