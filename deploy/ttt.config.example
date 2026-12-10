@@ -21,11 +21,6 @@
 #TTT_OCR_MODEL=Qwen/Qwen3.6-35B-A3B-turbo
 
 # --- ask --librarian: answers from a tiibrarian corpus ------------------------
-# The corpus database. tiibrarian's built-in default is ~/corpus/<name>.duckdb,
-# which is almost certainly not where yours lives — set it here once rather than
-# passing --corpus every time. These are exported, so they reach the helper.
-#TIIBRARIAN_CORPUS=/path/to/survivorlibrary-testset.duckdb
-
 # The tiibrarian checkout (default ~/Projects/tiibrarian).
 #   https://github.com/teaguesterling/tiibrarian
 #TIIBRARIAN_HOME=/path/to/tiibrarian

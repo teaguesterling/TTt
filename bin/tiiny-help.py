@@ -68,10 +68,15 @@ HELP = {
                     ("--answer", "Answer from the command's output."),
                     ("--allow-where", "Let the command filter rows.")]),
     "do": (["ttt do TEXT"],
-           'A sandboxed file task, run by lackpy. Phrase it as "return X". Needs lackpy.', [
+           'A read-only file task, run by lackpy in a sandbox: it can read files and cannot '
+           'write them. Phrase it as "return X". Needs lackpy.', [
                ("--path DIR", "Work in DIR.")]),
-    "image": (["ttt image TEXT"], "Make a picture from a description. Needs the vendor "
-                                  "tiiny CLI.", [
+    "image": (["ttt image TEXT"],
+              "Make a picture from a description. If the image model does not fit beside "
+              "the chat model, the device unloads the chat model, and ttt loads it again "
+              "afterwards. Needs the vendor tiiny CLI, which uses the key in its vendor "
+              "config file: TIINY_AUTH_KEY does not reach it.", [
+        ("--keep", "Leave the image model loaded; do not reload the chat model."),
         ("--transparent", "Transparent background. Needs Pillow."),
         ("--px N", "An N by N pixel sprite. Needs Pillow."),
         MODEL, OUT]),

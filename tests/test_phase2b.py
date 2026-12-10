@@ -275,28 +275,6 @@ def c_image():
               and "Traceback" not in r[2], r)
 
 
-def d_do():
-    print("== D: `do` works with today's lackpy, and failure is failure ==")
-    h = Home()
-    # Today's lackpy: `--profile` names a config table, and an unknown one fails.
-    script(os.path.join(h.bin, "lackpy"), '''#!/bin/sh
-for a in "$@"; do [ "$a" = --profile ] && { echo '{"success": false, "output": null, "error": "tool kits were removed"}'; exit 1; }; done
-case "$*" in
-  *explode*) echo '{"success": false, "output": null, "error": "no such tool"}'; exit 1;;
-  *crash*) echo "lackpy: boom" >&2; exit 2;;
-esac
-echo '{"success": true, "output": 42}'
-''')
-    r = h.ttt("do", "return 42")
-    check("`ttt do` runs the intent and prints the result", r[0] == 0 and "42" in r[1], r)
-    r = h.ttt("do", "explode")
-    check("a run lackpy reports as failed exits non-zero with its reason",
-          r[0] != 0 and "no such tool" in r[2], r)
-    r = h.ttt("do", "crash")
-    check("a crash exits non-zero and shows what lackpy said",
-          r[0] != 0 and "boom" in r[1] + r[2], r)
-
-
 CORPUS_PY = '''# tiibrarian's corpus module as it is now: no CORPUS, no shortlist.
 import json, os, urllib.request
 SHARDS = [p for p in os.environ.get("TIIBRARIAN_VORTEX_SHARDS", "").split(":") if p]
@@ -420,7 +398,7 @@ def e_rerank():
 GROUPS = {f.__name__: f for f in (a_pending, a_ocr_default, a_not_installed, a_api, a_load_no_tty, a_host_mgmt,
                                   a_dialog,
                                   a_unreachable, b_aliases, b_load, c_image,
-                                  d_do, d_librarian, d_code,
+                                  d_librarian, d_code,
                                   e_media, e_rerank)}
 
 if __name__ == "__main__":

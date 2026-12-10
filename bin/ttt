@@ -224,7 +224,7 @@ Text and code
   decide Q      pick one option
   rerank Q C..  order by relevance
   duckeye TEXT  write a duckeye command
-  do TEXT       sandboxed file task
+  do TEXT       read-only file task
 
 Image, speech, music
   image TEXT    make a picture
@@ -289,7 +289,7 @@ if [ "$cmd" = tiiny ]; then tl "$HERE/tiinylib.py" tiiny "$@"; exit $?; fi
 if [ "$cmd" = decide ]; then exec "$PY" "$HERE/tiiny-decide.py" "$@"; fi
 
 # collect optional flags
-PATH_ARG="$PWD"; SMART=0; TRANSPARENT=0; OUT_ARG=""; PX_ARG=""; FILE_ARG=""; ALL=0; ENGINE_ARG=""; MODEL_ARG=""; STAMPS=0; ARGS=()
+PATH_ARG="$PWD"; SMART=0; TRANSPARENT=0; OUT_ARG=""; PX_ARG=""; FILE_ARG=""; ALL=0; ENGINE_ARG=""; MODEL_ARG=""; STAMPS=0; KEEP=0; ARGS=()
 ERRORS=0; N_ARG=""; POST_ARG=""; SESSION_ARG=""; VOICE_ARG=""; LANG_ARG=""; PLAY=0; SECS_ARG=""; DIALOG=0; TEXT_ARG=""; TEMPLATE_ARG=""; FULL=0; DRYRUN=0; ANSWER=0; ALLOWWHERE=0
 LIBRARIAN=0; TOPK_ARG=""; RAW=0; CHARS_ARG=""; CORPUS_ARG=""; CODE=0; PATH_SET=0; JSON=0; ALIASES=0
 while [ $# -gt 0 ]; do
@@ -332,6 +332,7 @@ while [ $# -gt 0 ]; do
     --code=*) CODE=1; PATH_ARG="${1#*=}"; PATH_SET=1; shift;;
     --smart) SMART=1; shift;;
     --transparent) TRANSPARENT=1; shift;;
+    --keep) KEEP=1; shift;;
     --out) OUT_ARG="$2"; shift 2;;
     --px) PX_ARG="$2"; shift 2;;
     --file) FILE_ARG="$2"; shift 2;;
@@ -416,8 +417,13 @@ case "$cmd" in
     ARGS=("$DO_INTENT")
     [ -x "$LACKPY" ] || missing "lackpy" "install it, or put it on PATH"
     # lackpy: sandboxed restricted-Python; returns the last EXPRESSION value.
+    # Read-only: the program comes from the intent (or a model), and --path
+    # defaults to where you stand. tiiny-do.py needs lackpy's own interpreter.
+    read -r LPY < "$LACKPY" || true
+    case "$LPY" in '#!'*python*) LPY="${LPY#\#!}";; *)
+      missing "a lackpy installed as a Python script" "$LACKPY is not one, so ttt cannot run it read-only";; esac
     errf="$(mktemp -t ttt-do-XXXXXX)"
-    rc=0; out="$("$LACKPY" --workspace "$PATH_ARG" -c "${ARGS[0]}" 2>"$errf")" || rc=$?
+    rc=0; out="$($LPY "$HERE/tiiny-do.py" "$PATH_ARG" "${ARGS[0]}" 2>"$errf")" || rc=$?
     err="$(cat "$errf")"; rm -f "$errf"
     # pretty-print the {success, output} envelope if it's JSON, else raw. A
     # failed run is a failed command, whichever way lackpy reports it.
@@ -541,7 +547,7 @@ PYEOF
     ;;
 
   image)
-    IMG_PROMPT="$(payload_text 'ttt image "<prompt>" | FILE | -   [--transparent] [--px N] [--model ID] [--out FILE]')"
+    IMG_PROMPT="$(payload_text 'ttt image "<prompt>" | FILE | -   [--transparent] [--px N] [--model ID] [--out FILE] [--keep]')"
     ARGS=("$IMG_PROMPT")
     OUT="${OUT_ARG:-./ttt-image-$(date +%H%M%S).png}"
     if [ "$TRANSPARENT" = 1 ] || [ -n "$PX_ARG" ]; then
@@ -549,10 +555,9 @@ PYEOF
         || missing "Pillow for --transparent/--px" "install it: $PY -m pip install pillow"
     fi
     IMG_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_IMAGE_MODEL:-image}}")" || exit 1
-    ensure_service_model "$IMG_MODEL" || exit 1
+    # Checked before loading: the load may unload your chat model.
     command -v tiiny >/dev/null || missing "the vendor tiiny CLI" "it renders the picture; put it on PATH"
-    echo "generating 512x512 with $IMG_MODEL (about 30s)…" >&2
-    PROMPT="${ARGS[0]}" TRANSPARENT="$TRANSPARENT" PX="$PX_ARG" OUT="$OUT" MODEL="$IMG_MODEL" \
+    PROMPT="${ARGS[0]}" TRANSPARENT="$TRANSPARENT" PX="$PX_ARG" OUT="$OUT" MODEL="$IMG_MODEL" KEEP="$KEEP" \
       tl - <<'PYEOF'
 import os,shutil,subprocess,sys,tempfile, tiinylib as t
 prompt=os.environ["PROMPT"]; transparent=os.environ.get("TRANSPARENT")=="1"; out=os.environ["OUT"]
@@ -573,15 +578,21 @@ def go():
         shot=os.path.join(tmp,"image.png")
         argv=["tiiny",*t.vendor_flags(),"run","image","-m",model,"-p",prompt,"-o",shot]
         try:
-            with t.resolve().lock():
+            d=t.resolve()
+            # One lock over load, render and restore: no request of ours lands
+            # while the chat model is out.
+            with d.lock(), d.borrowed(model, keep=os.environ["KEEP"]=="1"):
+                print("generating 512x512 with %s (about 30s)…" % model, file=sys.stderr, flush=True)
                 code=subprocess.run(argv, stdout=sys.stderr, stdin=subprocess.DEVNULL,
                                     timeout=300).returncode
+                if not code and os.path.isfile(shot) and os.path.getsize(shot):
+                    shutil.move(shot,out)
+                    shot=out
         except subprocess.TimeoutExpired:
             raise t.DeviceError("`tiiny run image` did not finish in 300s", "timeout") from None
-        if code or not (os.path.isfile(shot) and os.path.getsize(shot)):
+        if code or shot!=out:
             raise t.DeviceError("`tiiny run image` %s" % ("exited %d" % code if code
                                 else "exited 0 but wrote no picture"), "reply")
-        shutil.move(shot,out)
 
 t.run("image", go)
 if transparent:
@@ -1090,10 +1101,14 @@ if not cands:
 def reranker():
     d = t.resolve()
     named = os.environ["RERANK_MODEL"]
-    model = d.resolve_model(named) if named else d.pick("rerank", d.installed())
-    return d, model
+    if named:
+        return d, d.resolve_model(named), ""
+    try:
+        return d, d.pick("rerank", d.installed()), ""
+    except t.DeviceError as e:  # the prompt path needs inference only
+        return d, "", str(e)
 
-d, model = t.run("rerank", reranker)
+d, model, unlisted = t.run("rerank", reranker)
 if model:
     def ranked():
         d.ensure_service_model(model)
@@ -1121,8 +1136,9 @@ prompt = ("Rank these candidates by how well they answer the query.\n"
 
 def go():
     chat_model = d.require_chat_model()
-    print("ttt rerank: no reranker installed; ranking with a prompt to %s" % chat_model,
-          file=sys.stderr)
+    why = ("could not list the installed models (%s), so no reranker" % unlisted
+           if unlisted else "no reranker installed")
+    print("ttt rerank: %s; ranking with a prompt to %s" % (why, chat_model), file=sys.stderr)
     # Thinking off: with 64 tokens a reasoning model spends the lot in
     # reasoning_content and returns content="" — which parses to no digits and
     # silently leaves the candidates in their ORIGINAL order. A rerank that
