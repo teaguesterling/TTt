@@ -24,6 +24,9 @@
 #   WD_DRY_RUN=1 ./tiiny-embedder-watchdog.sh   # detect + log, never mutate
 #
 set -uo pipefail
+# python3 imports nothing from cwd. This file is installed on its own, so it does
+# not source pysafe.sh; -I below does the same on a Python older than 3.11.
+export PYTHONSAFEPATH=1
 
 # ---------------------------------------------------------------------------
 # Configuration (all env-overridable; see .env.example)
@@ -109,7 +112,7 @@ running_models() {
     printf '%s' "$body" | jq -r '.running[]? // empty' 2>/dev/null && return 0
   fi
   if command -v python3 >/dev/null 2>&1; then
-    printf '%s' "$body" | python3 -c 'import json,sys
+    printf '%s' "$body" | python3 -I -c 'import json,sys
 try:
     d=json.load(sys.stdin)
 except Exception:

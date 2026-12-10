@@ -24,6 +24,7 @@ NATIVE="$NB/run-tiinyos-linux.sh"
 
 # Prefer a sibling copy, fall back to TIINY_HOME.
 pick_file(){ for c in "$SELF/$1" "$SELF/../bin/$1" "$HERE/$1"; do [ -f "$c" ] && { printf '%s' "$c"; return; }; done; printf '%s' "$HERE/$1"; }
+. "$(pick_file pysafe.sh)" || exit 3  # python3 imports nothing from cwd
 PCSVR_WINEPREFIX="$HOME/.local/share/wineprefixes/tiinyos-new"
 
 # --- device DNS: WiFi/LAN is the DEFAULT; USB bridge is only the fallback ---

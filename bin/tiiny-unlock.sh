@@ -22,6 +22,7 @@
 # Which device: the same lookup `ttt` uses, so the address and the key always
 # belong together. TIINY_IP, TIINY_HOST and TIINY_AUTH_KEY work as for `ttt`.
 set -uo pipefail
+. "$(dirname "$(readlink -f "$0")")/pysafe.sh" || exit 3  # imports nothing from cwd
 
 HERE="$(dirname "$(readlink -f "$0")")"
 # A selected device must supply address and key together: that is `ttt unlock`.

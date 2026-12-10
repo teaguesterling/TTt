@@ -14,6 +14,7 @@
 # Idempotent: re-running verifies and repairs rather than starting over. Pass
 # --force to rebuild the Electron runtime from scratch.
 set -euo pipefail
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/pysafe.sh" || exit 3  # imports nothing from cwd
 
 ELECTRON_VER="${ELECTRON_VER:-37.4.0}"     # MUST match the app's own Electron
 SHARP_VER="${SHARP_VER:-0.34.5}"           # the app's pin, NOT npm latest

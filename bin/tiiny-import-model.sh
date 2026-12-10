@@ -28,6 +28,7 @@
 #
 # Env: TIINY_KEY overrides the auth key; TIINY_MAXTOK sets test max_tokens (default 2000).
 set -uo pipefail
+. "$(dirname "$(readlink -f "$0")")/pysafe.sh" || exit 3  # imports nothing from cwd
 
 # ---- args -------------------------------------------------------------------
 HF_URL="${1:-}"; shift || true

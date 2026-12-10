@@ -99,9 +99,16 @@ own lackpy profile says.
 model. For anything else, the model on your device writes the program: the unit
 that `-C`, `--device` or your vendor default selects, its loaded chat model, and
 its key. The key goes to that unit only: not from `OPENAI_API_KEY`, and not
-through a proxy. `do` loads and unloads nothing. An inference provider in your
-`~/.lackpy/config.toml` wins over the device. One limit: lackpy cannot connect to
-an IPv6 address with a zone (`fe80::…%eth0`); give such a unit an IPv4 address.
+through a proxy. The request, with your intent, goes to the unit over plain HTTP.
+`do` loads and unloads nothing. A provider with `plugin = "woollama"` or
+`plugin = "cascade"` in your `~/.lackpy/config.toml` wins over the device. lackpy
+no longer loads other kinds (`ollama`, `anthropic`), so the device is used then.
+One limit: lackpy cannot connect to an IPv6 address with a zone
+(`fe80::…%eth0`); give such a unit an IPv4 address.
+
+When the program ends by assigning one name (`result = …`) instead of returning a
+value, `do` shows that name's value. It runs the program a second time to get it,
+which is safe because the program cannot write.
 
 `do` ignores a `.lackpy/` folder in the target directory, because that file can
 start commands and choose where your API key is sent. Put your model provider,
