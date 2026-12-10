@@ -69,8 +69,10 @@ HELP = {
                     ("--allow-where", "Let the command filter rows.")]),
     "do": (["ttt do TEXT"],
            'A read-only file task, run by lackpy in a sandbox: it can read files and cannot '
-           'write them. It ignores a .lackpy/ folder in the directory it reads; configure it '
-           'in ~/.lackpy/config.toml. Phrase it as "return X". Needs lackpy.', [
+           'write them. Phrase it as "return X". When no template or rule fits, the model on '
+           'your device writes the program (-C picks the device). An inference provider in '
+           '~/.lackpy/config.toml wins over it. It ignores a .lackpy/ folder in the '
+           'directory it reads. Needs lackpy.', [
                ("--path DIR", "Work in DIR.")]),
     "image": (["ttt image TEXT"],
               "Make a picture from a description. If the image model does not fit beside "

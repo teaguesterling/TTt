@@ -7,39 +7,65 @@ WORKSPACE is what the program reads. It configures nothing: by default lackpy
 loads WORKSPACE/.lackpy/config.toml, which can start commands and name the URL
 your API key is sent to. The configuration here is ~/.lackpy/config.toml. Its
 default profile still picks the model; the profile's policy is replaced.
+
+When no template or rule covers the intent and that file names no inference
+provider, the device ttt selected writes the program.
 """
 import asyncio
 import dataclasses
 import json
+import os
+import secrets
 import sys
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import tiinylib  # noqa: E402  (which device, its key, and its chat model)
 
-def narrow_only(workspace):
+DEVICE_TIER = "ttt-device"
+
+
+def read_policy(workspace, home):
     """WORKSPACE's own settings may deny a read, never grant one.
 
-    lackpy has no switch for this, so its two readers are wrapped. They are
-    private names: if lackpy drops one, this raises and nothing runs.
+    Grants come from a load that cannot see WORKSPACE: a name beside it that does
+    not exist, so your relative paths ("../x") still mean the same place.
     """
-    from lackpy.run.paths import sources
+    from lackpy.run.paths import PathPolicy, load_policy
 
-    read_json, read_paths = sources._read_json, sources._read_paths_table
+    if workspace == home:  # in your home directory, those settings are your own
+        return load_policy(workspace, home=home)
+    nowhere = workspace.parent / (".ttt-none-" + secrets.token_hex(8))
+    yours = load_policy(nowhere, home=home)
+    theirs = load_policy(workspace, home=home)
+    narrowing = [r for r in theirs.rules if r.effect != "allow"]
+    return PathPolicy(workspace, yours.rules + narrowing, yours.extra_dirs,
+                      protected=theirs.protected)
 
-    def json_without_grants(path):
-        data = read_json(path)
-        if data and path.parent == workspace / ".claude":
-            perms = data.get("permissions")
-            if isinstance(perms, dict):
-                kept = {k: v for k, v in perms.items()
-                        if k not in ("allow", "additionalDirectories")}
-                data = dict(data, permissions=kept)
-        return data
 
-    def paths_not_from_workspace(path):
-        return None if path == workspace / ".lackpy" / "config.toml" else read_paths(path)
+def has_model(config):
+    """Whether your configuration names a model tier that lackpy will use."""
+    return any(config.inference_providers.get(n, {}).get("plugin") in ("woollama", "cascade")
+               for n in config.inference_order if n not in ("templates", "rules"))
 
-    sources._read_json = json_without_grants
-    sources._read_paths_table = paths_not_from_workspace
+
+def with_device(config, device):
+    """`config` plus one tier: the chat model on `device`, with that device's key."""
+    if "%" in device.addr:
+        raise tiinylib.DeviceError(
+            "lackpy cannot connect to an IPv6 address with a zone (%s); use the unit's "
+            "IPv4 address, or set a provider in ~/.lackpy/config.toml" % device.addr, "config")
+    model = device.require_chat_model()
+    # lackpy's HTTP client honours proxy variables, and would hand the proxy the key.
+    for name in [n for n in os.environ if n.lower().endswith("_proxy")]:
+        del os.environ[name]
+    tier = {"plugin": "woollama", "model": "openai/" + model,
+            "base_url": device.base + "/v1", "api_key": device.key,  # never OPENAI_*
+            "params": {"max_tokens": 2000, "enable_thinking": False,
+                       "chat_template_kwargs": {"enable_thinking": False}}}
+    return dataclasses.replace(
+        config, inference_order=[*config.inference_order, DEVICE_TIER],
+        inference_providers={**config.inference_providers, DEVICE_TIER: tier})
 
 
 def run(workspace, intent):
@@ -50,17 +76,42 @@ def run(workspace, intent):
     from lackpy.service import LackpyService
 
     workspace, home = Path(workspace).resolve(), Path.home().resolve()
-    if workspace != home:  # in your home directory, those settings are your own
-        narrow_only(workspace)
+    loaded = []
+
+    def loader(ws):
+        loaded.append(ws)
+        return read_policy(Path(ws), home)
+
     # Every key that can start a command or import a module is emptied, yours too:
     # a read needs none of them.
     config = dataclasses.replace(load_config(home), mcp_servers={}, mcp_host_configs=[],
                                  tools=[], virtual_tools=[], tool_providers={})
-    svc = LackpyService(workspace=workspace, config=config)
     table = config.profiles.get(config.profile_default)
     base = Profile.from_config(table) if table else Profile()
     profile = dataclasses.replace(base, policy={"read_only": True})
-    return asyncio.run(svc.delegate(intent, profile=profile))
+
+    def delegate(config, profile):
+        svc = LackpyService(workspace=workspace, config=config, path_policy_loader=loader)
+        return asyncio.run(svc.delegate(intent, profile=profile))
+
+    try:
+        result = delegate(config, profile)
+    except RuntimeError:  # no program: nothing has run, and a model has to write one
+        if has_model(config):
+            raise
+        try:
+            device = tiinylib.resolve()
+            config = with_device(config, device)
+        except tiinylib.DeviceError as e:
+            raise RuntimeError("no template or rule fits, and the device cannot be the "
+                               "model: %s" % e) from None
+        with device.lock():  # the device serves one request at a time
+            # A profile's model name is for your providers, not the device.
+            result = delegate(config, dataclasses.replace(profile, model=None))
+    # If lackpy stops asking for the policy, it ran under its own: show nothing.
+    if result.get("success") and not loaded:
+        raise RuntimeError("lackpy did not use ttt's read policy; result withheld")
+    return result
 
 
 try:

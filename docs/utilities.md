@@ -95,6 +95,14 @@ command that gets it.
 write any. `ttt` runs lackpy with `policy = { read_only = true }`, whatever your
 own lackpy profile says.
 
+**`do` and its model.** A template or a rule handles a simple intent with no
+model. For anything else, the model on your device writes the program: the unit
+that `-C`, `--device` or your vendor default selects, its loaded chat model, and
+its key. The key goes to that unit only: not from `OPENAI_API_KEY`, and not
+through a proxy. `do` loads and unloads nothing. An inference provider in your
+`~/.lackpy/config.toml` wins over the device. One limit: lackpy cannot connect to
+an IPv6 address with a zone (`fe80::…%eth0`); give such a unit an IPv4 address.
+
 `do` ignores a `.lackpy/` folder in the target directory, because that file can
 start commands and choose where your API key is sent. Put your model provider,
 profiles and templates in `~/.lackpy/`. `do` starts no MCP server and loads no
@@ -198,14 +206,18 @@ reasoning model is actually loaded. The device can hold several models at once
 (bounded by NPU RAM), but the chat route uses whichever chat model is resident —
 so `ttt load smart` first. The CLI warns rather than silently no-op'ing.
 
-**Host requirements.** The floor is `python3` and `curl`, and a plain
+**Host requirements.** The floor is Python 3.11 or newer and `curl`. `ttt`
+refuses an older `python3`, and runs every Python with `PYTHONSAFEPATH=1`, so
+that a file in the directory you are in is never imported. For the same reason it
+drops empty and relative entries from `PYTHONPATH`. A plain
 `ttt ask "<question>"` needs nothing beyond it — the extras below belong to
 particular modes, mostly `--code` and `--path`. The interpreter search is
 venv-beside-script → venv-one-level-up → system `python3`.
 
 | command | also needs |
 |---|---|
-| `ask --code`, `do` | `squackit` / `lackpy` from a venv beside the script, plus the `fastmcp` package (`tiiny-ask.py` imports it at the top) |
+| `ask --code` | `squackit` from a venv beside the script, plus the `fastmcp` package (`tiiny-ask.py` imports it at the top) |
+| `do` | `lackpy`, from a venv beside the script or on `PATH` |
 | `ask --librarian` | a `python3` with `duckdb`, and a `tiibrarian` checkout (`TIIBRARIAN_HOME`) |
 | `code`, `review`, `judge` | **a woollama router on `127.0.0.1:47600`** — the address is hardcoded, so these three do nothing without it. See [`woollama.md`](woollama.md). |
 | `asr` | `ffmpeg`, which converts the input to the raw PCM16 the device expects |

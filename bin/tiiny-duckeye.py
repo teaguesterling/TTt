@@ -116,8 +116,9 @@ def list_files(root, cap):
     """Candidate files, git's view first — it already excludes build spoil."""
     out = []
     try:
-        r = subprocess.run(["git", "-C", root, "ls-files"], capture_output=True,
-                           text=True, timeout=10)
+        # core.fsmonitor names a command, and `root`'s .git/config can set it.
+        r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", root, "ls-files"],
+                           capture_output=True, text=True, timeout=10)
         if r.returncode == 0:
             out = [p for p in r.stdout.splitlines() if os.path.splitext(p)[1].lower() in EXTS]
     except (OSError, subprocess.SubprocessError):
