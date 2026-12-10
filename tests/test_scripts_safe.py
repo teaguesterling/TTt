@@ -136,6 +136,16 @@ def old_python():
               r[0] == 3 and "3.11" in r[2] and not os.path.exists(used), r)
 
 
+def symlinked():
+    print("== tiiny-native.sh through a symlink still finds pysafe.sh ==")
+    h = Home()
+    planted(h)
+    link = os.path.join(h.root, "tiiny-native")
+    os.symlink(os.path.join(td.REPO, "launcher", "tiiny-native.sh"), link)
+    r = run(h, link, "status", env=h.env())
+    check("it starts", r[0] == 0 and "status" in r[1], r)
+
+
 # --- do: the program ends in an assignment ----------------------------------------
 ASSIGNS = ('from pathlib import Path\n'
            'def names():\n    return [Path("keep.txt").read_text()]\n')
@@ -170,7 +180,8 @@ def docs():
 
 
 GROUPS = {g.__name__: g for g in (unlock, import_model, watchdog, woollamad, build_native,
-                                  old_python, do_assignment, docs)}
+                                  old_python, symlinked,
+                                  do_assignment, docs)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
