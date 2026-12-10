@@ -253,9 +253,106 @@ def c_image():
               and "Traceback" not in r[2], r)
 
 
+def d_do():
+    print("== D: `do` works with today's lackpy, and failure is failure ==")
+    h = Home()
+    # Today's lackpy: `--profile` names a config table, and an unknown one fails.
+    script(os.path.join(h.bin, "lackpy"), '''#!/bin/sh
+for a in "$@"; do [ "$a" = --profile ] && { echo '{"success": false, "output": null, "error": "tool kits were removed"}'; exit 1; }; done
+case "$*" in
+  *explode*) echo '{"success": false, "output": null, "error": "no such tool"}'; exit 1;;
+  *crash*) echo "lackpy: boom" >&2; exit 2;;
+esac
+echo '{"success": true, "output": 42}'
+''')
+    r = h.ttt("do", "return 42")
+    check("`ttt do` runs the intent and prints the result", r[0] == 0 and "42" in r[1], r)
+    r = h.ttt("do", "explode")
+    check("a run lackpy reports as failed exits non-zero with its reason",
+          r[0] != 0 and "no such tool" in r[2], r)
+    r = h.ttt("do", "crash")
+    check("a crash exits non-zero and shows what lackpy said",
+          r[0] != 0 and "boom" in r[1] + r[2], r)
+
+
+CORPUS_PY = '''# tiibrarian's corpus module as it is now: no CORPUS, no shortlist.
+import json, os, urllib.request
+SHARDS = [p for p in os.environ.get("TIIBRARIAN_VORTEX_SHARDS", "").split(":") if p]
+SL_DB = os.environ.get("TIIBRARIAN_SL_DB", "")
+
+def embed_query(text, timeout=60):
+    req = urllib.request.Request(os.environ["TIINY_EMBED_URL"], method="POST",
+        data=json.dumps({"model": "Qwen/Qwen3-Embedding-0.6B", "input": text}).encode(),
+        headers={"Authorization": "Bearer " + os.environ["TIINY_AUTH_KEY"]})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read())["data"][0]["embedding"]
+
+class Con:
+    def close(self): pass
+
+def connect():
+    return Con()
+
+def retrieve(qvec, topk=8, con=None, shards=None, sources=None):
+    return [{"n": 1, "book": "water.pdf", "page": 3, "text": "Boil the water.", "score": 0.9}]
+
+def locator_str(hit):
+    return "%s#p.%d" % (hit["book"], hit["page"])
+'''
+
+
+def d_librarian():
+    print("== D: `ask --librarian` speaks tiibrarian's current API ==")
+    h = Home()
+    dev = FakeDevice(running=[CHAT], reply="Boil it [1].").start()
+    h.write("tiib/corpus.py", CORPUS_PY)
+    fake_py = os.path.join(h.root, "py-with-duckdb")
+    script(fake_py, '#!/bin/sh\n[ "$2" = "import duckdb" ] && exit 0\nexec %s "$@"\n' % sys.executable)
+    extra = dict(TIIBRARIAN_PY=fake_py, TIIBRARIAN_HOME=os.path.join(h.root, "tiib"),
+                 TIIBRARIAN_VORTEX_SHARDS="/x.vortex", TIIBRARIAN_SL_DB="/x.duckdb")
+    r = h.ttt("ask", "--librarian", "how to purify water", env=h.legacy(dev, **extra))
+    check("it answers from the passages and lists the sources",
+          r[0] == 0 and "Boil it" in r[1] and "water.pdf#p.3" in r[1], r)
+    check("…embedding on the selected device, beside the chat model",
+          "/v1/embeddings" in dev.paths() and EMB in dev.running and CHAT in dev.running,
+          (dev.paths(), dev.running))
+    r = h.ttt("ask", "--librarian", "--raw", "--topk", "3", "water", env=h.legacy(dev, **extra))
+    check("--raw --topk prints the passages", r[0] == 0 and "Boil the water." in r[1], r)
+    extra["TIIBRARIAN_SL_DB"] = ""
+    r = h.ttt("ask", "--librarian", "water", env=h.legacy(dev, **extra))
+    check("an unconfigured corpus exits 3, naming the setting, with no traceback",
+          r[0] == 3 and "TIIBRARIAN_SL_DB" in r[2] and "Traceback" not in r[2], r)
+
+
+FASTMCP_PY = '''class Client:
+    def __init__(self, cfg): pass
+    async def __aenter__(self): return self
+    async def __aexit__(self, *a): return False
+    async def list_tools(self): return []
+'''
+
+
+def d_code():
+    print("== D: `ask --code` names a model the device has (C10) ==")
+    h = Home()
+    dev = FakeDevice(running=[CHAT], reply="it is in main").start()
+    with open(os.path.join(h.guard, "fastmcp.py"), "w") as f:
+        f.write(FASTMCP_PY)
+    for extra, think in (([], False), (["--smart"], True)):
+        n = len(dev.requests)
+        r = h.ttt("ask", "--code", "where is main", *extra,
+                  env=h.legacy(dev, SQUACKIT="/bin/true"))
+        sent = [q["body"] for q in dev.requests[n:] if q["path"] == "/v1/chat/completions"]
+        check("`ttt ask --code %s` sends the loaded model's id, thinking %s"
+              % (" ".join(extra), "on" if think else "off"),
+              r[0] == 0 and sent and sent[0]["model"] == CHAT
+              and sent[0]["chat_template_kwargs"]["enable_thinking"] is think, (r, sent))
+
+
 GROUPS = {f.__name__: f for f in (a_pending, a_ocr_default, a_not_installed, a_api, a_host_mgmt,
                                   a_dialog,
-                                  a_unreachable, b_aliases, b_load, c_image)}
+                                  a_unreachable, b_aliases, b_load, c_image,
+                                  d_do, d_librarian, d_code)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:

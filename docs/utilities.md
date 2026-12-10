@@ -247,15 +247,14 @@ the passages do not support, and a citation tells you which page was
 **retrieved** — not that the sentence beside `[3]` is on page 3. Treat the
 answer as a lead and the locators as where to look.
 
-What is real is the retrieval: two-stage vector search over page embeddings,
-HNSW on a stored 256-d truncation then an exact re-rank on the full 1024-d
-vector. The query must be embedded by the same NPU encoder that built the
+What is real is the retrieval: vector search over page embeddings, done by
+tiibrarian. The query must be embedded by the same NPU encoder that built the
 index — the helper raises rather than falling back to the device's CPU
 embedder, whose vectors are close enough to look fine and retrieve worse.
 
 | | |
 |---|---|
-| `TIIBRARIAN_CORPUS` | the corpus `.duckdb` |
+| `TIIBRARIAN_VORTEX_SHARDS`, `TIIBRARIAN_SL_DB` | the corpus (tiibrarian's settings; or give its paths file with `--corpus`) |
 | `TIIBRARIAN_HOME` | the checkout (default `~/Projects/tiibrarian`) |
 | `TIIBRARIAN_PY` | interpreter to use — see below |
 

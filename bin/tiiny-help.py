@@ -27,7 +27,7 @@ HELP = {
                                 "passages are real; claims about them are not checked."),
                 ("--topk N", "With --librarian: passages to retrieve."),
                 ("--chars N", "With --librarian: longest passage."),
-                ("--corpus FILE", "With --librarian: the corpus file."),
+                ("--corpus FILE", "With --librarian: tiibrarian's paths file."),
                 ("--raw", "With --librarian: show the passages only."),
                 SMART]),
     "prompt": (["ttt prompt [TEXT]"],

@@ -401,11 +401,11 @@ case "$cmd" in
     # `exit $?` rather than `exec`: nothing needs to follow it, and falling
     # through to the general path would answer the same question twice.
     if [ "$CODE" = 1 ] || [ "$PATH_SET" = 1 ]; then
-      ROUTE="default"; [ "$SMART" = 1 ] && ROUTE="pygmy/Qwen3-Thinking"  # informational; device serves loaded model
       # Pass the RESOLVED key and address, as the librarian launch above does,
       # so the helper talks to the same unit with the same key as `ttt status`.
-      TIINY_ROUTE="$ROUTE" TIINY_IP="$IP" TIINY_AUTH_KEY="$KEY" TTT_KEY_SOURCE="$TL_KEY_SOURCE" \
-        "$PY" "$HERE/tiiny-ask.py" "$ASK_Q" --path "$PATH_ARG"
+      # `default`: the helper uses the loaded model. --smart turns its reasoning on.
+      TIINY_ROUTE=default TIINY_THINK="$SMART" TIINY_IP="$IP" TIINY_AUTH_KEY="$KEY" \
+        TTT_KEY_SOURCE="$TL_KEY_SOURCE" "$PY" "$HERE/tiiny-ask.py" "$ASK_Q" --path "$PATH_ARG"
       exit $?
     fi
     device_chat "$ASK_Q" "ask"
@@ -416,17 +416,24 @@ case "$cmd" in
     ARGS=("$DO_INTENT")
     [ -x "$LACKPY" ] || missing "lackpy" "install it, or put it on PATH"
     # lackpy: sandboxed restricted-Python; returns the last EXPRESSION value.
-    out=$("$LACKPY" --workspace "$PATH_ARG" -c "${ARGS[0]}" --profile read_file,find_files 2>/dev/null || true)
-    # pretty-print the {success, output} envelope if it's JSON, else raw
-    "$PY" - "$out" <<'PYEOF'
-import json,sys
-raw=sys.argv[1] if len(sys.argv)>1 else ""
+    errf="$(mktemp -t ttt-do-XXXXXX)"
+    rc=0; out="$("$LACKPY" --workspace "$PATH_ARG" -c "${ARGS[0]}" 2>"$errf")" || rc=$?
+    err="$(cat "$errf")"; rm -f "$errf"
+    # pretty-print the {success, output} envelope if it's JSON, else raw. A
+    # failed run is a failed command, whichever way lackpy reports it.
+    RC="$rc" ERR="$err" "$PY" - "$out" <<'PYEOF'
+import json,os,sys
+raw=sys.argv[1]; rc=int(os.environ["RC"]); err=os.environ["ERR"].strip()
 try:
-    d=json.loads(raw)
-    ok=d.get("success"); print(("✓ " if ok else "✗ ")+json.dumps(d.get("output")))
-    if not ok and d.get("error"): print("  "+str(d["error"])[:200],file=sys.stderr)
+    d=json.loads(raw); ok=bool(d.get("success")) and rc==0
+    print(("✓ " if ok else "✗ ")+json.dumps(d.get("output")))
+    why=d.get("error") or err
 except Exception:
-    print(raw)
+    ok=rc==0; why=err
+    if raw: print(raw)
+if not ok:
+    last=str(why).strip().splitlines()
+    sys.exit("ttt do: lackpy failed (exit %d)%s" % (rc, ": "+last[-1][:200] if last else ""))
 PYEOF
     ;;
 

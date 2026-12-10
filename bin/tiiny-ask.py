@@ -5,7 +5,7 @@ answer a question, so codebase exploration is offloaded off my context.
 
   ./tiiny-ask.py "which functions call ensure_loaded, and where is it defined?"
   ./tiiny-ask.py --path ~/code/some-project "outline the inference dispatch flow"
-  TIINY_ROUTE=pygmy/default ./tiiny-ask.py "..."   # thinking model for hard ones
+  TIINY_THINK=1 ./tiiny-ask.py "..."               # reasoning on, for hard ones
 
 Design notes baked in from evaluation:
 - squackit's MCP schemas DON'T document the selector DSL, so it's in the system
@@ -51,7 +51,7 @@ def squackit_bin():
           f"           Looked at: $SQUACKIT, {local}, then PATH.\n"
           "           Install squackit, or set SQUACKIT=/path/to/squackit.", file=sys.stderr)
     raise SystemExit(3)
-ROUTE = os.environ.get("TIINY_ROUTE", "default")  # device model id; 'default' = loaded model
+ROUTE = os.environ.get("TIINY_ROUTE", "default")  # device model id; 'default' = the loaded one
 MAX_STEPS = 12
 
 # Curated, high-signal squackit tools with usage hints (the model only sees these).
@@ -76,8 +76,10 @@ SELECTOR_GUIDE = (
 )
 
 def chat(messages, tools, max_tokens):
-    return tiinylib.resolve().chat(messages, ROUTE, max_tokens, think=ROUTE.endswith("Thinking"),
-                                   timeout=400, tools=tools, tool_choice="auto")
+    d = tiinylib.resolve()
+    model = d.require_chat_model() if ROUTE == "default" else ROUTE
+    return d.chat(messages, model, max_tokens, think=os.environ.get("TIINY_THINK") == "1",
+                  timeout=400, tools=tools, tool_choice="auto")
 
 async def ask(question, path, quiet):
     # cwd (not env PWD) is what scopes squackit to the target repo — the stdio
