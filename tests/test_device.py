@@ -410,12 +410,12 @@ def bare():
     h = Home()
     dev = FakeDevice(running=[CHAT]).start()
     h.vendor(".local/tiiny/config.json", dev.addr, dev.key)
-    # Not on PATH: ttt has to find it where the vendor installs it.
-    os.makedirs(os.path.join(h.root, ".local/tiiny/bin"))
-    shutil.copy(os.path.join(h.bin, "tiiny"), os.path.join(h.root, ".local/tiiny/bin/tiiny"))
+    only = os.path.join(h.root, "vendorbin")  # holds nothing but the stub `tiiny`
+    os.makedirs(only)
+    shutil.copy(os.path.join(h.bin, "tiiny"), os.path.join(only, "tiiny"))
 
-    def run(*argv):
-        p = subprocess.run(["env", "-i", "HOME=" + h.root, "PATH=/usr/bin:/bin", TTT, *argv],
+    def run(*argv, path=only + ":/usr/bin:/bin"):
+        p = subprocess.run(["env", "-i", "HOME=" + h.root, "PATH=" + path, TTT, *argv],
                            capture_output=True, text=True, timeout=25, cwd=h.root,
                            stdin=subprocess.DEVNULL)
         return p.returncode, p.stdout, p.stderr
@@ -425,6 +425,12 @@ def bare():
                        (["api", "/models/running"], CHAT), (["models"], "stub-tiiny")):
         r = run(*argv)
         check("env -i ttt %s" % " ".join(argv), r[0] == 0 and want in r[1], r)
+
+    for argv in (["ask", "hi"], ["models"]):
+        r = run(*argv, path="/usr/bin:/bin")
+        check("without `tiiny` on PATH, `ttt %s` says so in one line" % argv[0],
+              r[0] != 0 and len(r[2].strip().splitlines()) == 1 and "tiiny" in r[2]
+              and "PATH" in r[2], r)
 
     v6 = FakeDevice(running=[CHAT], ipv6=True, reply="over ipv6").start()
     h.vendor(".local/tiiny/config.json", v6.addr, v6.key)
@@ -436,6 +442,24 @@ def bare():
                        capture_output=True, text=True)
     check("a bare link-local address with a zone becomes a valid URL",
           p.stdout.strip() == "http://[fe80::1%25eno1]", (p.stdout, p.stderr[-200:]))
+
+
+def symlink():
+    print("== ttt installed as a symlink ==")
+    h = Home()
+    dev = FakeDevice(running=[CHAT]).start()
+    os.makedirs(os.path.join(h.root, "a"))
+    os.makedirs(os.path.join(h.root, "b"))
+    first = os.path.join(h.root, "a/ttt")
+    os.symlink(TTT, first)
+    second = os.path.join(h.root, "b/ttt")
+    os.symlink("../a/ttt", second)  # a relative link to a link
+    for name, link in (("a symlink", first), ("a chain of symlinks", second)):
+        for argv, want in ((["ask", "hi"], dev.reply), (["--help"], "ttt <cmd> --help")):
+            p = subprocess.run([link, *argv], capture_output=True, text=True, timeout=25,
+                               cwd=h.root, env=h.legacy(dev), stdin=subprocess.DEVNULL)
+            check("`ttt %s` through %s" % (argv[0], name), p.returncode == 0 and want in p.stdout,
+                  (p.returncode, p.stdout[:200], p.stderr[-300:]))
 
 
 def extras():
@@ -453,6 +477,43 @@ def extras():
         r = h.ttt(*argv, env=env)
         check("`ttt %s` without %s" % (" ".join(argv), piece),
               r[0] == 3 and piece in r[2] and "Traceback" not in r[2], r)
+
+
+COMMANDS = ("ask prompt dialog code review judge decide rerank duckeye do image ocr embed say "
+            "asr listen music status top models load unload unlock doctor logs api tiiny").split()
+
+
+def help_():
+    print("== help fits a phone, and never touches the device ==")
+    h = Home()
+    dev = FakeDevice(running=[CHAT]).start()
+    env = h.legacy(dev, COLUMNS="40")
+
+    def narrow(r):
+        return [ln for ln in r[1].splitlines() if len(ln) > 40]
+
+    top = h.ttt("--help", env=env)
+    check("`ttt --help` at 40 columns", top[0] == 0 and not narrow(top), (top[0], narrow(top)))
+    unlisted = [c for c in COMMANDS if not any(ln.split()[:1] == [c] for ln in top[1].splitlines())]
+    check("the index lists every command", not unlisted, unlisted)
+    check("the index ends by saying where the detail is",
+          top[1].strip().endswith("ttt <cmd> --help for details"), top[1][-80:])
+    for cmd in COMMANDS:
+        r = h.ttt(cmd, "--help", env=env, timeout=10)
+        short = h.ttt(cmd, "-h", env=env, timeout=10)
+        check("`ttt %s --help` and -h print its usage in 40 columns" % cmd,
+              r[0] == 0 and "ttt " + cmd in r[1] and not narrow(r) and short[:2] == r[:2],
+              (r[0], narrow(r), r[1][:200], r[2][:200]))
+    r = h.ttt("ask", "a question", "--help", env=env, timeout=10)
+    check("--help after the payload is still help, not part of the question", r[0] == 0, r)
+    check("no help call reached the device or the vendor CLI",
+          not dev.requests and not h.vendor_argv(), (dev.requests[:2], h.vendor_argv()))
+    r = h.ttt("ask", "--help", env=h.env(COLUMNS="40"))
+    check("help needs no configured device", r[0] == 0, r)
+    wide = h.ttt("asr", "--help", env=h.legacy(dev, COLUMNS="100"))
+    check("detail wraps to the terminal width",
+          wide[0] == 0 and any(len(ln) > 40 for ln in wide[1].splitlines())
+          and all(len(ln) <= 100 for ln in wide[1].splitlines()), wide[1])
 
 
 def direct():
@@ -510,7 +571,7 @@ def decide():
 
 
 GROUPS = {f.__name__: f for f in (selection, config_flag, errors, working, models, vendor, bare,
-                                  extras, direct, decide)}
+                                  symlink, extras, help_, direct, decide)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:

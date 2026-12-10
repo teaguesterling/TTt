@@ -21,29 +21,28 @@ internal 8800, so it rides the bridge. This is why the tools no longer dial
 
 | Variable | Effect |
 |---|---|
-| `TIINY_AUTH_KEY` | Bearer token. **Checked first**, so the tools run on hosts with no pcsvr. |
+| `TIINY_AUTH_KEY` | Bearer token, instead of asking the vendor CLI. |
 | `TIINY_IP` | Force a direct connection to the device, bypassing the bridge. For off-LAN use, the bridge host being down, or debugging the bridge itself. |
 | `TIINY_HOST` | Override the `:80` vhost (default `api.tiiny`). |
 | `TIINY_MGMT` | Override the management base (default `http://p8800.api.tiiny/api/v1`). |
 
-**Token fallback.** `ttt` looks in three places, in this order:
+**Which device, and its key.** One setting picks the address and the key
+together:
 
-1. `TIINY_AUTH_KEY`.
-2. `~/.local/share/tiiny-pcsvr/auth_data/<serial>.json` — pcsvr's directory,
-   which exists only on the host where pcsvr runs.
-3. `account.authKey` in `~/.tiiny/config.json` — the vendor CLI's own config,
-   written by `tiiny login`. This is why a host that has used the vendor CLI
-   needs no further setup.
+- `ttt -C <name|file>` (or `--config`): a vendor `tiiny` config file, or a name
+  meaning `~/.local/tiiny/<name>.json`. Wins over `TTT_DEVICE`.
+- `TTT_DEVICE=<name>` (or `--device <name>`): a `[[device]]` in
+  `ttt/devices.toml` in your config directory, else `~/.local/tiiny/<name>.json`.
+- Neither: the vendor default, `~/.local/tiiny/config.json`. `TIINY_IP` or
+  `TIINY_HOST` override its address.
 
-Find nothing in all three and the tool exits saying exactly that.
+The key comes from `tiiny --config <file> auth key`, so `tiiny` must be on
+`PATH`. `TIINY_AUTH_KEY` overrides it. `ttt` no longer reads
+`~/.tiiny/config.json`.
 
-**Only `ttt` reads the vendor config.** `tiiny-unlock.sh`,
-`tiiny-import-model.sh`, `woollamad-run.sh` (which wants `TIINY_API_KEY`),
-`tiiny-ask.py`, `tiiny-duckeye.py` and `tiiny-librarian.py` stop after the
-first two sources, so on a vendor-CLI-only host they need the key exported.
-Where `ttt` wraps one — `ttt unlock`, `ttt ask`, `ttt duckeye` — it hands the
-key and address it already resolved to the helper, so the wrapper works even
-though the helper alone would not.
+**Device management is the vendor CLI's.** `ttt status`, `top`, `models`, `load`
+and `unload` run `tiiny` on the selected device. `ttt <cmd> --help` describes
+each command; that is current where the list below is not.
 
 ---
 
@@ -324,7 +323,7 @@ the device or a network:
 |---|---|
 | `test_duckeye_guards.py` | the `ttt duckeye` guards above — the model writes the command, so the command is checked before it runs |
 | `test_unreachable_device.py` | `ttt status` against a device that cannot be reached, which is the first thing a new user hits |
-| `test_vendor_config_fallback.py` | that `ttt` picks up the device address and key from the vendor CLI's own `~/.tiiny/config.json` |
+| `test_vendor_config_fallback.py` | that `ttt` takes the address from the vendor config and the key from `tiiny auth key` |
 | `test_helper_env_passthrough.py` | that `ttt` hands the key and address it resolved to the helpers it launches |
 
 A no-match (`-Q`/`-S`/`-s` exit 1) is a result, not a failure — under
@@ -334,12 +333,10 @@ was wrong, rather than the command going silent.
 ## `tiiny-decide.py` — pick one option, as a checked record
 
 Give a question and 2–10 unique options. The device picks one, scores every
-option from 0 to 10, and gives a reason of at most 600 characters. Run it
-directly: there is no `ttt decide` subcommand yet.
+option from 0 to 10, and gives a reason of at most 600 characters.
 
 ```bash
-bin/tiiny-decide.py "Which store for a one-user CLI?" \
-    --route device-fast/default \
+ttt decide "Which store for a one-user CLI?" \
     --option sqlite --option postgres \
     --criteria "no daemon to run" --json
 ```
@@ -348,15 +345,13 @@ bin/tiiny-decide.py "Which store for a one-user CLI?" \
 |---|---|
 | `--option O` | One choice. Repeat it. |
 | `--criteria C` | Something to weigh. Optional, repeatable. |
-| `--route NAME` | The model route to ask. Without it, `$ROUTE`; with neither, exit 2. |
+| `--route NAME` | Ask this model, not the loaded chat model. |
 | `--smart` | Allow 16384 tokens instead of 2048. It does not change the route. |
 | `--json` | Print the whole record. The default is a short summary. |
 | `--response FILE\|-` | Parse this reply instead of calling the device. |
 
-Like `ttt judge`, it posts to `127.0.0.1:47600`, so it needs a local woollama
-router ([woollama.md](woollama.md)). `device-fast/default` is an example name;
-use a route your config defines. A default route arrives when `ttt decide` is
-wired into `bin/ttt`, which sets the route names.
+It asks the device directly. With `TTT_VIA_WOOLLAMA=1` it posts to a local
+woollama router ([woollama.md](woollama.md)) instead, and then needs `--route`.
 
 The record has `question`, `options`, `criteria`, `choice`, `scores`, `reason`,
 `route` and `model_raw` (the reply as received, for audit).

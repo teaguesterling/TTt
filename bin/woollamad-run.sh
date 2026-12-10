@@ -13,7 +13,7 @@
 # written to disk.
 set -euo pipefail
 
-HERE="$(cd "$(dirname "$0")" && pwd)"
+HERE="$(dirname "$(readlink -f "$0")")"
 if [ -z "${TIINY_API_KEY:-}" ]; then
   TIINY_API_KEY="$(python3 "$HERE/tiinylib.py" key)" || {
     echo "woollamad-run: no device key. Set TIINY_API_KEY or TTT_DEVICE." >&2

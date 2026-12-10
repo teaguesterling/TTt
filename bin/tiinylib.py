@@ -32,7 +32,6 @@ import json
 import os
 import re
 import shlex
-import shutil
 import socket
 import subprocess
 import sys
@@ -98,15 +97,6 @@ def _vendor_address(path):
     return _read_json(path).get("deviceAddress") or ""
 
 
-def tiiny_bin():
-    """The vendor CLI: on PATH, else where its installer puts it (a bare shell)."""
-    found = shutil.which("tiiny")
-    if found:
-        return found
-    local = _expand("~/.local/tiiny/bin/tiiny")
-    return local if os.access(local, os.X_OK) else ""
-
-
 def url_host(addr):
     """`addr` as it goes in a URL: a bare IPv6 address needs brackets, a zone %25."""
     if addr.count(":") > 1 and not addr.startswith("["):
@@ -132,14 +122,12 @@ def _vendor_key(path):
         return _env_key()
     argv = ["tiiny", "--config", path, "auth", "key"]
     shown = "`%s`" % " ".join(map(shlex.quote, argv))
-    binary = tiiny_bin()
-    if not binary:
-        raise DeviceError("cannot get the device key: the vendor `tiiny` CLI is not on PATH "
-                          "or in ~/.local/tiiny/bin (wanted %s). Or set TIINY_AUTH_KEY."
-                          % shown, "config")
     try:
-        r = subprocess.run([binary] + argv[1:], capture_output=True, text=True, errors="replace",
+        r = subprocess.run(argv, capture_output=True, text=True, errors="replace",
                            stdin=subprocess.DEVNULL, timeout=30)
+    except FileNotFoundError:
+        raise DeviceError("cannot get the device key: the vendor `tiiny` CLI is not on PATH "
+                          "(wanted %s). Or set TIINY_AUTH_KEY." % shown, "config") from None
     except (OSError, subprocess.SubprocessError) as e:
         raise DeviceError("cannot get the device key: %s did not finish (%s)"
                           % (shown, type(e).__name__), "config") from None
@@ -668,14 +656,12 @@ def vendor_flags():
 
 
 def exec_vendor(flags, args):
-    binary = tiiny_bin()
-    if not binary:
-        print("ttt: this needs the vendor `tiiny` CLI: not on PATH or in ~/.local/tiiny/bin.\n"
-              "     Install it from the vendor, then `tiiny scan && tiiny login`.",
-              file=sys.stderr)
-        sys.exit(3)
     sys.stdout.flush()
-    os.execv(binary, [binary] + flags + args)
+    try:
+        os.execvp("tiiny", ["tiiny"] + flags + args)
+    except FileNotFoundError:
+        print("ttt: this needs the vendor `tiiny` CLI, and it is not on PATH", file=sys.stderr)
+        sys.exit(3)
 
 
 def _cli(argv):

@@ -1,85 +1,14 @@
 #!/usr/bin/env bash
-# ttt — a companion CLI backed by the (free, local) Tiiny Pocket device.
-# One entry point for the three modes validated in TIINY-LACKPY-EVAL.md, so
-# real work can be offloaded to the device instead of my own context/tokens.
+# ttt — task commands for a Tiiny Pocket device. The vendor `tiiny` CLI manages
+# the device; ttt adds ask, code, review, image, asr and friends.
 #
-# Every command takes its payload the same way: a bare argument ("text" for the
-# text commands, a path for the file ones), "-" for stdin, or --text/--file to
-# say it explicitly. With no argument, a piped stdin is read anyway.
+# Help: usage() below is the one-screen index (40 columns, for a phone);
+# tiiny-help.py holds each command's detail.
 #
-# Which device (flags go before or after the subcommand):
-#   -C, --config <path|name>   a vendor `tiiny` config file, or a name meaning
-#                              ~/.local/tiiny/<name>.json. Wins over TTT_DEVICE.
-#   --device <name>            same as TTT_DEVICE=<name>: a [[device]] in
-#                              ttt/devices.toml (in your config directory), else
-#                              ~/.local/tiiny/<name>.json
-#   (neither)                  the vendor CLI's default, ~/.local/tiiny/config.json
-# The key comes from `tiiny --config <file> auth key`; TIINY_AUTH_KEY overrides it.
-#
-#   ttt ask  "<question>" | FILE | -  [--smart]     ask the device a general question
-#                                                     (plain answer; the default mode)
-#            --code [DIR]                            ask about CODE in DIR (default: cwd)
-#                                                     (device drives squackit's MCP tools)
-#            --librarian [--topk N] [--raw]          ask a tiibrarian corpus
-#                                                     (LOOSE: real retrieval, claims unchecked)
-#   ttt do   "<intent>"   [--path DIR]              sandboxed file task via lackpy
-#                                                     (fast; phrase as "return X")
-#   ttt code "<prompt>"   [--smart]                 coding on the device
-#                                                     (generous token budget; TTT_VIA_WOOLLAMA=1
-#                                                     sends code/review/judge through woollama)
-#   ttt review <file>     [--smart]                 first-pass code review of a file
-#                                                     (real defects only; cites line #s)
-#   ttt judge <rubric> <candidate> [--smart]        grade candidate vs rubric items
-#                                                     (device as judge — free/offload)
-#   ttt decide "<question>" --option A --option B [--criteria C] [--json]
-#                                                     the device picks one option and scores all
-#                                                     (exit 0 record, 1 device error, 2 bad reply/args;
-#                                                     --response FILE|- parses a reply, no device)
-#   ttt image "<prompt>" [--transparent] [--px N] [--out F]  text-to-image (Z-Image-Turbo)
-#                                                     (--transparent = chroma-key; --px = NxN pixel sprite)
-#   ttt embed "<text>" ["<t2>" …] | --file F        local text embedding(s) -> 1024-dim
-#                                                     (1 arg: vector; batch: JSONL, one per line)
-#   ttt ocr   <image> [--engine tiiny|rapidocr] [--model ID] [--out F]  image -> text
-#                                                     (tiiny=device VLM, default; rapidocr=host CPU; config sets defaults)
-#   ttt asr   <audio> [--model ID] [--out F]        speech -> text (~6x real time)
-#                                                     (any ffmpeg-readable audio/video; 7% NPU, does NOT evict chat)
-#   ttt load <alias|ID>                             load a model (aliases from ~/.config/ttt/models)
-#                                                     (non-chat models load beside the chat model)
-#   ttt unload [<alias|ID>|--all]                   free NPU again
-#   ttt say   "<text>" [--voice F1] [--play] [--out F]   text -> speech on the device
-#                                                     (reads stdin when given no argument)
-#   ttt listen [--seconds N] [--out F]              microphone -> text (records, then ASR)
-#   ttt music  "<description>" [--seconds N] [--full] [--play] [--out F]
-#                                                     text -> music, on the device
-#                                                     (~6-9s of render per second of audio)
-#   ttt rerank "<query>" <candidate> …              order candidates by relevance
-#                                                     (prompted; there is no rerank endpoint)
-#   ttt prompt ["<text>"] [--template FILE]         ask the device; text in, text out
-#                                                     (reads stdin when given no argument, so it pipes)
-#   ttt dialog ["<text>"] [--template FILE]         same, wrapped in a zenity entry + answer window
-#                                                     (or: ttt prompt --dialog)
-#   ttt duckeye "<request>" [--path DIR] [--dry-run] [--answer]   device writes the duckeye
-#                                                     command; run as argv, never a shell string
-#   ttt models [--all]                              models loaded (--all = installed)
-#   ttt status                                      device + woollama health
-#   ttt unlock                                      unlock /data after a reboot
-#                                                     (the device boots locked; until then everything 502s)
-#   ttt logs ["<text>"] [--errors] [-n N]           the device's OWN service log
-#                                                     (the real error behind a bare 502/500)
-#   ttt doctor                                      one-shot check of the whole path
-#   ttt top                                         NPU utilisation + what's loaded
-#   ttt api <PATH> [--post JSON]                    authenticated call to the model API
-#   ttt tiiny <args…>                               the vendor CLI, pointed at the selected device
-#
-#   --smart  : use the Thinking/35B route (slower, for hard problems).
-#              Needs a reasoning model loaded — run `ttt load smart` first.
-#              Default is 30B-Instruct, thinking off — fast and honors thinking-off.
-#
-# Notes baked in from evaluation: keep the device on 30B-Instruct for interactive
-# use; never reboot to swap (use :8800 start/stop); reasoning routes need a big
-# token budget (handled below).
+# Which device, and its key: see tiinylib.py.
 set -euo pipefail
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# ttt is often installed as a symlink; its helpers sit beside the real file.
+HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # Global flags, accepted before or after the subcommand. Everything after a
 # `tiiny` subcommand belongs to the vendor CLI and is left untouched.
 _args=()
@@ -295,10 +224,81 @@ librarian_py() {
   return 1
 }
 
-# The help text is the header comment of this file.
-usage() { sed -n '2,/^set -euo/{/^set -euo/!s/^# \{0,1\}//p}' "${BASH_SOURCE[0]}"; exit "${1:-0}"; }
+# The index. Every line fits in 40 columns.
+usage() {
+  cat <<'EOF'
+ttt - task commands for a Tiiny device
+tiiny manages devices; ttt adds tasks.
+
+Text and code
+  ask TEXT      ask a question
+  prompt TEXT   text in, text out
+  dialog        the same, in a window
+  code TEXT     write code
+  review FILE   review a file
+  judge R C     grade C against R
+  decide Q      pick one option
+  rerank Q C..  order by relevance
+  duckeye TEXT  write a duckeye command
+  do TEXT       sandboxed file task
+
+Image, speech, music
+  image TEXT    make a picture
+  ocr IMAGE     picture to text
+  embed TEXT    text to vector
+  say TEXT      text to speech
+  asr AUDIO     speech to text
+  listen        microphone to text
+  music TEXT    text to music
+
+Device
+  status        device health
+  top           NPU use
+  models        loaded models
+  load NAME     load a model
+  unload NAME   unload a model
+  unlock        unlock after a reboot
+  doctor        check the whole path
+  logs          the device's log
+  api PATH      raw API call
+  tiiny ARGS    run the vendor CLI
+
+Options
+  -C, --config NAME|FILE
+      the device to use
+  --device NAME
+      the same, by name
+  --smart
+      use a reasoning model
+
+Environment
+  TTT_DEVICE
+      the device to use (-C wins)
+  TIINY_AUTH_KEY
+      key, instead of asking tiiny
+  TTT_VIA_WOOLLAMA=1
+      code/review/judge via woollama
+
+Exit codes
+  0 ok          1 failed
+  2 bad usage   3 something missing
+
+ttt <cmd> --help for details
+EOF
+  exit "${1:-0}"
+}
 [ $# -eq 0 ] && usage 1
 cmd="$1"; shift
+
+# Help never touches the device, so it is answered first. Only a bare
+# `ttt tiiny --help` is ours; anything longer is the vendor CLI's.
+case "$cmd" in -h|--help|help) usage 0;; esac
+help_for() { exec "$PY" "$HERE/tiiny-help.py" "$1"; }
+if [ "$cmd" = tiiny ]; then
+  case "$#:${1:-}" in 1:-h|1:--help) help_for tiiny;; esac
+else
+  for a in "$@"; do case "$a" in -h|--help) help_for "$cmd";; esac; done
+fi
 
 # These two take their own flags, so they leave before ttt's flag parser.
 if [ "$cmd" = tiiny ]; then tl "$HERE/tiinylib.py" tiiny "$@"; exit $?; fi
@@ -1339,34 +1339,6 @@ PYEOF
     exit "$rc"
     ;;
 
-  top)
-    # Residency here is a percentage of NPU memory, not a model count, and the
-    # device evicts on its own — so "what fits" is only answerable by looking.
-    # Path matters: /models/npu/status is proxied; /npu/status (the same
-    # service) 404s through the gateway and answers only on :8800 directly.
-    tl - <<'PYEOF'
-import time, tiinylib as t
-
-def go():
-    d=t.resolve()
-    n=d.api("/models/npu/status", timeout=10)
-    tot, used, free = n.get('npu_total', 100), n.get('npu_used', 0), n.get('npu_available', 0)
-    bar = '#' * int(round(used * 30 / (tot or 100)))
-    print('NPU %3s%% used  %3s%% free   [%-30s]' % (used, free, bar))
-    print()
-    inst=(d.api("/models/running", timeout=10).get('instances') or {}).get('running') or []
-    if not inst:
-        print('no models loaded (the device does not auto-load — ttt load <id>)'); return
-    print('%-44s %5s %8s %10s' % ('model', 'npu%', 'inflight', 'last use'))
-    for i in sorted(inst, key=lambda x: -(x.get('npu_usage') or 0)):
-        last=i.get('last_inference_time')
-        print('%-44s %5s %8s %10s' % ((i.get('model_id') or '?')[:44], i.get('npu_usage'),
-              i.get('active_request_count'), time.strftime('%H:%M:%S', time.localtime(last)) if last else '-'))
-
-t.run("top", go)
-PYEOF
-    ;;
-
   api)
     # Escape hatch: the model API has ~130 paths and this CLI wraps a handful.
     # Handles the token, the vhost and the :8800-is-not-proxied trap for you.
@@ -1393,6 +1365,5 @@ t.run("api", go)
 PYEOF
     ;;
 
-  -h|--help|help) usage 0;;
   *) echo "unknown command: $cmd" >&2; usage 1;;
 esac
