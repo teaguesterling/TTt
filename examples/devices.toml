@@ -14,4 +14,4 @@ serial = "TNYM00000000000000A"
 [[device]]
 name   = "device-b"
 serial = "TNYM00000000000000B"
-# ip   = "192.168.4.144"   # uncomment to pin when discovery is unreliable
+# ip   = "192.0.2.144"   # uncomment to pin when discovery is unreliable
