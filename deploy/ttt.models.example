@@ -7,22 +7,18 @@
 #
 # Which ids exist on your device:  ttt models --all
 #
-# The built-ins, for reference — redefine any of them here:
+# The built-in roles (fast, smart, coder, embed, rerank, ocr, image, tts, asr,
+# music) pick the best model your device has installed. See what they mean:
 #
-#   fast    Qwen/Qwen3-30B-A3B-Instruct
-#   smart   Qwen/Qwen3-30B-A3B-Thinking
-#   35b     Qwen/Qwen3.6-35B-A3B
-#   small   Qwen/Qwen3-8B
-#   coder   Qwen/Qwen3-Coder-30B-A3B-Instruct
-#   tts     Supertone/supertonic-3
-#   asr     Qwen/Qwen3-ASR-1.7B
-#   embed   Qwen/Qwen3-Embedding-0.6B
+#   ttt models --aliases
+#
+# A line here overrides a role, or adds a name of your own.
 
 # Example: point the everyday aliases at what you actually keep downloaded.
-# fast   = Qwen/Qwen3-Coder-30B-A3B-Instruct-Turbo
+# fast   = openai/gpt-oss-20b
 # smart  = Qwen/Qwen3.6-35B-A3B
-# vision = Qwen/Qwen3.6-35B-A3B-turbo
-# ocr    = Qwen/Qwen3.6-35B-A3B-turbo
+# vision = Qwen/Qwen3.6-35B-A3B-Turbo
+# ocr    = google/gemma-4-26B-A4B-it
 # music  = tencent/SongGeneration-v2-large
 
 # Aliases are just names — nothing checks them until you load one. A model
