@@ -34,19 +34,17 @@ checked rather than trusted.
 stdin. That is how the guards get tested: no NPU, no network, deterministic.
 """
 import argparse
-import glob
 import json
 import os
 import shutil
 import subprocess
 import sys
-import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import tiinylib  # noqa: E402  (which device, its key, and the request)
+
 CARD = os.path.join(os.path.dirname(HERE), "examples", "duckeye-card.md")
-# Same device convention as tiiny-ask.py: a NAME by default (real DNS via the
-# bridge), TIINY_IP to talk straight to the device.
-DEVICE = os.environ.get("TIINY_IP") or os.environ.get("TIINY_HOST", "api.tiiny")
 ROUTE = os.environ.get("TIINY_ROUTE", "default")   # 'default' = whatever is loaded
 
 # Flags the model may use. True = the flag takes a value, False = boolean.
@@ -114,17 +112,6 @@ def join(argv):
     return " ".join(q(x) for x in argv)
 
 
-def auth_key():
-    k = os.environ.get("TIINY_AUTH_KEY")
-    if k:
-        return k
-    m = sorted(glob.glob(os.path.expanduser("~/.local/share/tiiny-pcsvr/auth_data/*.json")))
-    if not m:
-        raise SystemExit("tiiny-duckeye: no device token. Set TIINY_AUTH_KEY, or run on a\n"
-                         "               host where pcsvr keeps auth_data/<serial>.json.")
-    return json.load(open(m[0]))["auth_key"]
-
-
 def list_files(root, cap):
     """Candidate files, git's view first — it already excludes build spoil."""
     out = []
@@ -149,34 +136,12 @@ def list_files(root, cap):
     return out[:cap]
 
 
-def chat(prompt, key, max_tokens, timeout=300):
-    body = {"model": ROUTE, "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": max_tokens, "temperature": 0,
-            "chat_template_kwargs": {"enable_thinking": False}}
-    req = urllib.request.Request(f"http://{DEVICE}/v1/chat/completions", method="POST",
-                                 headers={"Authorization": f"Bearer {key}",
-                                          "Content-Type": "application/json"},
-                                 data=json.dumps(body).encode())
+def chat(prompt, max_tokens):
+    """The device's answer. An empty one raises, saying which kind of empty."""
     try:
-        d = json.loads(urllib.request.urlopen(req, timeout=timeout).read())
-    except urllib.error.HTTPError as e:
-        if e.code == 502:
-            raise SystemExit("tiiny-duckeye: device returned 502 — /data is probably "
-                             "locked. Run:  ttt unlock")
-        raise SystemExit(f"tiiny-duckeye: device HTTP {e.code}")
-    ch = (d.get("choices") or [{}])[0]
-    msg = ch.get("message") or {}
-    out = (msg.get("content") or "").strip()
-    if out:
-        return out
-    # Returning "" here would reach parse_plan as "model did not return JSON",
-    # which blames the wrong thing: the model returned nothing at all.
-    if (msg.get("reasoning_content") or "").strip():
-        raise SystemExit("tiiny-duckeye: the model reasoned for the whole budget and "
-                         "returned no command (finish_reason=%s). Load an Instruct model "
-                         "with 'ttt load fast'." % ch.get("finish_reason"))
-    raise SystemExit("tiiny-duckeye: the device returned an empty reply "
-                     "(finish_reason=%s)." % ch.get("finish_reason"))
+        return tiinylib.resolve().ask(prompt, ROUTE, max_tokens, temperature=0)
+    except tiinylib.DeviceError as e:
+        raise SystemExit(f"tiiny-duckeye: {e}")
 
 
 def parse_plan(text):
@@ -256,7 +221,6 @@ def main():
     if a.plan:
         raw = sys.stdin.read() if a.plan == "-" else open(a.plan).read()
         plan = parse_plan(raw)
-        key = None
         # --plan supplies the command but not the question, and --answer needs
         # one: without this the model is asked "Question: None" and dutifully
         # replies that the question is not specified.
@@ -272,9 +236,8 @@ def main():
         card = open(a.card).read()
         prompt = card.replace("{{files}}", "\n".join("  " + f for f in files)) \
                      .replace("{{input}}", a.request)
-        key = auth_key()
         log(f"[tiiny-duckeye] {len(files)} files · model={q(ROUTE)}")
-        plan = parse_plan(chat(prompt, key, max_tokens=300))
+        plan = parse_plan(chat(prompt, max_tokens=300))
 
     target, args = validate(plan, root, a.allow_where)
     duckeye = os.environ.get("DUCKEYE") or shutil.which("duckeye")
@@ -318,7 +281,6 @@ def main():
         sys.stdout.write(out)
         return 0
 
-    key = key or auth_key()
     clipped = out[:6000]
     note = "\n[output truncated]" if len(out) > len(clipped) else ""
     extract = f"{clipped}{note}" if not empty else "(the command matched nothing)"
@@ -327,7 +289,7 @@ def main():
               f"plainly and name a better selector to try.\n\n"
               f"Question: {a.request}\n\nFrom {q(os.path.relpath(target, root))} "
               f"({join(args)}):\n{extract}")
-    print(chat(follow, key, max_tokens=1200))
+    print(chat(follow, max_tokens=1200))
     return 0
 
 

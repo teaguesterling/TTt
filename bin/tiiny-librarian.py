@@ -25,26 +25,21 @@ Needs: the NPU embedder resident, a chat model resident (unless --raw), and a
 corpus. TIIBRARIAN_CORPUS names the database; TIIBRARIAN_HOME the checkout.
 """
 import argparse
-import glob
-import json
 import os
 import sys
-import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import tiinylib  # noqa: E402  (which device, its key, and the request)
 
 TIIBRARIAN = os.path.expanduser(os.environ.get("TIIBRARIAN_HOME", "~/Projects/tiibrarian"))
-DEVICE = os.environ.get("TIINY_IP") or os.environ.get("TIINY_HOST", "api.tiiny")
 ROUTE = os.environ.get("TIINY_ROUTE", "default")
 
 
-def auth_key():
-    k = os.environ.get("TIINY_AUTH_KEY")
-    if k:
-        return k
-    m = sorted(glob.glob(os.path.expanduser("~/.local/share/tiiny-pcsvr/auth_data/*.json")))
-    if not m:
-        raise SystemExit("tiiny-librarian: no device token. Set TIINY_AUTH_KEY, or run on\n"
-                         "                 a host where pcsvr keeps auth_data/<serial>.json.")
-    return json.load(open(m[0]))["auth_key"]
+def device():
+    try:
+        return tiinylib.resolve()
+    except tiinylib.DeviceError as e:
+        raise SystemExit(f"tiiny-librarian: {e}")
 
 
 def import_corpus(corpus_path):
@@ -56,7 +51,9 @@ def import_corpus(corpus_path):
     """
     if corpus_path:
         os.environ["TIIBRARIAN_CORPUS"] = os.path.abspath(os.path.expanduser(corpus_path))
-    os.environ.setdefault("TIINY_AUTH_KEY", auth_key())
+    d = device()  # corpus reads both from the environment
+    os.environ.setdefault("TIINY_AUTH_KEY", d.key)
+    os.environ.setdefault("TIINY_IP", d.addr)
     if not os.path.isdir(TIIBRARIAN):
         raise SystemExit(f"tiiny-librarian: no tiibrarian checkout at {TIIBRARIAN}\n"
                          f"                 set TIIBRARIAN_HOME to point at one.")
@@ -77,35 +74,12 @@ def import_corpus(corpus_path):
     return corpus
 
 
-def chat(prompt, key, max_tokens=1200, timeout=300):
-    body = {"model": ROUTE, "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": max_tokens, "temperature": 0,
-            "chat_template_kwargs": {"enable_thinking": False}}
-    req = urllib.request.Request(f"http://{DEVICE}/v1/chat/completions", method="POST",
-                                 headers={"Authorization": f"Bearer {key}",
-                                          "Content-Type": "application/json"},
-                                 data=json.dumps(body).encode())
+def chat(prompt, max_tokens=1200):
+    """The device's answer. An empty one raises, saying which kind of empty."""
     try:
-        d = json.loads(urllib.request.urlopen(req, timeout=timeout).read())
-    except urllib.error.HTTPError as e:
-        if e.code == 502:
-            raise SystemExit("tiiny-librarian: device returned 502 — /data is probably "
-                             "locked. Run:  ttt unlock")
-        raise SystemExit(f"tiiny-librarian: device HTTP {e.code}")
-    ch = (d.get("choices") or [{}])[0]
-    msg = ch.get("message") or {}
-    out = (msg.get("content") or "").strip()
-    if out:
-        return out
-    # An empty answer must not be returned as one: it would print as a blank
-    # answer above a Sources list, which reads as "the corpus says nothing"
-    # rather than "the model produced nothing".
-    if (msg.get("reasoning_content") or "").strip():
-        raise SystemExit("tiiny-librarian: the model reasoned for the whole budget and "
-                         "returned no answer (finish_reason=%s). Raise the budget, or load "
-                         "an Instruct model with 'ttt load fast'." % ch.get("finish_reason"))
-    raise SystemExit("tiiny-librarian: the device returned an empty answer "
-                     "(finish_reason=%s)." % ch.get("finish_reason"))
+        return device().ask(prompt, ROUTE, max_tokens, temperature=0)
+    except tiinylib.DeviceError as e:
+        raise SystemExit(f"tiiny-librarian: {e}")
 
 
 def passage(corpus, hit, chars):
@@ -163,8 +137,7 @@ def main():
               "passages you rely on as [n]. If they do not answer the question, say so "
               "plainly rather than filling the gap.\n\n"
               f"Question: {a.question}\n\nPassages:\n{body}")
-    key = auth_key()
-    print(chat(prompt, key))
+    print(chat(prompt))
     print("\nSources")
     for n, loc, _ in numbered:
         print(f"  [{n}] {loc}")

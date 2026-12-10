@@ -622,7 +622,7 @@ def _cli(argv):
         print(resolve().key)
     elif what == "shell-env":
         d = resolve(warn=True)
-        for k, v in (("HOST", d.addr), ("MGMT", d.mgmt), ("KEY", d.key),
+        for k, v in (("HOST", d.addr), ("MGMT", d.mgmt), ("KEY", d.key), ("NAME", d.name),
                      ("KEY_SOURCE", d.key_source), ("DIRECT", "1" if d.direct else ""),
                      ("SELECTED", "1" if d.selected else ""),
                      ("VENDOR_CONFIG", d.vendor_config), ("PORT8800", d.direct_8800),
