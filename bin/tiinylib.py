@@ -694,11 +694,12 @@ def resolve(warn=False):
     return Device("api.tiiny", key, source, direct=False)
 
 
-def vendor_flags(passthrough=False):
+def vendor_flags(passthrough=False, address=True):
     """Global flags that point the vendor CLI at the unit `ttt` would talk to.
 
     Needs no key, so `ttt tiiny login` works. `passthrough` (`ttt tiiny …`) adds
     --config only for a selected device, and never stops on an ambiguous setup.
+    `address=False` (the user gave --device-address) adds no address of ours.
     """
     path, addr = selected_vendor_config(), ""
     if path:
@@ -722,7 +723,7 @@ def vendor_flags(passthrough=False):
             override = _env_address(_vendor_address(default))
             addr = override[0] if override else ""
     flags = ["--config", path] if path else []
-    if addr:
+    if addr and address:
         flags += ["--device-address", check_address(addr)]
     return flags
 
@@ -742,7 +743,8 @@ def _cli(argv):
         who = argv[1] if len(argv) > 1 else "ask"
         print(run(who, lambda: resolve().require_chat_model()))
     elif what == "tiiny":
-        exec_vendor(vendor_flags(passthrough=True), argv[1:])
+        own = any(a.split("=", 1)[0] == "--device-address" for a in argv[1:])
+        exec_vendor(vendor_flags(passthrough=True, address=not own), argv[1:])
     elif what == "manage":
         exec_vendor(vendor_flags(), argv[1:])
     elif what == "key":

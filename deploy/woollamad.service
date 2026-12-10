@@ -12,7 +12,7 @@ StartLimitBurst=5
 Type=simple
 Environment=WOOLLAMA_ADDRESS=127.0.0.1:47600
 # `tiiny` must be found here; add its directory if you installed it elsewhere.
-Environment=PATH=%h/.local/bin:%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=%h/.local/bin:%h/.local/tiiny/bin:%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=%h/tiiny-tools/bin/woollamad-run.sh
 Restart=on-failure
 RestartSec=5

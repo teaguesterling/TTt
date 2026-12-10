@@ -227,8 +227,14 @@ def f6():
     paths = [ln.split("PATH=", 1)[1] for ln in unit.splitlines()
              if ln.startswith("Environment=PATH=")]
     path = paths[0].replace("%h", h.root) if paths else ""
+    dirs = path.split(":")
     check("the unit sets a PATH holding ~/.local/bin",
-          os.path.join(h.root, ".local/bin") in path.split(":"), unit)
+          os.path.join(h.root, ".local/bin") in dirs, unit)
+    vendor = os.path.join(h.root, ".local/tiiny/bin")  # where the vendor installer puts it
+    check("the unit PATH holds ~/.local/tiiny/bin, before the system dirs",
+          vendor in dirs and "/usr/bin" in dirs
+          and dirs.index(vendor) < min(dirs.index(d) for d in ("/usr/local/bin", "/usr/bin", "/bin")
+                                       if d in dirs), unit)
     check("the unit comment no longer says the key comes from pcsvr",
           "reads the device key from" not in unit, unit)
 
@@ -265,6 +271,11 @@ def f8():
     r = h2.ttt("tiiny", "ls", env=h2.env(TIINY_IP=B))
     check("`ttt tiiny` follows TIINY_IP, as `ttt ask` does",
           r[0] == 0 and h2.vendor_argv() == ["--device-address", B, "ls"], (r, h2.vendor_argv()))
+    # The user's own flag wins: ttt must not add a second one beside it.
+    for own in (["--device-address", A], ["--device-address=" + A]):
+        r = h2.ttt("tiiny", *own, "ls", env=h2.env(TIINY_IP=B))
+        check("`ttt tiiny %s` with TIINY_IP set passes only the user's address" % own[0],
+              r[0] == 0 and h2.vendor_argv() == own + ["ls"], (r, h2.vendor_argv()))
 
 
 def f8b():
