@@ -69,14 +69,15 @@ HELP = {
                     ("--allow-where", "Let the command filter rows.")]),
     "do": (["ttt do TEXT"],
            'A read-only file task, run by lackpy in a sandbox: it can read files and cannot '
-           'write them. Phrase it as "return X". Needs lackpy.', [
+           'write them. It ignores a .lackpy/ folder in the directory it reads; configure it '
+           'in ~/.lackpy/config.toml. Phrase it as "return X". Needs lackpy.', [
                ("--path DIR", "Work in DIR.")]),
     "image": (["ttt image TEXT"],
               "Make a picture from a description. If the image model does not fit beside "
-              "the chat model, the device unloads the chat model, and ttt loads it again "
+              "the loaded models, the device unloads some, and ttt loads them again "
               "afterwards. Needs the vendor tiiny CLI, which uses the key in its vendor "
               "config file: TIINY_AUTH_KEY does not reach it.", [
-        ("--keep", "Leave the image model loaded; do not reload the chat model."),
+        ("--keep", "Leave the image model loaded; do not reload what the device unloaded."),
         ("--transparent", "Transparent background. Needs Pillow."),
         ("--px N", "An N by N pixel sprite. Needs Pillow."),
         MODEL, OUT]),
