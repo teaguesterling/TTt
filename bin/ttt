@@ -91,30 +91,11 @@ bearer() { printf 'Authorization: Bearer %s\n' "$KEY"; }
 # The resident chat model, or exit with the real reason there is none to use.
 require_model() { tl "$HERE/tiinylib.py" require-model "$1"; }
 
-# Model aliases: ~/.config/ttt/models, one `alias = model id` per line, with
-# the built-ins below as the fallback. Anything unrecognised is passed through
-# untouched, so a full model id always works.
-MODELS_CONF="${TTT_MODELS:-${XDG_CONFIG_HOME:-$HOME/.config}/ttt/models}"
-resolve_model() {
-  local a="$1" hit=""
-  if [ -f "$MODELS_CONF" ]; then
-    hit="$(sed -n "s/^[[:space:]]*${a}[[:space:]]*=[[:space:]]*//p" "$MODELS_CONF" | head -1)"
-    hit="${hit%%#*}"; hit="${hit%"${hit##*[![:space:]]}"}"
-  fi
-  if [ -n "$hit" ]; then printf '%s' "$hit"; return; fi
-  case "$a" in
-    fast|instruct)  printf 'Qwen/Qwen3-30B-A3B-Instruct';;
-    smart|thinking) printf 'Qwen/Qwen3-30B-A3B-Thinking';;
-    35b)            printf 'Qwen/Qwen3.6-35B-A3B';;
-    small)          printf 'Qwen/Qwen3-8B';;
-    coder)          printf 'Qwen/Qwen3-Coder-30B-A3B-Instruct';;
-    tts|voice)      printf 'Supertone/supertonic-3';;
-    asr|speech)     printf 'Qwen/Qwen3-ASR-1.7B';;
-    music)          printf 'tencent/SongGeneration-v2-large';;
-    embed)          printf 'Qwen/Qwen3-Embedding-0.6B';;
-    *)              printf '%s' "$a";;
-  esac
-}
+# Model names: a role (fast, smart, embed, tts…) resolves to the first model in
+# its preference list that the device has installed; the user's own lines in
+# ttt/models in the config directory (`alias = model id`) win; anything else is
+# passed through as a model id. The lists are in tiinylib.py.
+resolve_model() { tl "$HERE/tiinylib.py" resolve-model "$cmd" "$1"; }
 
 # Load a NON-chat model (TTS, ASR, embeddings, images) beside the resident chat
 # model. These cost a few percent of the NPU; this never stops anything.
@@ -310,11 +291,12 @@ if [ "$cmd" = decide ]; then exec "$PY" "$HERE/tiiny-decide.py" "$@"; fi
 # collect optional flags
 PATH_ARG="$PWD"; SMART=0; TRANSPARENT=0; OUT_ARG=""; PX_ARG=""; FILE_ARG=""; ALL=0; ENGINE_ARG=""; MODEL_ARG=""; STAMPS=0; ARGS=()
 ERRORS=0; N_ARG=""; POST_ARG=""; SESSION_ARG=""; VOICE_ARG=""; LANG_ARG=""; PLAY=0; SECS_ARG=""; DIALOG=0; TEXT_ARG=""; TEMPLATE_ARG=""; FULL=0; DRYRUN=0; ANSWER=0; ALLOWWHERE=0
-LIBRARIAN=0; TOPK_ARG=""; RAW=0; CHARS_ARG=""; CORPUS_ARG=""; CODE=0; PATH_SET=0; JSON=0
+LIBRARIAN=0; TOPK_ARG=""; RAW=0; CHARS_ARG=""; CORPUS_ARG=""; CODE=0; PATH_SET=0; JSON=0; ALIASES=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --dialog) DIALOG=1; shift;;
     --json) JSON=1; shift;;
+    --aliases) ALIASES=1; shift;;
     --librarian) LIBRARIAN=1; shift;;
     --topk) TOPK_ARG="$2"; shift 2;;
     --topk=*) TOPK_ARG="${1#*=}"; shift;;
@@ -419,11 +401,11 @@ case "$cmd" in
     # `exit $?` rather than `exec`: nothing needs to follow it, and falling
     # through to the general path would answer the same question twice.
     if [ "$CODE" = 1 ] || [ "$PATH_SET" = 1 ]; then
-      ROUTE="default"; [ "$SMART" = 1 ] && ROUTE="pygmy/Qwen3-Thinking"  # informational; device serves loaded model
       # Pass the RESOLVED key and address, as the librarian launch above does,
       # so the helper talks to the same unit with the same key as `ttt status`.
-      TIINY_ROUTE="$ROUTE" TIINY_IP="$IP" TIINY_AUTH_KEY="$KEY" TTT_KEY_SOURCE="$TL_KEY_SOURCE" \
-        "$PY" "$HERE/tiiny-ask.py" "$ASK_Q" --path "$PATH_ARG"
+      # `default`: the helper uses the loaded model. --smart turns its reasoning on.
+      TIINY_ROUTE=default TIINY_THINK="$SMART" TIINY_IP="$IP" TIINY_AUTH_KEY="$KEY" \
+        TTT_KEY_SOURCE="$TL_KEY_SOURCE" "$PY" "$HERE/tiiny-ask.py" "$ASK_Q" --path "$PATH_ARG"
       exit $?
     fi
     device_chat "$ASK_Q" "ask"
@@ -434,17 +416,24 @@ case "$cmd" in
     ARGS=("$DO_INTENT")
     [ -x "$LACKPY" ] || missing "lackpy" "install it, or put it on PATH"
     # lackpy: sandboxed restricted-Python; returns the last EXPRESSION value.
-    out=$("$LACKPY" --workspace "$PATH_ARG" -c "${ARGS[0]}" --profile read_file,find_files 2>/dev/null || true)
-    # pretty-print the {success, output} envelope if it's JSON, else raw
-    "$PY" - "$out" <<'PYEOF'
-import json,sys
-raw=sys.argv[1] if len(sys.argv)>1 else ""
+    errf="$(mktemp -t ttt-do-XXXXXX)"
+    rc=0; out="$("$LACKPY" --workspace "$PATH_ARG" -c "${ARGS[0]}" 2>"$errf")" || rc=$?
+    err="$(cat "$errf")"; rm -f "$errf"
+    # pretty-print the {success, output} envelope if it's JSON, else raw. A
+    # failed run is a failed command, whichever way lackpy reports it.
+    RC="$rc" ERR="$err" "$PY" - "$out" <<'PYEOF'
+import json,os,sys
+raw=sys.argv[1]; rc=int(os.environ["RC"]); err=os.environ["ERR"].strip()
 try:
-    d=json.loads(raw)
-    ok=d.get("success"); print(("✓ " if ok else "✗ ")+json.dumps(d.get("output")))
-    if not ok and d.get("error"): print("  "+str(d["error"])[:200],file=sys.stderr)
+    d=json.loads(raw); ok=bool(d.get("success")) and rc==0
+    print(("✓ " if ok else "✗ ")+json.dumps(d.get("output")))
+    why=d.get("error") or err
 except Exception:
-    print(raw)
+    ok=rc==0; why=err
+    if raw: print(raw)
+if not ok:
+    last=str(why).strip().splitlines()
+    sys.exit("ttt do: lackpy failed (exit %d)%s" % (rc, ": "+last[-1][:200] if last else ""))
 PYEOF
     ;;
 
@@ -552,38 +541,49 @@ PYEOF
     ;;
 
   image)
-    IMG_PROMPT="$(payload_text 'ttt image "<prompt>" | FILE | -   [--transparent] [--px N] [--out FILE]')"
+    IMG_PROMPT="$(payload_text 'ttt image "<prompt>" | FILE | -   [--transparent] [--px N] [--model ID] [--out FILE]')"
     ARGS=("$IMG_PROMPT")
-    IMG_MODEL="Tongyi-MAI/Z-Image-Turbo"
     OUT="${OUT_ARG:-./ttt-image-$(date +%H%M%S).png}"
     if [ "$TRANSPARENT" = 1 ] || [ -n "$PX_ARG" ]; then
       "$PY" -c 'import PIL' 2>/dev/null \
         || missing "Pillow for --transparent/--px" "install it: $PY -m pip install pillow"
     fi
+    IMG_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_IMAGE_MODEL:-image}}")" || exit 1
     ensure_service_model "$IMG_MODEL" || exit 1
-    echo "generating 512x512 (~38s)…" >&2
-    PROMPT="${ARGS[0]}" TRANSPARENT="$TRANSPARENT" PX="$PX_ARG" OUT="$OUT" \
-      NEG="blurry, washed out, gradient background, shadow, deformed" tl - <<'PYEOF'
-import os,sys,base64, tiinylib as t
+    command -v tiiny >/dev/null || missing "the vendor tiiny CLI" "it renders the picture; put it on PATH"
+    echo "generating 512x512 with $IMG_MODEL (about 30s)…" >&2
+    PROMPT="${ARGS[0]}" TRANSPARENT="$TRANSPARENT" PX="$PX_ARG" OUT="$OUT" MODEL="$IMG_MODEL" \
+      tl - <<'PYEOF'
+import os,shutil,subprocess,sys,tempfile, tiinylib as t
 prompt=os.environ["PROMPT"]; transparent=os.environ.get("TRANSPARENT")=="1"; out=os.environ["OUT"]
+model=os.environ["MODEL"]
 # --transparent needs a keyable flat plate; add one if the prompt doesn't ask for a bg
 if transparent and "background" not in prompt.lower():
     prompt=prompt+", flat solid green screen background, no shadow"
-# device text-encoder caps ~77 tokens; overlong prompts return HTTP 500 (code 150004)
-if len(prompt)>260:
+# Z-Image's text encoder caps ~77 tokens; overlong prompts return HTTP 500 (code 150004)
+if "z-image" in model.lower() and len(prompt)>260:
     sys.stderr.write(f"warning: prompt is {len(prompt)} chars; the device may 500 over ~260. Trimming.\n")
     prompt=prompt[:260]
-body={"model":"Tongyi-MAI/Z-Image-Turbo","prompt":prompt,"n":1,"size":"512x512",
-      "response_format":"b64_json","negative_prompt":os.environ.get("NEG","")}
+
 def go():
-    try:
-        return t.resolve().infer_json("/v1/images/generations", body, timeout=240)
-    except t.DeviceError as e:
-        if e.kind!="http": raise
-        raise t.DeviceError(f"{e} (note: size is fixed at 512x512 and prompts must be short)",
-                            e.kind, e.status) from None
-d=t.run("image", go)
-open(out,"wb").write(base64.b64decode(d["data"][0]["b64_json"]))
+    # The vendor CLI renders: it is the path that has been seen to work. It
+    # writes into a temporary directory, so a failure never leaves a stale
+    # file looking like the result.
+    with tempfile.TemporaryDirectory() as tmp:
+        shot=os.path.join(tmp,"image.png")
+        argv=["tiiny",*t.vendor_flags(),"run","image","-m",model,"-p",prompt,"-o",shot]
+        try:
+            with t.resolve().lock():
+                code=subprocess.run(argv, stdout=sys.stderr, stdin=subprocess.DEVNULL,
+                                    timeout=300).returncode
+        except subprocess.TimeoutExpired:
+            raise t.DeviceError("`tiiny run image` did not finish in 300s", "timeout") from None
+        if code or not (os.path.isfile(shot) and os.path.getsize(shot)):
+            raise t.DeviceError("`tiiny run image` %s" % ("exited %d" % code if code
+                                else "exited 0 but wrote no picture"), "reply")
+        shutil.move(shot,out)
+
+t.run("image", go)
 if transparent:
     from PIL import Image, ImageFilter
     from collections import deque
@@ -642,7 +642,7 @@ PYEOF
   embed)
     { [ ${#ARGS[@]} -gt 0 ] || [ -n "$FILE_ARG" ]; } || { echo "usage: ttt embed \"<text>\" [\"<t2>\" …]  |  ttt embed --file FILE" >&2; exit 1; }
     [ -n "$FILE_ARG" ] && [ ! -f "$FILE_ARG" ] && { echo "no such file: $FILE_ARG" >&2; exit 1; }
-    EMB_MODEL="Qwen/Qwen3-Embedding-0.6B"
+    EMB_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_EMBED_MODEL:-embed}}")" || exit 1
     ensure_service_model "$EMB_MODEL" || exit 1
     # batch inputs: --file (one text per line) OR each positional arg = one input.
     # a single positional arg stays single-string mode (its output is one vector).
@@ -685,7 +685,7 @@ PYEOF
     case "$ENGINE" in
       tiiny)
         need_device
-        OCR_MODEL="${MODEL_ARG:-${TTT_OCR_MODEL:-Qwen/Qwen3.6-35B-A3B-turbo}}"
+        OCR_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_OCR_MODEL:-ocr}}")" || exit 1
         IMG="$IMG" MODEL="$OCR_MODEL" OUT="$OUT_ARG" tl - <<'PYEOF'
 import os,sys,base64, tiinylib as t
 img=os.environ["IMG"]; out=os.environ.get("OUT",""); model=os.environ["MODEL"]
@@ -700,6 +700,7 @@ def go():
     d=t.resolve()
     try:
         if model not in d.chat_models():
+            d.require_installed(model)
             print(f"ttt ocr: loading {model} on the device (evicts the current chat model; ~30-60s)…",
                   file=sys.stderr, flush=True)
             d.ensure_chat_model(model)
@@ -777,7 +778,7 @@ PYEOF
     AUD="$(payload_file 'ttt asr AUDIO | -   [--model ID] [--out FILE] [--timestamps]')"
     command -v ffmpeg >/dev/null \
       || missing "ffmpeg (converts audio to the raw PCM16 the device expects)" "sudo apt install ffmpeg"
-    ASR_MODEL="${MODEL_ARG:-${TTT_ASR_MODEL:-Qwen/Qwen3-ASR-1.7B}}"
+    ASR_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_ASR_MODEL:-asr}}")" || exit 1
     # Beside the chat model, never instead of it.
     ensure_service_model "$ASR_MODEL" || exit 1
     AUD="$AUD" OUT="$OUT_ARG" STAMPS="$STAMPS" tl - <<'PYEOF'
@@ -834,6 +835,8 @@ PYEOF
 
   models)
     # --all: everything downloaded to the device; else what is loaded now.
+    # --aliases: what each role name means on this device.
+    if [ "$ALIASES" = 1 ]; then tl "$HERE/tiinylib.py" aliases; exit $?; fi
     if [ "$ALL" = 1 ]; then manage ls -d ${ARGS[@]+"${ARGS[@]}"}; fi
     manage ls -l ${ARGS[@]+"${ARGS[@]}"}
     ;;
@@ -841,17 +844,26 @@ PYEOF
   load)
     if [ -z "${ARGS[0]:-}" ]; then
       echo "usage: ttt load <alias|MODEL_ID>" >&2
-      echo "aliases: fast smart 35b small coder tts asr music embed (override in $MODELS_CONF)" >&2
+      echo "or a role: fast smart coder embed rerank ocr image tts asr music (see: ttt models --aliases)" >&2
       exit 2
     fi
-    MODEL="$(resolve_model "${ARGS[0]}")"
-    manage load -y "$MODEL"
+    MODEL="$(resolve_model "${ARGS[0]}")" || exit 1
+    tl "$HERE/tiinylib.py" require-installed load "$MODEL" || exit 1
+    if (: </dev/tty) 2>/dev/null; then manage load -y "$MODEL"; fi
+    # No terminal. The vendor `load` opens one even with -y, so when it says it
+    # could not, ask the device to start the model ourselves.
+    j=(); if [ "$JSON" = 1 ]; then j=(--json); fi
+    rc=0; said="$(tl "$HERE/tiinylib.py" manage load -y "$MODEL" ${j[@]+"${j[@]}"} 2>&1)" || rc=$?
+    case "$said" in
+      *"could not open a new TTY"*) tl "$HERE/tiinylib.py" start load "$MODEL"; exit $?;;
+    esac
+    printf '%s\n' "$said"; exit "$rc"
     ;;
 
   unload)
     if [ "${ARGS[0]:-}" = "--all" ] || [ "$ALL" = 1 ]; then manage unload --all -y; fi
     if [ -z "${ARGS[0]:-}" ]; then echo "usage: ttt unload <alias|MODEL_ID> | --all" >&2; exit 2; fi
-    MODEL="$(resolve_model "${ARGS[0]}")"
+    MODEL="$(resolve_model "${ARGS[0]}")" || exit 1
     manage unload -y "$MODEL"
     ;;
 
@@ -899,7 +911,7 @@ PYEOF
     # than making the caller do it.
     SAY_TEXT="$(payload_text 'ttt say "<text>" | FILE | -   [--voice F1..F5|M1..M5] [--lang L] [--play] [--out FILE]')"
     if [ -z "$SAY_TEXT" ]; then echo "ttt say: nothing to speak" >&2; exit 1; fi
-    SAY_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_TTS_MODEL:-tts}}")"
+    SAY_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_TTS_MODEL:-tts}}")" || exit 1
     SAY_VOICE="${VOICE_ARG:-${TTT_VOICE:-F1}}"
     SAY_LANG="${LANG_ARG:-${TTT_SAY_LANG:-auto}}"
     SAY_OUT="${OUT_ARG:-}"
@@ -953,7 +965,7 @@ PYEOF
     # inside `config`; a top-level key is rejected as an extra input.
     MUS_TEXT="$(payload_text 'ttt music "<description>" | FILE | -   [--seconds N] [--full] [--play] [--out FILE]')"
     if [ -z "$MUS_TEXT" ]; then echo "ttt music: nothing to generate from" >&2; exit 1; fi
-    MUS_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_MUSIC_MODEL:-music}}")"
+    MUS_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_MUSIC_MODEL:-music}}")" || exit 1
     MUS_SECS="${SECS_ARG:-10}"
     MUS_OUT="${OUT_ARG:-}"
     if [ -z "$MUS_OUT" ]; then MUS_OUT="$(mktemp -t ttt-music-XXXXXX.wav)"; TMP_MUS=1; else TMP_MUS=0; fi
@@ -1054,9 +1066,9 @@ PYEOF
     ;;
 
   rerank)
-    # The device has a reranker loaded, but exposes no rerank route — so this
-    # is a prompt against the resident chat model. Good enough for ordering a
-    # handful of candidates; don't use it as a scoring function.
+    # With a reranker installed: the device's /v1/rerank. Without one: a prompt
+    # against the resident chat model, good enough for ordering a handful of
+    # candidates; don't use that as a scoring function. stderr says which ran.
     if [ ${#ARGS[@]} -lt 1 ] || { [ ${#ARGS[@]} -lt 2 ] && [ -z "$FILE_ARG" ]; }; then
       echo "usage: ttt rerank \"<query>\" <candidate> [<candidate> …]" >&2
       echo "       ttt rerank \"<query>\" --file candidates.txt      (one per line)" >&2
@@ -1069,23 +1081,53 @@ PYEOF
     else
       CANDS=("${ARGS[@]:1}")
     fi
-    RQ="$RQ" tl - "${CANDS[@]}" <<'PYEOF'
+    RQ="$RQ" RERANK_MODEL="${MODEL_ARG:-${TTT_RERANK_MODEL:-}}" tl - "${CANDS[@]}" <<'PYEOF'
 import os, sys, tiinylib as t
 cands = [c for c in sys.argv[1:] if c.strip()]
 if not cands:
     sys.exit("ttt rerank: no candidates")
+
+def reranker():
+    d = t.resolve()
+    named = os.environ["RERANK_MODEL"]
+    model = d.resolve_model(named) if named else d.pick("rerank", d.installed())
+    return d, model
+
+d, model = t.run("rerank", reranker)
+if model:
+    def ranked():
+        d.ensure_service_model(model)
+        print("ttt rerank: using %s (the device's rerank endpoint)" % model, file=sys.stderr)
+        reply = d.infer_json("/v1/rerank", {"model": model, "query": os.environ["RQ"],
+                                            "documents": cands}, timeout=120)
+        try:
+            rows = reply.get("results") or reply["data"]
+            scores = {int(r["index"]): float(r.get("relevance_score", r.get("score"))) for r in rows}
+            if not scores or not set(scores) <= set(range(len(cands))):
+                raise ValueError
+        except (AttributeError, KeyError, TypeError, ValueError):
+            raise t.DeviceError("the rerank endpoint's reply was not a list of scores", "reply") from None
+        return sorted(scores, key=lambda i: -scores[i])
+    order = t.run("rerank", ranked)
+    order += [i for i in range(len(cands)) if i not in order]
+    for rank, i in enumerate(order, 1):
+        print("%d. %s" % (rank, cands[i]))
+    sys.exit(0)
+
 listing = "\n".join("%d. %s" % (i + 1, c) for i, c in enumerate(cands))
 prompt = ("Rank these candidates by how well they answer the query.\n"
           "Reply with ONLY the numbers, best first, comma-separated. No words.\n\n"
           "Query: %s\n\nCandidates:\n%s" % (os.environ["RQ"], listing))
 
 def go():
-    d = t.resolve()
+    chat_model = d.require_chat_model()
+    print("ttt rerank: no reranker installed; ranking with a prompt to %s" % chat_model,
+          file=sys.stderr)
     # Thinking off: with 64 tokens a reasoning model spends the lot in
     # reasoning_content and returns content="" — which parses to no digits and
     # silently leaves the candidates in their ORIGINAL order. A rerank that
     # quietly does not rerank is the worst shape of failure here.
-    return d.chat([{"role": "user", "content": prompt}], d.require_chat_model(), 64,
+    return d.chat([{"role": "user", "content": prompt}], chat_model, 64,
                   temperature=0, timeout=120)
 
 _ch = t.run("rerank", go)
@@ -1180,10 +1222,9 @@ PYEOF
     # Same round trip as a general `ttt ask` — see device_chat, which also
     # refuses to pass off an empty reply from a thinking model as an answer.
     ANSWER="$(device_chat "$FULL" "$cmd")" || exit 1
+    printf '%s\n' "$ANSWER"
     if [ "$GUI" = 1 ]; then
-      printf '%s' "$ANSWER" | zenity --text-info --title="ttt — $PMODEL" --width=760 --height=520 2>/dev/null || printf '%s\n' "$ANSWER"
-    else
-      printf '%s\n' "$ANSWER"
+      printf '%s' "$ANSWER" | zenity --text-info --title="ttt — $PMODEL" --width=760 --height=520 2>/dev/null || true
     fi
     ;;
 
@@ -1226,10 +1267,7 @@ PYEOF
       exit 1
     fi
     if [ -z "$LOGS" ]; then
-      echo "ttt logs: no route to the device's log API." >&2
-      echo "       It answers only on the device's own :8800 and 404s through the" >&2
-      echo "       gateway, unlike the rest of the model API. Tried TIINY_LOGS_BASE," >&2
-      echo "       the device's :8800 and ${MGMT}." >&2
+      echo "ttt logs: no route to the device's log API (it answers only on the device's own :8800; tried TIINY_LOGS_BASE, that port and ${MGMT})" >&2
       exit 1
     fi
     SID="${SESSION_ARG:-$(curl -s -m 15 "${LOGS}/model-logs/sessions" -H @<(bearer) 2>/dev/null \

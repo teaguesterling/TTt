@@ -72,7 +72,7 @@ ttt dialog ["<text>"] [--template FILE]          the same, in a zenity window
 ttt duckeye "<request>" [--path DIR] [--dry-run] [--answer]
 ttt load   <alias|ID>                            load a model (aliases below)
 ttt unload <alias|ID> | --all                    free NPU again
-ttt models [--all]                               what's loaded (--all = installed)
+ttt models [--all | --aliases]                   loaded, installed, or role names
 ttt top                                          NPU budget + resident models
 ttt status                                       device + woollama health
 ttt doctor                                       every check, in diagnostic order
@@ -81,14 +81,15 @@ ttt api    <PATH> [--post JSON]                  raw authenticated API call
 ttt unlock                                       unlock /data after a reboot
 ```
 
-**Model aliases.** `load`, `unload` and `--model` resolve names through
-`~/.config/ttt/models` (`alias = model id`), then through the nine built-ins
-(`fast`/`instruct`, `smart`/`thinking`, `35b`, `small`, `coder`, `tts`/`voice`,
-`asr`/`speech`, `music`, `embed`), then pass anything else through as a literal
-id. See
-[`../deploy/ttt.models.example`](https://github.com/teaguesterling/TTt/blob/main/deploy/ttt.models.example). `load` and
-`unload` hand off to the vendor `tiiny` CLI when it is installed, and use the
-API when it isn't.
+**Model names.** `load`, `unload` and `--model` take a model id, or a role:
+`fast`, `smart`, `coder`, `embed`, `rerank`, `ocr`, `image`, `tts`, `asr`,
+`music` (also `35b`, `small`; `instruct`, `thinking`, `voice`, `speech`). A role
+means the first model in its preference list that the device has installed;
+`ttt models --aliases` shows which. A line in `ttt/models` in your config
+directory (`alias = model id`) wins. See
+[`../deploy/ttt.models.example`](https://github.com/teaguesterling/TTt/blob/main/deploy/ttt.models.example).
+A model that is not installed fails at once, with the `ttt tiiny download`
+command that gets it.
 
 **`say` and `listen`.** Speech synthesis needs a TTS model resident — the
 service returns 503 until then — so `say` loads one on demand; it costs ~0% of
@@ -122,9 +123,9 @@ is rejected as an extra input. And because a render outlives the bridge's 60 s
 cap, `ttt music` talks to `:8800` directly and refuses up front — before loading
 anything — if it can't find a direct route.
 
-**`rerank` is a prompt, not an endpoint.** The device has no rerank route, so
-this asks the resident chat model to order the candidates. Fine for a handful
-of strings; not a scoring function.
+**`rerank` uses the device's `/v1/rerank` when a reranker is installed.**
+Without one it asks the resident chat model to order the candidates: fine for a
+handful of strings, not a scoring function. stderr says which one ran.
 
 **One payload rule, everywhere.** A bare argument is the payload — text for the
 text commands, a path for the file ones. `-` is stdin for both. `--text` and
@@ -247,15 +248,14 @@ the passages do not support, and a citation tells you which page was
 **retrieved** — not that the sentence beside `[3]` is on page 3. Treat the
 answer as a lead and the locators as where to look.
 
-What is real is the retrieval: two-stage vector search over page embeddings,
-HNSW on a stored 256-d truncation then an exact re-rank on the full 1024-d
-vector. The query must be embedded by the same NPU encoder that built the
+What is real is the retrieval: vector search over page embeddings, done by
+tiibrarian. The query must be embedded by the same NPU encoder that built the
 index — the helper raises rather than falling back to the device's CPU
 embedder, whose vectors are close enough to look fine and retrieve worse.
 
 | | |
 |---|---|
-| `TIIBRARIAN_CORPUS` | the corpus `.duckdb` |
+| `TIIBRARIAN_VORTEX_SHARDS`, `TIIBRARIAN_SL_DB` | the corpus (tiibrarian's settings; or give its paths file with `--corpus`) |
 | `TIIBRARIAN_HOME` | the checkout (default `~/Projects/tiibrarian`) |
 | `TIIBRARIAN_PY` | interpreter to use — see below |
 

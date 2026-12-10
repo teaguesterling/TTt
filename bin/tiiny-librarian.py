@@ -14,15 +14,14 @@ not support, and the citations tell you which pages were RETRIEVED, not that
 the sentence next to [3] is actually in page 3. Treat the answer as a lead and
 the locators as where to look. The grounded path is `corpus.ask_grounded`.
 
-What is real: the retrieval. Two-stage vector search over page embeddings —
-HNSW on a stored 256-d truncation, then an exact re-rank on the full 1024-d
-vector (recall 0.987 at shortlist 100, 0.996 at 200). The query MUST be
-embedded by the same NPU encoder that built the index; corpus.embed_query
-raises rather than falling back to the device's CPU embedder, whose vectors
-are close enough to look fine and retrieve worse.
+What is real: the retrieval. Vector search over page embeddings, done by
+tiibrarian. The query MUST be embedded by the same NPU encoder that built the
+index; corpus.embed_query raises rather than falling back to another one, whose
+vectors are close enough to look fine and retrieve worse.
 
 Needs: the NPU embedder resident, a chat model resident (unless --raw), and a
-corpus. TIIBRARIAN_CORPUS names the database; TIIBRARIAN_HOME the checkout.
+corpus. tiibrarian's own settings say where the corpus is (TIIBRARIAN_VORTEX_SHARDS,
+TIIBRARIAN_SL_DB, or its paths file); TIIBRARIAN_HOME names the checkout.
 """
 import argparse
 import os
@@ -42,35 +41,42 @@ def device():
         raise SystemExit(f"tiiny-librarian: {e}")
 
 
-def import_corpus(corpus_path):
-    """Import tiibrarian's corpus module.
+# The encoder the corpus index was built with. Another embedding model would
+# retrieve, plausibly and worse, so this one is not chosen by role.
+EMBEDDER = os.environ.get("TIINY_EMBED_MODEL", "Qwen/Qwen3-Embedding-0.6B")
 
-    Both the corpus path and the token are read by that module AT IMPORT TIME,
-    so they are placed in the environment first — setting them afterwards binds
-    nothing and fails later, at the embedder, with a confusing message.
+
+def missing(why):
+    print(f"tiiny-librarian: {why}", file=sys.stderr)
+    raise SystemExit(3)
+
+
+def import_corpus(config_path):
+    """Import tiibrarian's corpus module and check it is configured.
+
+    The module reads its paths, the embedder's address and the key AT IMPORT
+    TIME, so they are placed in the environment first.
     """
-    if corpus_path:
-        os.environ["TIIBRARIAN_CORPUS"] = os.path.abspath(os.path.expanduser(corpus_path))
-    d = device()  # corpus reads both from the environment
-    os.environ.setdefault("TIINY_AUTH_KEY", d.key)
-    os.environ.setdefault("TIINY_IP", d.addr)
+    if config_path:
+        os.environ["TIIBRARIAN_CONFIG"] = os.path.abspath(os.path.expanduser(config_path))
+    d = device()
+    os.environ["TIINY_AUTH_KEY"] = d.key
+    os.environ["TIINY_EMBED_URL"] = d.base + "/v1/embeddings"
     if not os.path.isdir(TIIBRARIAN):
-        raise SystemExit(f"tiiny-librarian: no tiibrarian checkout at {TIIBRARIAN}\n"
-                         f"                 set TIIBRARIAN_HOME to point at one.")
+        missing(f"no tiibrarian checkout at {TIIBRARIAN}; set TIIBRARIAN_HOME to point at one.")
     sys.path.insert(0, TIIBRARIAN)
     try:
         import corpus                                    # noqa: E402
-    except ImportError as e:
-        raise SystemExit(f"tiiny-librarian: cannot import tiibrarian's corpus module "
-                         f"({e}).\n                 duckdb is required — this needs an "
-                         f"interpreter that has it,\n                 not necessarily the "
-                         f"one `ttt` runs by default.")
+    except Exception as e:                               # duckdb, cordexa, …
+        missing(f"cannot import tiibrarian's corpus module ({type(e).__name__}: {e})")
     # Checked HERE, before the caller embeds anything: the embedding is an NPU
-    # round trip, and spending it on a question that cannot be answered — then
-    # failing with a duckdb traceback — is the wrong order and the wrong error.
-    if not os.path.exists(corpus.CORPUS):
-        raise SystemExit(f"tiiny-librarian: no corpus at {corpus.CORPUS}\n"
-                         f"                 set TIIBRARIAN_CORPUS or pass --corpus.")
+    # round trip, and spending it on a question that cannot be answered is waste.
+    for value, name in ((corpus.SHARDS, "TIIBRARIAN_VORTEX_SHARDS"),
+                        (corpus.SL_DB, "TIIBRARIAN_SL_DB")):
+        if not value:
+            missing(f"the corpus is not configured: {name} is not set. Set it, or give "
+                    "tiibrarian's paths file with --corpus.")
+    tiinylib.run("ask --librarian", lambda: d.ensure_service_model(EMBEDDER))
     return corpus
 
 
@@ -93,10 +99,8 @@ def main():
     ap = argparse.ArgumentParser(description="loose retrieval over a tiibrarian corpus")
     ap.add_argument("question")
     ap.add_argument("--topk", type=int, default=8, help="passages to retrieve (default 8)")
-    ap.add_argument("--shortlist", type=int, default=200,
-                    help="coarse shortlist before the exact re-rank (default 200)")
     ap.add_argument("--chars", type=int, default=1200, help="max chars per passage")
-    ap.add_argument("--corpus", help="corpus .duckdb (default: $TIIBRARIAN_CORPUS)")
+    ap.add_argument("--corpus", help="tiibrarian's paths file (default: $TIIBRARIAN_CONFIG)")
     ap.add_argument("--raw", action="store_true",
                     help="print the retrieved passages and stop — no model, no summary")
     ap.add_argument("--quiet", action="store_true")
@@ -104,16 +108,19 @@ def main():
 
     log = (lambda m: None) if a.quiet else (lambda m: print(m, file=sys.stderr, flush=True))
     corpus = import_corpus(a.corpus)
-    log(f"[librarian] corpus={corpus.CORPUS}")
 
-    qvec = corpus.embed_query(a.question)               # NPU embedder; raises if absent
+    def step(what, fn):
+        try:
+            return fn()
+        except Exception as e:                          # locked, unreadable, refused…
+            why = (str(e).splitlines() or [""])[0]
+            raise SystemExit(f"tiiny-librarian: cannot {what}: {type(e).__name__}: {why}")
+
+    with device().lock():                               # the device serves one at a time
+        qvec = step("embed the question", lambda: corpus.embed_query(a.question))
+    con = step("open the corpus", corpus.connect)
     try:
-        con = corpus.connect()
-    except Exception as e:                              # locked, unreadable, not a database
-        raise SystemExit(f"tiiny-librarian: cannot open {corpus.CORPUS}: "
-                         f"{type(e).__name__}: {str(e).splitlines()[0]}")
-    try:
-        hits = corpus.retrieve(qvec, topk=a.topk, shortlist=a.shortlist, con=con)
+        hits = step("search the corpus", lambda: corpus.retrieve(qvec, topk=a.topk, con=con))
     finally:
         con.close()
     if not hits:

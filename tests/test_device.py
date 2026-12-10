@@ -68,6 +68,9 @@ class Home:
                '  [ -n "$k" ] || { echo "not logged in" >&2; exit 1; }\n'
                '  echo "Provider: tiiny"; echo "API Credentials: $k"; exit 0\n'
                'fi\n'
+               'case " $* " in *" run image "*)\n'
+               '  prev=; for a in "$@"; do [ "$prev" = -o ] && printf PNGfake > "$a"; prev="$a"; done;;\n'
+               'esac\n'
                'printf "%%s\\n" "$@" > %s\necho stub-tiiny\n'
                'if [ -f %s ]; then exit $(cat %s); fi\n'
                % tuple(map(shlex.quote, (self.tiiny_log, self.root + "/tiiny.exit",
@@ -387,10 +390,15 @@ def vendor():
         if os.path.exists(h.tiiny_log):
             os.remove(h.tiiny_log)
         r = h.ttt("-C", "unit-b", *argv)
-        check("`ttt %s` runs `tiiny %s` for that unit and sends nothing itself"
+        # `load` reads the installed list first; nothing here changes a device.
+        check("`ttt %s` runs `tiiny %s` for that unit and changes nothing itself"
               % (" ".join(argv), " ".join(want)),
-              r[0] == 0 and h.vendor_argv() == ["--config", path] + want
-              and not a.requests and not b.requests, (r, h.vendor_argv()))
+              r[0] == 0 and h.vendor_argv() == ["--config", path] + want and not a.requests
+              and all(q["method"] == "GET" for q in b.requests), (r, h.vendor_argv()))
+        if argv[0] not in ("load", "unload"):  # a role name is looked up on the device
+            check("`ttt %s` sends no request of its own" % " ".join(argv), not b.requests,
+                  b.requests)
+        del b.requests[:]
     h.write("tiiny.exit", "7")
     for argv in (["status"], ["top"], ["load", "tts"]):
         r = h.ttt("-C", "unit-b", *argv)

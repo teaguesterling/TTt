@@ -27,7 +27,7 @@ HELP = {
                                 "passages are real; claims about them are not checked."),
                 ("--topk N", "With --librarian: passages to retrieve."),
                 ("--chars N", "With --librarian: longest passage."),
-                ("--corpus FILE", "With --librarian: the corpus file."),
+                ("--corpus FILE", "With --librarian: tiibrarian's paths file."),
                 ("--raw", "With --librarian: show the passages only."),
                 SMART]),
     "prompt": (["ttt prompt [TEXT]"],
@@ -56,8 +56,10 @@ HELP = {
                                     "TTT_VIA_WOOLLAMA=1."),
                    SMART]),
     "rerank": (["ttt rerank QUERY CANDIDATE..."],
-               "Order the candidates by relevance to QUERY, using the chat model.", [
-                   ("--file FILE", "Read the candidates from FILE, one per line.")]),
+               "Order the candidates by relevance to QUERY. Uses the device's reranker if "
+               "one is installed, else a prompt to the chat model; stderr says which.", [
+                   ("--file FILE", "Read the candidates from FILE, one per line."),
+                   MODEL]),
     "duckeye": (["ttt duckeye REQUEST"],
                 "The device writes a duckeye command for your request, and ttt runs it "
                 "without a shell. Needs duckeye.", [
@@ -68,17 +70,18 @@ HELP = {
     "do": (["ttt do TEXT"],
            'A sandboxed file task, run by lackpy. Phrase it as "return X". Needs lackpy.', [
                ("--path DIR", "Work in DIR.")]),
-    "image": (["ttt image TEXT"], "Make a picture from a description.", [
+    "image": (["ttt image TEXT"], "Make a picture from a description. Needs the vendor "
+                                  "tiiny CLI.", [
         ("--transparent", "Transparent background. Needs Pillow."),
         ("--px N", "An N by N pixel sprite. Needs Pillow."),
-        OUT]),
+        MODEL, OUT]),
     "ocr": (["ttt ocr IMAGE"], "Read the text in a picture. IMAGE can be - for stdin.", [
         ("--engine NAME", "tiiny (the device, default) or rapidocr (this computer's CPU; "
                           "needs rapidocr_onnxruntime)."),
         MODEL, OUT]),
     "embed": (["ttt embed TEXT..."],
               "Text to an embedding vector. With several texts, one JSON line each.", [
-                  ("--file FILE", "Embed each line of FILE.")]),
+                  ("--file FILE", "Embed each line of FILE."), MODEL]),
     "say": (["ttt say TEXT"], "Text to speech on the device. Reads stdin when there is no "
                               "argument.", [
         ("--voice NAME", "Voice (default F1)."),
@@ -100,11 +103,13 @@ HELP = {
     "status": (["ttt status"], "Device health. " + VENDOR, [JSON]),
     "top": (["ttt top"], "NPU use and loaded models. " + VENDOR, [JSON]),
     "models": (["ttt models"], "The models loaded now. " + VENDOR, [
-        ("--all", "Every model downloaded to the device."), JSON]),
+        ("--all", "Every model downloaded to the device."),
+        ("--aliases", "What each role name means on this device."), JSON]),
     "load": (["ttt load NAME"],
-             "Load a model. NAME is a model ID or an alias: fast smart 35b small coder "
-             "tts asr music embed. Set your own aliases in ttt/models, in your config "
-             "directory. " + VENDOR, [JSON]),
+             "Load a model. NAME is a model ID or a role: fast smart coder embed rerank "
+             "ocr image tts asr music. A role means the best such model on the device "
+             "(see ttt models --aliases). Set your own aliases in ttt/models, in your "
+             "config directory. " + VENDOR, [JSON]),
     "unload": (["ttt unload NAME"], "Unload a model. NAME is a model ID or an alias. "
                + VENDOR, [("--all", "Unload every model."), JSON]),
     "unlock": (["ttt unlock"],

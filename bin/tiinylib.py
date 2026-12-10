@@ -20,6 +20,9 @@ for which device), a locked /data, an unreachable device. Inference requests to
 one device take turns through a lock file; the device serves one at a time.
 
 Shell callers:  tiinylib.py shell-env | key | require-model WHO
+                tiinylib.py require-installed WHO MODEL
+                tiinylib.py resolve-model WHO NAME | aliases
+                tiinylib.py start WHO MODEL    load, without the vendor CLI
                 tiinylib.py tiiny ARGS…    the vendor CLI, for a selected device
                 tiinylib.py manage ARGS…   the same, for ttt status/models/load…
 """
@@ -50,6 +53,57 @@ SERVICE_RE = re.compile(
     r"songgeneration|ace-step|foundation-1|z-image|qwen-image|flux|hidream|ernie-image|"
     r"hunyuan3d|trellis", re.IGNORECASE)
 NO_CHAT_MODEL = "no chat model loaded — run 'ttt load fast'"
+
+# What each role means, best first: the first one installed on the device wins.
+# The Qwen3-30B family comes last: it has failed to serve on a unit.
+_Q36, _Q36T = "Qwen/Qwen3.6-35B-A3B", "Qwen/Qwen3.6-35B-A3B-Turbo"
+_GEMMA = "google/gemma-4-26B-A4B-it"
+ROLES = {
+    "fast": (_Q36T, _GEMMA, "openai/gpt-oss-20b", "Qwen/Qwen3-8B",
+             "zai-org/GLM-4.7-Flash", "Qwen/Qwen3-4B-Instruct-2507",
+             "Qwen/Qwen3-30B-A3B-Instruct"),
+    "smart": (_Q36, _Q36T, "Qwen/Qwen3.8-27B", _GEMMA, "openai/gpt-oss-20b",
+              "Qwen/Qwen3-30B-A3B-Thinking"),
+    "coder": (_Q36T, "ornith-ai/Ornith-1.5-35B-A3B-Turbo", _Q36, "Qwen/Qwen3.8-27B",
+              "Qwen/Qwen3-Coder-30B-A3B-Instruct-Turbo", "Qwen/Qwen3-Coder-30B-A3B-Instruct"),
+    "embed": ("Qwen/Qwen3-Embedding-0.6B", "Qwen/Qwen3-Embedding-4b",
+              "Qwen/Qwen3-Embedding-8b"),
+    "rerank": ("Qwen/Qwen3-Reranker-0.6B", "Qwen/Qwen3-Reranker-4b",
+               "Qwen/Qwen3-Reranker-8b", "tencent/R3-rerank-0.6b"),
+    # Chat models that read images: `ocr` talks to them over the chat route.
+    "ocr": (_Q36T, _GEMMA, _Q36),
+    "image": ("Tongyi-MAI/Z-Image-Turbo", "abenzerps/Qwen-Image-2.1-Uncensored-Quantized",
+              "baidu/ERNIE-Image-Turbo", "black-forest-labs/FLUX.2-klein-4B"),
+    "tts": ("Supertone/supertonic-3", "hexgrad/Kokoro-82M"),
+    "asr": ("Qwen/Qwen3-ASR-1.7B", "nvidia/Parakeet-TDT-0.6B-V3",
+            "openai/Whisper-large-v3-turbo", "FunAudioLLM/Fun-ASR-Nano"),
+    "music": ("tencent/SongGeneration-v2-large",),
+    # Older alias names, kept so they still work.
+    "35b": (_Q36, _Q36T),
+    "small": ("Qwen/Qwen3-8B", "Qwen/Qwen3-4B-Instruct-2507"),
+}
+LISTED_ROLES = ("fast", "smart", "coder", "embed", "rerank", "ocr", "image", "tts", "asr",
+                "music", "35b", "small")
+SAME_AS = {"instruct": "fast", "thinking": "smart", "voice": "tts", "speech": "asr"}
+
+
+def user_alias(name):
+    """The user's own `alias = model id` line in ttt/models, or ""."""
+    path = os.environ.get("TTT_MODELS") or os.path.join(
+        os.environ.get("XDG_CONFIG_HOME") or _expand("~/.config"), "ttt/models")
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                key, eq, value = line.split("#", 1)[0].partition("=")
+                if eq and key.strip() == name and value.strip():
+                    return value.strip()
+    except OSError:
+        pass
+    return ""
+
+
+def is_role(name):
+    return SAME_AS.get(name, name) in ROLES
 
 
 class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
@@ -231,7 +285,13 @@ class Device:
     def mgmt(self):
         if self.direct:
             return self.base + "/api/v1"
-        return os.environ.get("TIINY_MGMT") or "http://p8800.api.tiiny/api/v1"
+        if os.environ.get("TIINY_MGMT"):
+            return os.environ["TIINY_MGMT"]
+        # A TIINY_HOST that is not the bridge serves /api/v1 itself. Sending
+        # management to the bridge would ask a different unit.
+        if not host_only(self.addr).endswith(".tiiny"):
+            return self.base + "/api/v1"
+        return "http://p8800.api.tiiny/api/v1"
 
     @property
     def auth_base(self):
@@ -389,6 +449,41 @@ class Device:
     def running(self):
         return self.api("/models/running", timeout=10).get("running") or []
 
+    def installed(self):
+        """Ids of every model downloaded to the device."""
+        d = self.api("/models/", timeout=15)
+        items = d if isinstance(d, list) else d.get("data") or d.get("models") or []
+        return [m.get("model_id") or m.get("fullname") for m in items
+                if isinstance(m, dict) and (m.get("model_id") or m.get("fullname"))]
+
+    def pick(self, role, installed):
+        """The model `role` means on this device, or "" when none is installed."""
+        return user_alias(role) or next(
+            (m for m in ROLES[SAME_AS.get(role, role)] if m in installed), "")
+
+    def resolve_model(self, name):
+        """A model id for a user's alias, a role name, or (unchanged) a model id."""
+        if user_alias(name) or not is_role(name):
+            return user_alias(name) or name
+        model = self.pick(name, self.installed())
+        if not model:
+            first = ROLES[SAME_AS.get(name, name)][0]
+            raise DeviceError("no %s model on %s: %s is not installed, nor any other; get it "
+                              "with:  %s" % (name, self.label, first, self.download_hint(first)),
+                              "not-installed")
+        return model
+
+    def download_hint(self, model):
+        unit = "-C %s " % shlex.quote(self.name) if self.selected and self.name else ""
+        return "ttt %stiiny download %s" % (unit, shlex.quote(model))
+
+    def require_installed(self, model):
+        """Checked before anything is stopped or started: the device accepts a start
+        for a model it does not have, and then never reports it loaded."""
+        if model not in self.installed():
+            raise DeviceError("%s is not installed on %s; get it with:  %s"
+                              % (model, self.label, self.download_hint(model)), "not-installed")
+
     def _verb(self, model, verb, timeout):
         self.api("/models/%s/%s" % (urllib.parse.quote(model, safe=""), verb), {}, timeout=timeout)
 
@@ -415,6 +510,7 @@ class Device:
         """A non-chat model, loaded beside whatever is resident. Stops nothing."""
         if model in self.running():
             return False
+        self.require_installed(model)
         print("loading %s on the device (does not evict the chat model)…" % model,
               file=sys.stderr, flush=True)
         self._start_and_wait(model, lambda: model in self.running())
@@ -427,6 +523,7 @@ class Device:
         with self.lock():  # never evict a model under another process's request
             if model in self.chat_models():
                 return False
+            self.require_installed(model)
             for other in self.running():
                 if other != model and not is_service_model(other):
                     self.stop(other)
@@ -742,6 +839,35 @@ def _cli(argv):
     if what == "require-model":
         who = argv[1] if len(argv) > 1 else "ask"
         print(run(who, lambda: resolve().require_chat_model()))
+    elif what == "resolve-model":
+        who, name = argv[1], argv[2]
+        # A model id or the user's own alias needs no device.
+        if user_alias(name) or not is_role(name):
+            print(user_alias(name) or name)
+        else:
+            print(run(who, lambda: resolve().resolve_model(name)))
+    elif what == "aliases":
+        d = resolve()
+        have = run("models", d.installed)
+        for role in LISTED_ROLES:
+            model = d.pick(role, have)
+            note = "" if not model or model in have else "  (not installed)"
+            print("%-7s %s%s" % (role, model or "not installed", note))
+    elif what == "start":
+        who, model = argv[1], argv[2]
+
+        def start():
+            d = resolve()
+            if model in d.running():
+                print("already loaded: %s" % model)
+                return
+            print("loading %s…" % model, file=sys.stderr, flush=True)
+            d._start_and_wait(model, lambda: model in d.running())
+            print("loaded: %s" % model)
+
+        run(who, start)
+    elif what == "require-installed":
+        run(argv[1], lambda: resolve().require_installed(argv[2]))
     elif what == "tiiny":
         own = any(a.split("=", 1)[0] == "--device-address" for a in argv[1:])
         exec_vendor(vendor_flags(passthrough=True, address=not own), argv[1:])

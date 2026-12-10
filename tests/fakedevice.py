@@ -5,7 +5,9 @@
     dev.requests      # every request: method, path, auth, body
 
 Knobs: `locked` (everything but /api/v1/connect answers 502), `cut` (the SSE
-stream closes after the first piece), `delay` (seconds per chat reply).
+stream closes after the first piece), `delay` (seconds per chat reply),
+`installed` (model ids on the device; default all of TYPES), `pending` (how many
+/models/running polls a started model spends in `pending` first).
 """
 import base64
 import http.server
@@ -21,20 +23,29 @@ ASR = "Qwen/Qwen3-ASR-1.7B"
 TTS = "Supertone/supertonic-3"
 EMB = "Qwen/Qwen3-Embedding-0.6B"
 IMG = "Tongyi-MAI/Z-Image-Turbo"
-OCR = "Qwen/Qwen3.6-35B-A3B-turbo"
+OCR = "Qwen/Qwen3.6-35B-A3B-Turbo"
 TYPES = {CHAT: "Text Generation", CHAT2: "Text Generation", OCR: "Image-Text-to-Text",
          ASR: "ASR", TTS: "Text-to-Speech", EMB: "Text Embedding", IMG: "Text-to-Image"}
 CHAT_TYPES = ("Text Generation", "Image-Text-to-Text")
+INSTALLED = tuple(TYPES)  # what a FakeDevice has unless told otherwise
+# Other models a test can install.
+RERANK = "Qwen/Qwen3-Reranker-0.6B"
+TYPES.update({RERANK: "Text Reranking", "Qwen/Qwen3-Embedding-4b": "Text Embedding",
+              "nvidia/Parakeet-TDT-0.6B-V3": "ASR", "hexgrad/Kokoro-82M": "Text-to-Speech",
+              "google/gemma-4-26B-A4B-it": "Image-Text-to-Text"})
 
 
 class FakeDevice:
     def __init__(self, key="key-a", running=(), reply="hello from the fake device",
-                 locked=False, cut=False, delay=0.0, ipv6=False, gone=False):
+                 locked=False, cut=False, delay=0.0, ipv6=False, gone=False, installed=None,
+                 pending=0):
         self.key, self.running, self.reply = key, list(running), reply
         self.ipv6 = ipv6
         self.gone = gone  # the model is listed, then unloaded before the chat call
         self.locked, self.cut, self.delay = locked, cut, delay
         self.requests, self.chat_spans = [], []
+        self.installed = list(INSTALLED) if installed is None else list(installed)
+        self.pending, self.starting = pending, {}  # model -> polls left
         self._srv = None
 
     def start(self):
@@ -119,27 +130,44 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                                                  "message": "model not found"}})
             return self.chat(body or {})
         if path == "/v1/embeddings":
+            if body["model"] in d.starting:
+                return self.send(404, {"error": {"code": 404, "type": "model_not_found"}})
             inp = body["input"]
             inp = inp if isinstance(inp, list) else [inp]
             return self.send(200, {"data": [{"index": i, "embedding": [0.5, 0.25]}
                                             for i in range(len(inp))],
                                    "usage": {"total_tokens": 3}})
         if path == "/v1/asr/recognize":
-            if ASR not in d.running:
+            if not any(TYPES.get(m) == "ASR" for m in d.running):
                 return self.send(503, {"error": "asr not loaded"})
             return self.send(200, {"channel": {"alternatives": [{"transcript": "spoken words"}]}})
+        if path == "/v1/rerank":
+            if body["model"] not in d.running:
+                return self.send(404, {"error": {"code": 404, "type": "model_not_found"}})
+            # Longer documents score higher, listed in input order.
+            return self.send(200, {"results": [
+                {"index": i, "relevance_score": len(doc) / 100.0}
+                for i, doc in enumerate(body["documents"])]})
         if path == "/v1/audio/speech":
             return self.send(200, b"RIFFfake", "audio/wav")
         if path == "/v1/images/generations":
             return self.send(200, {"data": [{"b64_json": base64.b64encode(b"PNGfake").decode()}]})
 
         if path == "/api/v1/models/running":
-            return self.send(200, {"running": list(d.running), "instances": {"running": [
-                {"model_id": m, "npu_usage": 10, "active_request_count": 0} for m in d.running]}})
+            for m in list(d.starting):
+                d.starting[m] -= 1
+                if d.starting[m] < 0:
+                    del d.starting[m]
+                    d.running.append(m)
+            waiting = list(d.starting)
+            return self.send(200, {"running": list(d.running), "pending": waiting, "instances": {"running": [
+                {"model_id": m, "npu_usage": 10, "active_request_count": 0} for m in d.running],
+                "pending": waiting}})
         if path == "/api/v1/models/":
-            return self.send(200, [{"model_id": m, "type": t, "total_size": 2 ** 30,
+            return self.send(200, [{"model_id": m, "type": TYPES.get(m, ""),
+                                    "total_size": 2 ** 30,
                                     "status": "running" if m in d.running else "downloaded"}
-                                   for m, t in TYPES.items()])
+                                   for m in d.installed])
         if path == "/api/v1/models/npu/status":
             return self.send(200, {"npu_total": 100, "npu_used": 40, "npu_available": 60})
         if path == "/api/v1/models/unload_all":
@@ -148,14 +176,20 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if path.startswith("/api/v1/models/") and method == "POST":
             model, _, verb = path[len("/api/v1/models/"):].rpartition("/")
             model = urllib.parse.unquote(model)
-            if verb == "start" and model in TYPES:
-                if model not in d.running:
-                    d.running.append(model)
+            if verb == "start":
+                # The real device answers 200 even for a model it does not have.
+                if model in d.installed and model not in d.running:
+                    if d.pending:
+                        d.starting[model] = d.pending
+                    else:
+                        d.running.append(model)
                 return self.send(200, {})
             if verb == "stop":
                 if model in d.running:
                     d.running.remove(model)
                 return self.send(200, {})
+        if path == "/api/v1/boom":
+            return self.send(500, b"Internal Server Error", "text/plain")
         return self.send(404, {"error": "no such route"})
 
     def chat(self, body):
