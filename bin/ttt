@@ -85,6 +85,9 @@ need_device() {
   fi
 }
 
+# For `curl -H @<(bearer)`: the key stays out of argv, which `ps` shows to anyone.
+bearer() { printf 'Authorization: Bearer %s\n' "$KEY"; }
+
 # The resident chat model, or exit with the real reason there is none to use.
 require_model() { tl "$HERE/tiinylib.py" require-model "$1"; }
 
@@ -827,12 +830,12 @@ if failed:
 PYEOF
     ;;
 
-  status|top) manage "$cmd";;
+  status|top) manage "$cmd" ${ARGS[@]+"${ARGS[@]}"};;
 
   models)
     # --all: everything downloaded to the device; else what is loaded now.
-    if [ "$ALL" = 1 ]; then manage ls -d; fi
-    manage ls -l
+    if [ "$ALL" = 1 ]; then manage ls -d ${ARGS[@]+"${ARGS[@]}"}; fi
+    manage ls -l ${ARGS[@]+"${ARGS[@]}"}
     ;;
 
   load)
@@ -930,8 +933,8 @@ PYEOF
       esac
     fi
     if [ "$TMP_SAY" = 1 ]; then
-      [ "$PLAY" = 1 ] || echo "$SAY_OUT"
-      [ "$PLAY" = 1 ] && rm -f "$SAY_OUT"
+      # Played: the temporary file has done its job. Else its path is the result.
+      if [ "$PLAY" = 1 ]; then rm -f "$SAY_OUT"; else echo "$SAY_OUT"; fi
     else
       echo "wrote $SAY_OUT" >&2
     fi
@@ -1191,10 +1194,9 @@ PYEOF
     # inference route logs the traceback. Searchable by text, level and time.
     # The log API answers ONLY on the device's own :8800 — it 404s through the
     # p8800 vhost and through api.tiiny, unlike the rest of the model API. So
-    # find a direct route instead of making the caller supply one: explicit
-    # overrides first, then the proxy (harmless, and right if a later firmware
-    # exposes it), then the fixed USB /30, then the address pcsvr last recorded.
-    # Each candidate is tried against the real endpoint and the first 200 wins.
+    # find a direct route instead of making the caller supply one: TIINY_LOGS_BASE,
+    # then the resolved device's :8800, then the proxy (harmless, and right if a
+    # later firmware exposes it). The first 200 wins.
     #
     # Deliberately side-effect free: pick-device-ip.sh would find the device for
     # us, but it REWRITES pcsvr's hosts file (and can trigger UDP discovery) as
@@ -1206,16 +1208,13 @@ PYEOF
       # The selected device's own :8800 (or the address the vendor CLI records).
       if [ -n "$TL_PORT8800" ]; then cands+=("$TL_PORT8800/api/v1"); fi
       # The proxy answers fast (404 today, and correctly if a later firmware
-      # exposes this). The USB /30 goes LAST: off the host that holds the link
-      # it is unroutable, and an unroutable candidate costs the whole connect
-      # timeout on every single run.
+      # exposes this). No fixed address is tried: the key goes only to the
+      # resolved device. For the USB link, set TIINY_LOGS_BASE.
       cands+=("$MGMT")
-      # Never wander to the USB link when a device was named: it may be another unit.
-      if [ -z "$TL_SELECTED" ]; then cands+=("http://172.20.19.89:8800/api/v1"); fi
       local refused=1
       for c in "${cands[@]}"; do
         code="$(curl -s -m 6 --connect-timeout 2 -o /dev/null -w '%{http_code}' "$c/model-logs/sessions" \
-                -H "Authorization: Bearer $KEY" 2>/dev/null || true)"
+                -H @<(bearer) 2>/dev/null || true)"
         if [ "$code" = "200" ]; then printf '%s' "$c"; return 0; fi
         if [ "$code" = "401" ]; then refused=2; fi
       done
@@ -1230,10 +1229,10 @@ PYEOF
       echo "ttt logs: no route to the device's log API." >&2
       echo "       It answers only on the device's own :8800 and 404s through the" >&2
       echo "       gateway, unlike the rest of the model API. Tried TIINY_LOGS_BASE," >&2
-      echo "       the device's :8800, ${MGMT} and (with no device named) the USB /30." >&2
+      echo "       the device's :8800 and ${MGMT}." >&2
       exit 1
     fi
-    SID="${SESSION_ARG:-$(curl -s -m 15 "${LOGS}/model-logs/sessions" -H "Authorization: Bearer $KEY" 2>/dev/null \
+    SID="${SESSION_ARG:-$(curl -s -m 15 "${LOGS}/model-logs/sessions" -H @<(bearer) 2>/dev/null \
       | "$PY" -c "
 import json,sys
 try: items=json.load(sys.stdin).get('items') or []
@@ -1259,7 +1258,7 @@ print(run[0]['session_id'] if run else '')" 2>/dev/null)}"
     URL="${LOGS}/model-logs/sessions/${SID}/entries?order=desc&limit=${N_ARG:-40}"
     if [ -n "$Q" ]; then URL="$URL&q=$("$PY" -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1]))" "$Q")"; fi
     if [ "$ERRORS" = 1 ]; then URL="$URL&level=error"; fi
-    curl -s -m 30 "$URL" -H "Authorization: Bearer $KEY" | "$PY" -c "
+    curl -s -m 30 "$URL" -H @<(bearer) | "$PY" -c "
 import json,sys
 try: d=json.load(sys.stdin)
 except Exception: sys.exit('ttt logs: unparseable response from the device')
