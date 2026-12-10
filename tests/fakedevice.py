@@ -8,7 +8,8 @@ Knobs: `locked` (everything but /api/v1/connect answers 502), `cut` (the SSE
 stream closes after the first piece), `delay` (seconds per chat reply),
 `installed` (model ids on the device; default all of TYPES), `pending` (how many
 /models/running polls a started model spends in `pending` first), `npu` ({model:
-percent of the NPU}; unlisted models take 10). With `npu` set, a start that does
+percent of the NPU}; unlisted models take 10), `refuse` (models whose start gets
+an error). With `npu` set, a start that does
 not fit unloads the largest loaded models until it does, as the real device does.
 """
 import base64
@@ -40,8 +41,8 @@ TYPES.update({RERANK: "Text Reranking", "Qwen/Qwen3-Embedding-4b": "Text Embeddi
 class FakeDevice:
     def __init__(self, key="key-a", running=(), reply="hello from the fake device",
                  locked=False, cut=False, delay=0.0, ipv6=False, gone=False, installed=None,
-                 pending=0, npu=None):
-        self.npu = npu
+                 pending=0, npu=None, refuse=()):
+        self.npu, self.refuse = npu, refuse  # refuse: models whose start fails
         self.key, self.running, self.reply = key, list(running), reply
         self.ipv6 = ipv6
         self.gone = gone  # the model is listed, then unloaded before the chat call
@@ -196,6 +197,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             model, _, verb = path[len("/api/v1/models/"):].rpartition("/")
             model = urllib.parse.unquote(model)
             if verb == "start":
+                if model in d.refuse:
+                    return self.send(500, b"Internal Server Error", "text/plain")
                 # The real device answers 200 even for a model it does not have.
                 if model in d.installed and model not in d.running:
                     while d.npu is not None and d.running and not d.fits(model):

@@ -24,8 +24,8 @@ REPO = os.environ.get("TTT_REPO") or os.path.dirname(HERE)
 
 def template(h, name, pattern, program):
     """A lackpy template: the deterministic tier, so no model is needed."""
-    os.makedirs(os.path.join(h.root, "ws", ".lackpy", "templates"), exist_ok=True)
-    h.write("ws/.lackpy/templates/%s.tmpl" % name,
+    os.makedirs(os.path.join(h.root, ".lackpy", "templates"), exist_ok=True)
+    h.write(".lackpy/templates/%s.tmpl" % name,
             '---\nname: %s\npattern: "%s"\n---\nfrom pathlib import Path\n%s\n'
             % (name, pattern, program))
 
@@ -45,6 +45,7 @@ def f1_do_read_only():
     template(h, "read", "show the keep file", 'Path("keep.txt").read_text()')
     template(h, "gone", "show a missing file", 'Path("no-such.txt").read_text()')
     ws = os.path.join(h.root, "ws")
+    os.makedirs(ws)
     keep = h.write("ws/keep.txt", "original")
 
     def do(intent):
@@ -59,12 +60,12 @@ def f1_do_read_only():
     r = do("make a new file")
     check("a program that creates a file is refused, and there is no file",
           r[0] != 0 and not os.path.exists(os.path.join(ws, "new.txt")), r)
-    h.write("ws/.lackpy/config.toml", '[profile]\ndefault = "w"\n[profiles.w]\n'
+    h.write(".lackpy/config.toml", '[profile]\ndefault = "w"\n[profiles.w]\n'
             'policy = { read_only = false }\n')
     r = do("overwrite the keep file")
-    check("a workspace profile that allows writes does not override it",
+    check("a profile of yours that allows writes does not override it",
           r[0] != 0 and open(keep).read() == "original", r)
-    os.remove(os.path.join(ws, ".lackpy", "config.toml"))
+    os.remove(os.path.join(h.root, ".lackpy", "config.toml"))
     r = do("show a missing file")
     check("a run that fails exits non-zero with its reason",
           r[0] != 0 and "no-such.txt" in r[2] and "Traceback" not in r[2], r)

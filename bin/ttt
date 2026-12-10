@@ -427,7 +427,8 @@ case "$cmd" in
     err="$(cat "$errf")"; rm -f "$errf"
     # pretty-print the {success, output} envelope if it's JSON, else raw. A
     # failed run is a failed command, whichever way lackpy reports it.
-    RC="$rc" ERR="$err" "$PY" - "$out" <<'PYEOF'
+    # -I: `python -` would import a json.py from the directory you are in.
+    RC="$rc" ERR="$err" "$PY" -I - "$out" <<'PYEOF'
 import json,os,sys
 raw=sys.argv[1]; rc=int(os.environ["RC"]); err=os.environ["ERR"].strip()
 try:
@@ -570,6 +571,59 @@ if "z-image" in model.lower() and len(prompt)>260:
     sys.stderr.write(f"warning: prompt is {len(prompt)} chars; the device may 500 over ~260. Trimming.\n")
     prompt=prompt[:260]
 
+def finish():
+    if transparent:
+        from PIL import Image, ImageFilter
+        from collections import deque
+        im=Image.open(out).convert("RGB"); H,Sa,V=im.convert("HSV").split()
+        hp,sp,vp=H.load(),Sa.load(),V.load(); rp=im.load(); w,h=im.size
+        green=bytearray(w*h)
+        for y in range(h):
+            for x in range(w):
+                if 50<=hp[x,y]<=125 and sp[x,y]>=55 and vp[x,y]>=55: green[y*w+x]=1
+        # flood-fill green from the BORDER: only background connected to the edge is
+        # removed, so green speckles/holes *inside* the subject stay opaque (then get
+        # despilled) — fills eye-gaps and matte speckling automatically.
+        seen=bytearray(w*h); dq=deque()
+        for x in range(w):
+            for y in (0,h-1):
+                i=y*w+x
+                if green[i] and not seen[i]: seen[i]=1; dq.append((x,y))
+        for y in range(h):
+            for x in (0,w-1):
+                i=y*w+x
+                if green[i] and not seen[i]: seen[i]=1; dq.append((x,y))
+        while dq:
+            x,y=dq.popleft()
+            for dx,dy in ((1,0),(-1,0),(0,1),(0,-1)):
+                nx,ny=x+dx,y+dy
+                if 0<=nx<w and 0<=ny<h:
+                    j=ny*w+nx
+                    if green[j] and not seen[j]: seen[j]=1; dq.append((nx,ny))
+        o=Image.new("RGBA",(w,h)); op=o.load()
+        for y in range(h):
+            for x in range(w):
+                r_,g,b=rp[x,y]
+                if seen[y*w+x]: op[x,y]=(r_,g,b,0)                    # edge-connected green -> clear
+                else: op[x,y]=(r_, min(g, max(r_,b)), b, 255)         # subject: hard green despill
+        o.putalpha(o.getchannel("A").filter(ImageFilter.GaussianBlur(0.6)))  # soften the edge
+        o.save(out)
+    px=os.environ.get("PX")
+    if px:                                    # --px N: downscale to an NxN pixel-art sprite
+        from PIL import Image
+        n=int(px); im2=Image.open(out)
+        if im2.mode=="RGBA":
+            im2=im2.crop(im2.getchannel("A").getbbox())     # tight-crop to the subject first
+            w2,h2=im2.size; sc=n/max(w2,h2)
+            sm=im2.resize((max(1,round(w2*sc)),max(1,round(h2*sc))),Image.LANCZOS)
+            r2,g2,b2,a2=sm.split(); a2=a2.point(lambda v:255 if v>=110 else 0)   # hard pixel edges
+            rgb=Image.merge("RGB",(r2,g2,b2)).quantize(colors=16,method=Image.MEDIANCUT).convert("RGB")
+            Image.merge("RGBA",(*rgb.split(),a2)).save(out)
+        else:
+            im2=im2.convert("RGB"); w2,h2=im2.size; sc=n/max(w2,h2)
+            im2.resize((max(1,round(w2*sc)),max(1,round(h2*sc))),Image.LANCZOS)\
+               .quantize(colors=16,method=Image.MEDIANCUT).convert("RGB").save(out)
+
 def go():
     # The vendor CLI renders: it is the path that has been seen to work. It
     # writes into a temporary directory, so a failure never leaves a stale
@@ -577,6 +631,7 @@ def go():
     with tempfile.TemporaryDirectory() as tmp:
         shot=os.path.join(tmp,"image.png")
         argv=["tiiny",*t.vendor_flags(),"run","image","-m",model,"-p",prompt,"-o",shot]
+        written=False
         try:
             d=t.resolve()
             # One lock over load, render and restore: no request of ours lands
@@ -588,64 +643,21 @@ def go():
                 if not code and os.path.isfile(shot) and os.path.getsize(shot):
                     shutil.move(shot,out)
                     shot=out
+                    # Before the restore, which can fail.
+                    finish()
+                    written=True
         except subprocess.TimeoutExpired:
             raise t.DeviceError("`tiiny run image` did not finish in 300s", "timeout") from None
+        except t.DeviceError as e:
+            if not written:
+                raise
+            raise t.DeviceError("the picture was written to %s, but ttt %s" % (out, e),
+                                e.kind) from None
         if code or shot!=out:
             raise t.DeviceError("`tiiny run image` %s" % ("exited %d" % code if code
                                 else "exited 0 but wrote no picture"), "reply")
 
 t.run("image", go)
-if transparent:
-    from PIL import Image, ImageFilter
-    from collections import deque
-    im=Image.open(out).convert("RGB"); H,Sa,V=im.convert("HSV").split()
-    hp,sp,vp=H.load(),Sa.load(),V.load(); rp=im.load(); w,h=im.size
-    green=bytearray(w*h)
-    for y in range(h):
-        for x in range(w):
-            if 50<=hp[x,y]<=125 and sp[x,y]>=55 and vp[x,y]>=55: green[y*w+x]=1
-    # flood-fill green from the BORDER: only background connected to the edge is
-    # removed, so green speckles/holes *inside* the subject stay opaque (then get
-    # despilled) — fills eye-gaps and matte speckling automatically.
-    seen=bytearray(w*h); dq=deque()
-    for x in range(w):
-        for y in (0,h-1):
-            i=y*w+x
-            if green[i] and not seen[i]: seen[i]=1; dq.append((x,y))
-    for y in range(h):
-        for x in (0,w-1):
-            i=y*w+x
-            if green[i] and not seen[i]: seen[i]=1; dq.append((x,y))
-    while dq:
-        x,y=dq.popleft()
-        for dx,dy in ((1,0),(-1,0),(0,1),(0,-1)):
-            nx,ny=x+dx,y+dy
-            if 0<=nx<w and 0<=ny<h:
-                j=ny*w+nx
-                if green[j] and not seen[j]: seen[j]=1; dq.append((nx,ny))
-    o=Image.new("RGBA",(w,h)); op=o.load()
-    for y in range(h):
-        for x in range(w):
-            r_,g,b=rp[x,y]
-            if seen[y*w+x]: op[x,y]=(r_,g,b,0)                    # edge-connected green -> clear
-            else: op[x,y]=(r_, min(g, max(r_,b)), b, 255)         # subject: hard green despill
-    o.putalpha(o.getchannel("A").filter(ImageFilter.GaussianBlur(0.6)))  # soften the edge
-    o.save(out)
-px=os.environ.get("PX")
-if px:                                    # --px N: downscale to an NxN pixel-art sprite
-    from PIL import Image
-    n=int(px); im2=Image.open(out)
-    if im2.mode=="RGBA":
-        im2=im2.crop(im2.getchannel("A").getbbox())     # tight-crop to the subject first
-        w2,h2=im2.size; sc=n/max(w2,h2)
-        sm=im2.resize((max(1,round(w2*sc)),max(1,round(h2*sc))),Image.LANCZOS)
-        r2,g2,b2,a2=sm.split(); a2=a2.point(lambda v:255 if v>=110 else 0)   # hard pixel edges
-        rgb=Image.merge("RGB",(r2,g2,b2)).quantize(colors=16,method=Image.MEDIANCUT).convert("RGB")
-        Image.merge("RGBA",(*rgb.split(),a2)).save(out)
-    else:
-        im2=im2.convert("RGB"); w2,h2=im2.size; sc=n/max(w2,h2)
-        im2.resize((max(1,round(w2*sc)),max(1,round(h2*sc))),Image.LANCZOS)\
-           .quantize(colors=16,method=Image.MEDIANCUT).convert("RGB").save(out)
 print(out)
 PYEOF
     ;;

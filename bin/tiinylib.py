@@ -539,35 +539,40 @@ class Device:
 
     @contextlib.contextmanager
     def borrowed(self, model, keep=False):
-        """`model` loaded for one job. If loading it cost a chat model, then on the
-        way out (failed job too) unload it and load that chat model again, unless
-        `keep`. The caller holds the lock."""
-        chat = [] if model in self.running() else self.chat_models()
+        """`model` loaded for one job. If the device unloaded other models to fit
+        it, then on the way out (failed job too) unload it and load them again,
+        unless `keep`. The caller holds the lock."""
+        before, chat = [], []
+        if model not in self.running():
+            before, chat = self.running(), self.chat_models()
         try:
             self.ensure_service_model(model)
             yield
         finally:
-            if chat:
-                self._give_back(model, [m for m in chat if m not in self.running()], keep)
+            if before:
+                up = self.running()
+                self._give_back(model, [m for m in before if m not in up], chat, keep)
 
-    def _give_back(self, borrowed, gone, keep):
+    def _give_back(self, borrowed, gone, chat, keep):
         if not gone:
             return
         unit = "-C %s " % shlex.quote(self.name) if self.selected and self.name else ""
         how = "; ".join("ttt %sload %s" % (unit, shlex.quote(m)) for m in gone)
+        print("the device unloaded %s" % ", ".join(gone), file=sys.stderr, flush=True)
         if keep:
-            print("%s stays loaded (--keep); the device unloaded %s. To get it back: %s"
-                  % (borrowed, ", ".join(gone), how), file=sys.stderr, flush=True)
+            print("%s stays loaded (--keep). To get the rest back: %s" % (borrowed, how),
+                  file=sys.stderr, flush=True)
             return
         try:
             self.stop(borrowed)
             print("unloaded %s; loading %s again…" % (borrowed, ", ".join(gone)),
                   file=sys.stderr, flush=True)
             for m in gone:
-                self._start_and_wait(m, lambda: m in self.chat_models())
+                loaded = self.chat_models if m in chat else self.running
+                self._start_and_wait(m, lambda: m in loaded())
                 print("loaded %s again" % m, file=sys.stderr, flush=True)
         except DeviceError as e:
-            raise DeviceError("could not restore the chat model (%s). Run: %s" % (e, how),
+            raise DeviceError("could not restore every model (%s). Run: %s" % (e, how),
                               e.kind) from None
 
     def ensure_chat_model(self, model):

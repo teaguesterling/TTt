@@ -92,15 +92,22 @@ A model that is not installed fails at once, with the `ttt tiiny download`
 command that gets it.
 
 **`do` is read-only.** The program can read files under `--path` and cannot
-write any. `ttt` runs lackpy with `policy = { read_only = true }`, whatever the
-directory's own lackpy profile says.
+write any. `ttt` runs lackpy with `policy = { read_only = true }`, whatever your
+own lackpy profile says.
+
+`do` ignores a `.lackpy/` folder in the target directory, because that file can
+start commands and choose where your API key is sent. Put your model provider,
+profiles and templates in `~/.lackpy/`. `do` starts no MCP server and loads no
+configured tool, from either place. A `.claude/settings.json` in the target
+directory can deny a read, but cannot allow one.
 
 **`image` and your chat model.** A large image model does not fit beside a large
-chat model, so the device unloads the chat model to load it. `ttt image` says so
-first, and after the picture is written it unloads the image model and loads the
-chat model again. `--keep` leaves the image model loaded. The vendor `tiiny`
-CLI renders the picture with the key in its vendor config file, so
-`TIINY_AUTH_KEY` does not reach it.
+chat model, so the device unloads models to load it. `ttt image` says so first,
+and after the picture is written it names every model the device unloaded,
+unloads the image model, and loads them again. `--keep` leaves the image model
+loaded. If loading them again fails, the picture is still written, and the error
+says where. The vendor `tiiny` CLI renders the picture with the key in its vendor
+config file, so `TIINY_AUTH_KEY` does not reach it.
 
 **`say` and `listen`.** Speech synthesis needs a TTS model resident — the
 service returns 503 until then — so `say` loads one on demand; it costs ~0% of
