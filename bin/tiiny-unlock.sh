@@ -19,24 +19,22 @@
 # environment (never pass it as an argument) and this falls back to
 # check_main_password first.
 #
-# Addressing: TIINY_IP forces a direct connection; otherwise the auth vhost
-# (auth.api.tiiny) is used, which rides the bridge like everything else.
+# Which device: the same lookup `ttt` uses, so the address and the key always
+# belong together. TIINY_IP, TIINY_HOST and TIINY_AUTH_KEY work as for `ttt`.
 set -uo pipefail
 
 HERE="$(dirname "$(readlink -f "$0")")"
 # A selected device must supply address and key together: that is `ttt unlock`.
 if [ -n "${TTT_DEVICE:-}${TTT_SELECT_CONFIG:-}" ]; then exec "$HERE/ttt" unlock; fi
 
-if [ -n "${TIINY_IP:-}" ]; then
-  BASE="http://$TIINY_IP/api/v1"
-  H=(-H "Host: ${TIINY_AUTH_HOST:-auth.api.tiiny}")
-else
-  BASE="http://${TIINY_AUTH_HOST:-auth.api.tiiny}/api/v1"
-  H=()
-fi
-
-# Key: TIINY_AUTH_KEY, else the same lookup `ttt` uses.
-KEY="$(python3 "$HERE/tiinylib.py" key)" || exit 1
+e="$(python3 "$HERE/tiinylib.py" shell-env)" || exit 1
+eval "$e"
+BASE="$TL_AUTH_BASE"; KEY="$TL_KEY"
+# A direct address needs to be told which vhost the request is for.
+H=()
+[ -z "$TL_DIRECT" ] || H=(-H "Host: ${TIINY_AUTH_HOST:-auth.api.tiiny}")
+# Secrets reach curl on a file descriptor, never in argv (`ps` shows argv).
+bearer() { printf 'Authorization: Bearer %s\n' "$KEY"; }
 
 # data_state needs no token, so it answers even when the key is wrong.
 state() {
@@ -55,24 +53,23 @@ echo "device data_state: $cur"
 if [ -n "${TIINY_MAIN_PASSWORD:-}" ]; then
   echo "verifying main password…"
   timeout 15 curl -sS "${H[@]}" -X POST -H 'Content-Type: application/json' \
-    -d "{\"main_password\":\"$TIINY_MAIN_PASSWORD\"}" \
+    -d @<(printf '{"main_password":"%s"}' "$TIINY_MAIN_PASSWORD") \
     "$BASE/account/check_main_password" >/dev/null 2>&1 || true
 fi
 
 echo "requesting unlock…"
 resp=$(timeout 40 curl -sS "${H[@]}" -X POST -H 'Content-Type: application/json' \
-  -d "{\"auth_key\":\"$KEY\"}" "$BASE/account/unlock_with_auth_key" 2>/dev/null)
+  -d @<(printf '{"auth_key":"%s"}' "$KEY") "$BASE/account/unlock_with_auth_key" 2>/dev/null)
 echo "  $(echo "$resp" | python3 -c 'import json,sys
 try: d=json.load(sys.stdin); print("status:",d.get("status"),"data_state:",d.get("data_state"))
 except Exception: print(sys.stdin.read()[:120])' 2>/dev/null)"
 
 # data_state flips before the backend is ready, so wait on the model API too.
-MODELS="${TIINY_IP:+http://$TIINY_IP/v1/models}"
-MODELS="${MODELS:-http://${TIINY_HOST:-api.tiiny}/v1/models}"
+MODELS="$TL_BASE/v1/models"
 echo "waiting for /data to mount and the backend to come up…"
 for i in $(seq 1 45); do
   s=$(state)
-  code=$(timeout 8 curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $KEY" "$MODELS" 2>/dev/null)
+  code=$(timeout 8 curl -sS -o /dev/null -w '%{http_code}' -H @<(bearer) "$MODELS" 2>/dev/null)
   if [ "$s" = "unlocked" ] && [ "$code" = "200" ]; then
     echo "  unlocked — model API ready (t+$((i*6))s)"; exit 0
   fi
