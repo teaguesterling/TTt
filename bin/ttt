@@ -849,7 +849,15 @@ PYEOF
     fi
     MODEL="$(resolve_model "${ARGS[0]}")" || exit 1
     tl "$HERE/tiinylib.py" require-installed load "$MODEL" || exit 1
-    manage load -y "$MODEL"
+    if (: </dev/tty) 2>/dev/null; then manage load -y "$MODEL"; fi
+    # No terminal. The vendor `load` opens one even with -y, so when it says it
+    # could not, ask the device to start the model ourselves.
+    j=(); if [ "$JSON" = 1 ]; then j=(--json); fi
+    rc=0; said="$(tl "$HERE/tiinylib.py" manage load -y "$MODEL" ${j[@]+"${j[@]}"} 2>&1)" || rc=$?
+    case "$said" in
+      *"could not open a new TTY"*) tl "$HERE/tiinylib.py" start load "$MODEL"; exit $?;;
+    esac
+    printf '%s\n' "$said"; exit "$rc"
     ;;
 
   unload)

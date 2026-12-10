@@ -22,6 +22,7 @@ one device take turns through a lock file; the device serves one at a time.
 Shell callers:  tiinylib.py shell-env | key | require-model WHO
                 tiinylib.py require-installed WHO MODEL
                 tiinylib.py resolve-model WHO NAME | aliases
+                tiinylib.py start WHO MODEL    load, without the vendor CLI
                 tiinylib.py tiiny ARGS…    the vendor CLI, for a selected device
                 tiinylib.py manage ARGS…   the same, for ttt status/models/load…
 """
@@ -852,6 +853,19 @@ def _cli(argv):
             model = d.pick(role, have)
             note = "" if not model or model in have else "  (not installed)"
             print("%-7s %s%s" % (role, model or "not installed", note))
+    elif what == "start":
+        who, model = argv[1], argv[2]
+
+        def start():
+            d = resolve()
+            if model in d.running():
+                print("already loaded: %s" % model)
+                return
+            print("loading %s…" % model, file=sys.stderr, flush=True)
+            d._start_and_wait(model, lambda: model in d.running())
+            print("loaded: %s" % model)
+
+        run(who, start)
     elif what == "require-installed":
         run(argv[1], lambda: resolve().require_installed(argv[2]))
     elif what == "tiiny":

@@ -9,6 +9,7 @@ cases at another checkout.
 import os
 import socket
 import struct
+import subprocess
 import sys
 import zlib
 
@@ -97,6 +98,27 @@ def a_api():
     r = h.ttt("-C", "unit-a", "load", EMB)
     check("`ttt load` passes -y, so the vendor CLI needs no terminal",
           r[0] == 0 and h.vendor_argv()[-3:] == ["load", "-y", EMB], (r, h.vendor_argv()))
+
+
+def a_load_no_tty():
+    print("== A: `load` works with no terminal, where the vendor CLI cannot ==")
+    h = Home()
+    dev = FakeDevice(running=[CHAT]).start()
+    h.unit("unit-a", dev)
+    os.rename(os.path.join(h.bin, "tiiny"), os.path.join(h.bin, "tiiny.base"))
+    # The vendor CLI as measured: `load -y` still opens /dev/tty.
+    script(os.path.join(h.bin, "tiiny"), '''#!/bin/sh
+case " $* " in *" load "*)
+  echo "could not open a new TTY: open /dev/tty: no such device or address"; exit 1;; esac
+exec %s "$@"
+''' % os.path.join(h.bin, "tiiny.base"))
+    p = subprocess.run(["setsid", "-w", td.TTT, "-C", "unit-a", "load", EMB], env=h.env(),
+                       capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=25,
+                       cwd=h.root)
+    r = (p.returncode, p.stdout, p.stderr)
+    check("it loads the model through the device API, beside the chat model",
+          r[0] == 0 and "loaded: " + EMB in r[1] and dev.running == [CHAT, EMB]
+          and not dev.paths("/stop"), (r, dev.running))
 
 
 def a_host_mgmt():
@@ -395,7 +417,7 @@ def e_rerank():
           and CHAT in r[2] and not bodies(dev, "/v1/rerank"), r)
 
 
-GROUPS = {f.__name__: f for f in (a_pending, a_ocr_default, a_not_installed, a_api, a_host_mgmt,
+GROUPS = {f.__name__: f for f in (a_pending, a_ocr_default, a_not_installed, a_api, a_load_no_tty, a_host_mgmt,
                                   a_dialog,
                                   a_unreachable, b_aliases, b_load, c_image,
                                   d_do, d_librarian, d_code,
