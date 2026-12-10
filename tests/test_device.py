@@ -52,9 +52,10 @@ class Home:
         self.root = self.tmp.name
         self.bin = os.path.join(self.root, "stubs")
         os.makedirs(self.bin)
-        # status/doctor probe the local router with curl; never touch it.
+        # status/doctor probe the local router with curl, and `logs` falls back to
+        # the device's fixed USB address. Never touch either.
         script(os.path.join(self.bin, "curl"),
-               '#!/bin/sh\nfor a in "$@"; do case "$a" in *127.0.0.1:47600*) exit 7;; esac; done\n'
+               '#!/bin/sh\nfor a in "$@"; do case "$a" in *127.0.0.1:47600*|*172.20.19.89*) exit 7;; esac; done\n'
                'exec %s "$@"\n' % shlex.quote(shutil.which("curl")))
         # The real vendor CLI would reach a real device. `auth key` prints the
         # file's "stubKey"; anything else records its argv and exits with the
@@ -78,7 +79,7 @@ class Home:
         with open(os.path.join(guard, "sitecustomize.py"), "w") as f:
             f.write("import socket\n_c = socket.socket.connect\n"
                     "def connect(self, a):\n"
-                    "    if isinstance(a, tuple) and a[1] == 47600:\n"
+                    "    if isinstance(a, tuple) and (a[1] == 47600 or a[0] == '172.20.19.89'):\n"
                     "        raise ConnectionRefusedError('blocked by the test')\n"
                     "    return _c(self, a)\n"
                     "socket.socket.connect = connect\n")
