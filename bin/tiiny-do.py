@@ -11,6 +11,7 @@ default profile still picks the model; the profile's policy is replaced.
 When no template or rule covers the intent and that file names no inference
 provider, the device ttt selected writes the program.
 """
+import ast
 import asyncio
 import dataclasses
 import json
@@ -68,6 +69,21 @@ def with_device(config, device):
         inference_providers={**config.inference_providers, DEVICE_TIER: tier})
 
 
+def assigned_name(program):
+    """The name `program`'s last statement assigns, if it assigns exactly one."""
+    try:
+        last = ast.parse(program).body[-1]
+    except (SyntaxError, IndexError):
+        return None
+    if isinstance(last, ast.Assign) and len(last.targets) == 1:
+        target = last.targets[0]
+    elif isinstance(last, ast.AnnAssign) and last.value is not None:
+        target = last.target
+    else:
+        return None
+    return target.id if isinstance(target, ast.Name) else None
+
+
 def run(workspace, intent):
     from lackpy.config import load_config
     from lackpy.profiles import Profile
@@ -90,9 +106,22 @@ def run(workspace, intent):
     base = Profile.from_config(table) if table else Profile()
     profile = dataclasses.replace(base, policy={"read_only": True})
 
+    async def ask(svc, profile):
+        result = await svc.delegate(intent, profile=profile)
+        # lackpy returns the value of a final expression only, and models often end
+        # in `result = …`. delegate() does not return the variables; run_program()
+        # does, so run it again (it is read-only) and take that one.
+        if result.get("success") and result.get("output") is None:
+            name = assigned_name(result.get("program") or "")
+            if name:
+                again = await svc.run_program(result["program"], profile=profile)
+                if again.success:
+                    result["output"] = again.variables.get(name)
+        return result
+
     def delegate(config, profile):
         svc = LackpyService(workspace=workspace, config=config, path_policy_loader=loader)
-        return asyncio.run(svc.delegate(intent, profile=profile))
+        return asyncio.run(ask(svc, profile))
 
     try:
         result = delegate(config, profile)

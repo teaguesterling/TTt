@@ -36,20 +36,8 @@ elif [ -x "$HERE/../.venv/bin/python" ]; then
 else
   PY="$(command -v python3)"
 fi
-# Nothing runs from the directory you are in. `python -c` and `python -` would
-# import from it first, and what ttt runs gets the device key. PYTHONSAFEPATH
-# stops that from Python 3.11; an older one ignores it, so it is refused.
-export PYTHONSAFEPATH=1
-if [ -n "${PYTHONPATH:-}" ]; then  # an empty or relative entry means that directory too
-  IFS=: read -r -a _entries <<<"$PYTHONPATH"
-  PYTHONPATH=""
-  for _e in ${_entries[@]+"${_entries[@]}"}; do
-    case "$_e" in /*) PYTHONPATH="${PYTHONPATH:+$PYTHONPATH:}$_e";; esac
-  done
-  export PYTHONPATH
-fi
-"$PY" -c 'import sys; sys.exit(sys.version_info < (3, 11))' ||
-  { echo "ttt: needs Python 3.11 or newer; $PY is older" >&2; exit 3; }
+# Nothing runs from the directory you are in, and an old python3 is refused.
+. "$HERE/pysafe.sh" || exit 3
 # Optional config: ~/.config/ttt/config — plain KEY=VALUE lines (no shell exec),
 # defining per-operation defaults like TTT_OCR_ENGINE / TTT_OCR_MODEL. A value
 # already present in the environment WINS (so an exported env var or a --flag

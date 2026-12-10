@@ -13,6 +13,7 @@
 # comes from the same lookup, so the key is checked against its own device.
 # Nothing is written to disk.
 set -euo pipefail
+. "$(dirname "$(readlink -f "$0")")/pysafe.sh" || exit 3  # imports nothing from cwd
 
 HERE="$(dirname "$(readlink -f "$0")")"
 if [ -n "${TIINY_API_KEY:-}" ]; then
