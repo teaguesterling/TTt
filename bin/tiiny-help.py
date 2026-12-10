@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""`ttt <cmd> --help`: one command's usage, wrapped to the terminal.
+
+Layout for a narrow (phone) terminal: the command or flag on its own line, its
+description indented below. Never two columns. The one-screen index is usage()
+in `ttt`.
+"""
+import shutil
+import sys
+import textwrap
+
+SMART = ("--smart", "Use a reasoning model. Load one first: ttt load smart")
+JSON = ("--json", "Machine-readable output.")
+OUT = ("--out FILE", "Where to write the result.")
+PLAY = ("--play", "Play the audio when it is ready.")
+MODEL = ("--model ID", "Use this model, not the default one.")
+STDIN = "TEXT can be an argument, - for stdin, --text TEXT, or --file FILE."
+VENDOR = "Runs the vendor CLI on the selected device and exits with its code."
+
+# command: (usage lines, description, [(flag, description)])
+HELP = {
+    "ask": (["ttt ask TEXT"],
+            "Ask the loaded chat model a question. " + STDIN, [
+                ("--code [DIR]", "Ask about the code in DIR (default: this directory). "
+                                 "Needs fastmcp and squackit."),
+                ("--librarian", "Ask a tiibrarian document corpus. Needs duckdb. The "
+                                "passages are real; claims about them are not checked."),
+                ("--topk N", "With --librarian: passages to retrieve."),
+                ("--chars N", "With --librarian: longest passage."),
+                ("--corpus FILE", "With --librarian: the corpus file."),
+                ("--raw", "With --librarian: show the passages only."),
+                SMART]),
+    "prompt": (["ttt prompt [TEXT]"],
+               "Text in, text out, for pipes. Reads stdin when there is no argument.", [
+                   ("--template FILE", "Put the text where FILE says {{input}}."),
+                   ("--dialog", "Ask and answer in windows (needs zenity).")]),
+    "dialog": (["ttt dialog [TEXT]"],
+               "Like prompt, with an entry window and an answer window. Needs zenity and "
+               "a display; without them it uses the terminal.", [
+                   ("--template FILE", "Put the text where FILE says {{input}}.")]),
+    "code": (["ttt code TEXT"], "Ask the device to write code. " + STDIN, [SMART]),
+    "review": (["ttt review FILE"],
+               "A first-pass code review of one file: real defects, with line numbers. "
+               "FILE can be - for stdin.", [SMART]),
+    "judge": (["ttt judge RUBRIC CANDIDATE"],
+              "Grade CANDIDATE against each item of RUBRIC.", [SMART]),
+    "decide": (['ttt decide QUESTION --option A --option B'],
+               "The device picks one option and scores all of them. Exit code 0: a valid "
+               "record. 1: device error. 2: bad reply or bad arguments.", [
+                   ("--option TEXT", "One choice. Give 2 to 10."),
+                   ("--criteria TEXT", "Something to judge by. Repeat as needed."),
+                   JSON,
+                   ("--response FILE", "Parse a saved reply (- for stdin) and do not call "
+                                       "the device."),
+                   ("--route NAME", "Ask this model, not the loaded one. Needed with "
+                                    "TTT_VIA_WOOLLAMA=1."),
+                   SMART]),
+    "rerank": (["ttt rerank QUERY CANDIDATE..."],
+               "Order the candidates by relevance to QUERY, using the chat model.", [
+                   ("--file FILE", "Read the candidates from FILE, one per line.")]),
+    "duckeye": (["ttt duckeye REQUEST"],
+                "The device writes a duckeye command for your request, and ttt runs it "
+                "without a shell. Needs duckeye.", [
+                    ("--path DIR", "Look in DIR."),
+                    ("--dry-run", "Show the command; do not run it."),
+                    ("--answer", "Answer from the command's output."),
+                    ("--allow-where", "Let the command filter rows.")]),
+    "do": (["ttt do TEXT"],
+           'A sandboxed file task, run by lackpy. Phrase it as "return X". Needs lackpy.', [
+               ("--path DIR", "Work in DIR.")]),
+    "image": (["ttt image TEXT"], "Make a picture from a description.", [
+        ("--transparent", "Transparent background. Needs Pillow."),
+        ("--px N", "An N by N pixel sprite. Needs Pillow."),
+        OUT]),
+    "ocr": (["ttt ocr IMAGE"], "Read the text in a picture. IMAGE can be - for stdin.", [
+        ("--engine NAME", "tiiny (the device, default) or rapidocr (this computer's CPU; "
+                          "needs rapidocr_onnxruntime)."),
+        MODEL, OUT]),
+    "embed": (["ttt embed TEXT..."],
+              "Text to an embedding vector. With several texts, one JSON line each.", [
+                  ("--file FILE", "Embed each line of FILE.")]),
+    "say": (["ttt say TEXT"], "Text to speech on the device. Reads stdin when there is no "
+                              "argument.", [
+        ("--voice NAME", "Voice (default F1)."),
+        ("--lang CODE", "Language (default auto)."),
+        MODEL, PLAY, OUT]),
+    "asr": (["ttt asr AUDIO"],
+            "Speech to text, from any audio or video file that ffmpeg can read. AUDIO can "
+            "be - for stdin. The speech model loads beside the chat model, which stays "
+            "loaded. Needs ffmpeg.", [
+                ("--timestamps", "Include times."), MODEL, OUT]),
+    "listen": (["ttt listen"],
+               "Record from the microphone, then turn it to text. Needs a recorder "
+               "(parecord, pw-record or arecord) and ffmpeg.", [
+                   ("--seconds N", "How long to record (default 8)."), OUT]),
+    "music": (["ttt music TEXT"], "Make music from a description.", [
+        ("--seconds N", "Length (default 10)."),
+        ("--full", "A track three times as long, with --seconds of preview."),
+        MODEL, PLAY, OUT]),
+    "status": (["ttt status"], "Device health. " + VENDOR, [JSON]),
+    "top": (["ttt top"], "NPU use and loaded models. " + VENDOR, [JSON]),
+    "models": (["ttt models"], "The models loaded now. " + VENDOR, [
+        ("--all", "Every model downloaded to the device."), JSON]),
+    "load": (["ttt load NAME"],
+             "Load a model. NAME is a model ID or an alias: fast smart 35b small coder "
+             "tts asr music embed. Set your own aliases in ttt/models, in your config "
+             "directory. " + VENDOR, [JSON]),
+    "unload": (["ttt unload NAME"], "Unload a model. NAME is a model ID or an alias. "
+               + VENDOR, [("--all", "Unload every model."), JSON]),
+    "unlock": (["ttt unlock"],
+               "Unlock the device's storage after a reboot. Until then, requests fail "
+               "with HTTP 502.", []),
+    "doctor": (["ttt doctor"],
+               "Check the whole path to the device and say what is wrong.", []),
+    "logs": (["ttt logs [TEXT]"],
+             "Search the device's own service log, for the cause behind a 500 or 502. "
+             "Needs a direct route to the device.", [
+                 ("--errors", "Errors only."),
+                 ("-n N", "How many lines."),
+                 ("--session ID", "An older log session.")]),
+    "api": (["ttt api PATH"],
+            "Call the device's management API with your key. PATH is under /api/v1, "
+            "for example /models/storage.", [("--post JSON", "POST this body.")]),
+    "tiiny": (["ttt tiiny ARGS..."],
+              "Run the vendor tiiny CLI. With -C or TTT_DEVICE, it gets that device's "
+              "--config. For its own help: ttt tiiny help", []),
+}
+
+COMMON = ("Any command takes -C NAME|FILE (or --device NAME) to pick the device. "
+          "Exit codes: 0 ok, 1 failed, 2 bad usage, 3 something is missing.")
+
+
+def render(cmd, width):
+    usage, text, flags = HELP[cmd]
+    width = max(width, 20)
+
+    def wrap(s, indent=""):
+        return textwrap.wrap(s, width, initial_indent=indent, subsequent_indent=indent,
+                             break_on_hyphens=False)
+
+    out = []
+    for line in usage:
+        out += textwrap.wrap(line, width, subsequent_indent="    ", break_on_hyphens=False)
+    out += wrap(text, "  ")
+    for flag, desc in flags:
+        out += [""] + wrap(flag) + wrap(desc, "  ")
+    out += [""] + wrap(COMMON)
+    return "\n".join(out)
+
+
+if __name__ == "__main__":
+    name = sys.argv[1] if len(sys.argv) > 1 else ""
+    if name not in HELP:
+        print("ttt: unknown command: %s (see ttt --help)" % name, file=sys.stderr)
+        sys.exit(2)
+    print(render(name, shutil.get_terminal_size((80, 24)).columns))

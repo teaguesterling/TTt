@@ -23,7 +23,7 @@
 # (auth.api.tiiny) is used, which rides the bridge like everything else.
 set -uo pipefail
 
-HERE="$(cd "$(dirname "$0")" && pwd)"
+HERE="$(dirname "$(readlink -f "$0")")"
 # A selected device must supply address and key together: that is `ttt unlock`.
 if [ -n "${TTT_DEVICE:-}${TTT_SELECT_CONFIG:-}" ]; then exec "$HERE/ttt" unlock; fi
 

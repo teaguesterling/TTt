@@ -53,7 +53,7 @@ done
 [ -n "$NAME" ] || NAME=$(basename "$HF_URL")
 
 # ---- device + auth ----------------------------------------------------------
-HERE="$(cd "$(dirname "$0")" && pwd)"
+HERE="$(dirname "$(readlink -f "$0")")"
 AUTH_DIR="$HOME/.local/share/tiiny-pcsvr/auth_data"
 # Management API. Default is the NAME p8800.api.tiiny on :80 — the device's own
 # nginx maps that vhost to its internal 8800, so it rides the bridge host's Caddy proxy.

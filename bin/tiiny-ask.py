@@ -14,7 +14,12 @@ Design notes baked in from evaluation:
 - device serves one model at a time; ensure the target is loaded before use.
 """
 import argparse, asyncio, json, os, shutil, sys
-from fastmcp import Client
+
+try:
+    from fastmcp import Client
+except ImportError:
+    print("tiiny-ask: `ttt ask --code` needs fastmcp — pip install fastmcp", file=sys.stderr)
+    sys.exit(3)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
@@ -41,11 +46,11 @@ def squackit_bin():
     found = shutil.which("squackit")
     if found:
         return found
-    raise SystemExit(
-        "tiiny-ask: squackit not found — it is what drives the code-intelligence\n"
-        "           tools, so `ttt ask --code` cannot run without it.\n"
-        f"           Looked at: $SQUACKIT, {local}, then PATH.\n"
-        "           Install squackit, or set SQUACKIT=/path/to/squackit.")
+    print("tiiny-ask: squackit not found — it is what drives the code-intelligence\n"
+          "           tools, so `ttt ask --code` cannot run without it.\n"
+          f"           Looked at: $SQUACKIT, {local}, then PATH.\n"
+          "           Install squackit, or set SQUACKIT=/path/to/squackit.", file=sys.stderr)
+    raise SystemExit(3)
 ROUTE = os.environ.get("TIINY_ROUTE", "default")  # device model id; 'default' = loaded model
 MAX_STEPS = 12
 
