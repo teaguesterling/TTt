@@ -15,8 +15,8 @@ git clone https://github.com/teaguesterling/TTt.git ~/tiiny-tools
 ~/tiiny-tools/bin/ttt doctor
 ```
 
-The vendor CLI writes the device's address and your auth key to
-`~/.tiiny/config.json`, and `ttt` reads both from there. That is the whole
+The vendor CLI writes its config to `~/.local/tiiny/config.json`. `ttt` takes
+the device's address from it and gets the key by running `tiiny auth key`. That is the whole
 setup: **no Wine, no `pcsvr`, no bridge host, no vendor `.exe`.** Then step 8
 if you want the woollama router, step 9 if you want the watcher.
 
@@ -39,7 +39,7 @@ Two artifacts are **not** in this repo and cannot be — they're vendor binaries
 | | where from |
 |---|---|
 | `TiinyOS-<version>-setup.exe` | the vendor's Windows installer |
-| the device auth key | `tiiny login` writes it to `~/.tiiny/config.json`; `pcsvr` separately writes it to `~/.local/share/tiiny-pcsvr/auth_data/<serial>.json` once paired. Either satisfies `ttt`. |
+| the device auth key | `tiiny login` stores it for the vendor CLI, and `ttt` asks for it with `tiiny auth key`. `pcsvr` separately writes it to `~/.local/share/tiiny-pcsvr/auth_data/<serial>.json` once paired. |
 
 Everything else is either in this repo or built by the steps below.
 

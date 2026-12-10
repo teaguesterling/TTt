@@ -89,14 +89,15 @@ models = [
   default = "Qwen/Qwen3-30B-A3B-Instruct"  # fast, thinking off
 ```
 
-**Both names are required, not a preference.** `ttt code`, `ttt review` and
-`ttt judge` post to `device-fast/default`, and to `device/default` under
-`--smart`. A config defining only `device` leaves plain `ttt code` with nothing
-to call — woollamad answers, but for a route that isn't there.
+**Both routes are required, not a preference.** With `TTT_VIA_WOOLLAMA=1`,
+`ttt code`, `ttt review` and `ttt judge` post to a fast route, and to a second
+one under `--smart`. (Without that variable they call the device directly.) A
+config defining only the second leaves plain `ttt code` with nothing to call —
+woollamad answers, but for a route that isn't there.
 
-The names `device` and `device-fast` here are examples. `bin/ttt` sets the
-route names it posts to (the `ROUTE=` lines); match your config to those, or
-change them there.
+The names `device` and `device-fast` in the config above are examples.
+`bin/ttt` sets the route names it posts to (the `ROUTE=` lines); match your
+config to those, or change them there.
 
 Four settings worth understanding, each learned the hard way:
 

@@ -56,7 +56,7 @@ ttt ask    "<question>" [--smart]                ask the device (general; defaul
 ttt ask    --code [DIR] "<question>"             agentic code-intelligence
 ttt ask    --librarian "<question>" [--raw]      answer from a tiibrarian corpus
 ttt do     "<intent>"   [--path DIR]             read-only file task via lackpy
-ttt code   "<prompt>"   [--smart]                direct coding via woollama
+ttt code   "<prompt>"   [--smart]                write code
 ttt review <file>       [--smart]                first-pass code review
 ttt judge  <rubric> <candidate> [--smart]        grade candidate against rubric
 ttt image  "<prompt>" [--transparent] [--px N] [--out F] [--keep]
@@ -74,7 +74,7 @@ ttt load   <alias|ID>                            load a model (aliases below)
 ttt unload <alias|ID> | --all                    free NPU again
 ttt models [--all | --aliases]                   loaded, installed, or role names
 ttt top                                          NPU budget + resident models
-ttt status                                       device + woollama health
+ttt status                                       device health
 ttt doctor                                       every check, in diagnostic order
 ttt logs   ["<text>"] [--errors] [-n N]          the device's own service log
 ttt api    <PATH> [--post JSON]                  raw authenticated API call
@@ -156,7 +156,8 @@ handful of strings, not a scoring function. stderr says which one ran.
 **One payload rule, everywhere.** A bare argument is the payload — text for the
 text commands, a path for the file ones. `-` is stdin for both. `--text` and
 `--file` say the same thing explicitly, and with no argument at all a piped
-stdin is read anyway, so the dash is optional in a pipeline:
+stdin is read anyway, so the dash is optional in a pipeline. An argument wins:
+the pipe is then ignored.
 
 ```bash
 ttt say "hello"            ttt ocr shot.png          # bare argument
@@ -178,7 +179,7 @@ like any other Unix tool, and a dialog is just another stage:
 
 ```bash
 ttt listen | ttt prompt --template card.md | duckeye -Q -        # speech → selector → code
-cat notes.md | ttt prompt "summarise in two sentences" | ttt say --play
+(echo "summarise in two sentences:"; cat notes.md) | ttt prompt | ttt say --play
 ttt prompt --dialog                                              # same command, zenity front end
 ```
 
@@ -219,7 +220,7 @@ venv-beside-script → venv-one-level-up → system `python3`.
 | `ask --code` | `squackit` from a venv beside the script, plus the `fastmcp` package (`tiiny-ask.py` imports it at the top) |
 | `do` | `lackpy`, from a venv beside the script or on `PATH` |
 | `ask --librarian` | a `python3` with `duckdb`, and a `tiibrarian` checkout (`TIIBRARIAN_HOME`) |
-| `code`, `review`, `judge` | **a woollama router on `127.0.0.1:47600`** — the address is hardcoded, so these three do nothing without it. See [`woollama.md`](woollama.md). |
+| `code`, `review`, `judge` | nothing more; with `TTT_VIA_WOOLLAMA=1`, a woollama router on `127.0.0.1:47600` (see [`woollama.md`](woollama.md)) |
 | `asr` | `ffmpeg`, which converts the input to the raw PCM16 the device expects |
 | `listen` | a recorder — `parecord`, `pw-record` or `arecord` — and `ffmpeg`, since it hands the recording to `asr` |
 | `say --play`, `music --play` | a player: `paplay`, `pw-play`, `aplay` or `ffplay` |

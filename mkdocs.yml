@@ -40,6 +40,7 @@ theme:
 
 nav:
   - Home: index.md
+  - Manual: manual.md
   - Setting up:
       - From scratch: from-scratch.md
       - Running the desktop app on Linux: linux-desktop.md

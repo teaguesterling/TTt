@@ -1,0 +1,837 @@
+# ttt: the manual
+
+`ttt` runs tasks on a Tiiny unit: ask, review, rank, draw, read pictures. The vendor `tiiny` CLI manages the unit itself.
+
+Every block below is a real run against a unit called `mytiiny` on 2026-12-10, with `ttt` at commit `61c0f48`. The loaded chat model was `Qwen/Qwen3.6-35B-A3B-Turbo`. The only edits: unit names are changed (this one to `mytiiny`), addresses, home paths and one instance id are replaced with `<…>` or `~`, and long output is cut where marked.
+
+## ttt and tiiny
+
+| You want to | Use | Why |
+|---|---|---|
+| Ask, write code, review, rank, draw, OCR, embed | `ttt` | These are tasks. The vendor CLI does not wrap most of them. |
+| See health, NPU use, models | `ttt status`, `top`, `models` | Each one runs `tiiny` on the unit that `ttt` selected. |
+| Load or unload a model | `ttt load`, `ttt unload` | `tiiny` does the work. `ttt` adds role names such as `embed`. |
+| Scan, connect, log in, download a model | `tiiny`, or `ttt tiiny …` | Device management belongs to the vendor CLI. |
+
+`ttt` talks to the unit's API itself for tasks, and hands device commands to `tiiny`. It gets the unit's key from `tiiny`, so `tiiny` must be on `PATH` (or set `TIINY_AUTH_KEY`).
+
+## First run and picking a unit
+
+Run `doctor` first. It checks each hop and names the one that failed.
+
+````text
+$ ttt -C mytiiny doctor
+name <unit-ip>            (direct address, device mytiiny)
+reachable :80                 yes (HTTP 200)
+/data                         unlocked
+management API                yes (http://<unit-ip>/api/v1)
+NPU                           49% used, 51% free (models are budgeted as a % of it)
+models loaded                 Qwen/Qwen3.6-35B-A3B-Turbo
+woollama 127.0.0.1:47600      down (optional — only needed if you route through it)
+
+all checks passed.
+````
+
+*exit 0 · 2.8 s*
+
+With two or more units, say which one. `-C NAME` means the vendor config `~/.local/tiiny/NAME.json`. This shows the same alias table through the `--device` spelling:
+
+````text
+$ ttt --device mytiiny models --aliases
+fast    Qwen/Qwen3.6-35B-A3B-Turbo
+smart   Qwen/Qwen3.6-35B-A3B
+coder   Qwen/Qwen3.6-35B-A3B-Turbo
+embed   Qwen/Qwen3-Embedding-0.6B
+rerank  not installed
+ocr     Qwen/Qwen3.6-35B-A3B-Turbo
+image   abenzerps/Qwen-Image-2.1-Uncensored-Quantized
+tts     not installed
+asr     not installed
+music   not installed
+35b     Qwen/Qwen3.6-35B-A3B
+small   Qwen/Qwen3-8B
+````
+
+*exit 0 · 2.6 s*
+
+`TTT_DEVICE` does the same for a whole shell. `-C` wins over it.
+
+````text
+$ TTT_DEVICE=mytiiny ttt status
+Device: <unit-ip>
+Connected: True
+Activated: True
+Service version: 0.1.60
+NPU-COMPUTE  [████████████████████                    ] 49.0%
+SOC          [██                                      ] 5.2%
+RAM          [████                                    ] 9.8% 3.0 / 31.1 GiB 
+DISK         [████████████                            ] 30.0% 260.6 / 869.8 GiB 
+NPU-RAM      [███████████████████                     ] 48.6% 23.3 / 47.9 GiB 
+  Qwen/Qwen3.6-35B-A3B-Turbo 49%
+````
+
+*exit 0 · 2.3 s*
+
+The help index fits a phone screen (40 columns).
+
+````text
+$ (export COLUMNS=40; ttt --help)
+ttt - task commands for a Tiiny device
+tiiny manages devices; ttt adds tasks.
+
+Text and code
+  ask TEXT      ask a question
+  prompt TEXT   text in, text out
+  dialog        the same, in a window
+  code TEXT     write code
+  review FILE   review a file
+  judge R C     grade C against R
+  decide Q      pick one option
+  rerank Q C..  order by relevance
+  duckeye TEXT  write a duckeye command
+  do TEXT       read-only file task
+[… 43 more lines cut]
+````
+
+*exit 0 · 0.0 s*
+
+Each command has its own page, which also wraps to the terminal width.
+
+````text
+$ COLUMNS=40 ttt image --help
+ttt image TEXT
+  Make a picture from a description. If
+  the image model does not fit beside
+  the loaded models, the device unloads
+  some, and ttt loads them again
+  afterwards. Needs the vendor tiiny
+  CLI, which uses the key in its vendor
+  config file: TIINY_AUTH_KEY does not
+  reach it.
+
+--keep
+  Leave the image model loaded; do not
+  reload what the device unloaded.
+
+--transparent
+  Transparent background. Needs Pillow.
+
+--px N
+  An N by N pixel sprite. Needs Pillow.
+
+--model ID
+  Use this model, not the default one.
+
+--out FILE
+  Where to write the result.
+
+Any command takes -C NAME|FILE (or
+--device NAME) to pick the device. Exit
+codes: 0 ok, 1 failed, 2 bad usage, 3
+something is missing.
+````
+
+*exit 0 · 0.1 s*
+
+## Asking and writing
+
+`ask` is a plain question to the loaded chat model.
+
+````text
+$ ttt -C mytiiny ask "Give me a tar command that extracts only the docs/ folder from release.tar.gz."
+```bash
+tar -xzf release.tar.gz -C . docs/
+```
+
+**Explanation:**
+- `-x`: Extract files
+- `-z`: Decompress with gzip (since it's `.tar.gz`)
+- `-f release.tar.gz`: Specify the archive file
+- `-C .`: Change to the current directory before extracting (this is important so the extracted files appear in your current working directory)
+- `docs/`: The only path to extract from the archive
+````
+
+*exit 0 · 7.0 s*
+
+`-` reads the question from a pipe, so you can put your instruction and your data together.
+
+````text
+$ (echo "Group these commit subjects into themes, one line per theme:"; cat commits.txt) | ttt -C mytiiny ask -
+Merge pull requests (#8, #9, #10) for various `do` command safety and configuration fixes (read-only modes, CWD isolation, model restoration)
+Merge pull request (#7) fixing terminal dependency issues with the `load` command
+````
+
+*exit 0 · 6.2 s*
+
+`prompt` is the pipe-friendly form. `--template` puts your input where the file says `{{input}}`; here `tldr.md` asks for two bullets.
+
+````text
+$ ttt -C mytiiny prompt --template tldr.md --file embedder-watchdog.md
+*   This dependency-free watchdog automatically detects and resolves a specific "wedged" state in Tiiny NPU model servers by stopping all models to release the NPU before restarting the target, distinguishing true wedges from network path failures via API checks.
+* It operates safely with dry-run capabilities and comprehensive safeguards (such as thrashing guards and cooldowns), demonstrating 100% recovery success on a multi-day workload while requiring zero human intervention.
+````
+
+*exit 0 · 8.8 s*
+
+The same with a pipe. `explain.md` asks for a two-sentence explanation of its input.
+
+````text
+$ ttt -C mytiiny unlock --help | ttt -C mytiiny prompt --template explain.md
+You need to run this command after rebooting because your device's storage remains locked and will reject any requests with an HTTP 502 error until it is unlocked. Additionally, you can use the `-C` flag to specify which device you are targeting, and be aware that a "0" exit code indicates success while other numbers indicate various errors or failures.
+````
+
+*exit 0 · 6.9 s*
+
+**Trap:** an instruction as an argument *replaces* the pipe. Below, the piped help page never reaches the model, so it explains rebooting in general.
+
+````text
+$ ttt -C mytiiny unlock --help | ttt -C mytiiny prompt "Explain this to someone who just rebooted their unit, in two sentences."
+Rebooting simply restarts your device’s computer system, which clears temporary glitches and refreshes its memory. This process helps resolve minor software issues without affecting your personal files or settings.
+````
+
+*exit 0 · 5.9 s*
+
+`code` asks for code.
+
+````text
+$ ttt -C mytiiny code "A bash one-liner that lists the 5 largest files under the current directory, with human-readable sizes. Reply with the command and one line of explanation."
+```bash
+find . -type f -exec du -h {} + | sort -hr | head -n 5
+```
+This command finds all regular files (`-type f`) in the current directory, calculates their human-readable disk usage (`du -h`), sorts the output numerically in reverse order (`sort -hr`) to get largest first, and displays the top five lines.
+````
+
+*exit 0 · 7.0 s*
+
+`--smart` turns the model's reasoning on. This run took 48 s; the plain run above, a smaller task, took 7 s. Put it *after* the command: `ttt --smart code` answers `unknown command: --smart`.
+
+````text
+$ ttt -C mytiiny code --smart "Write a Python function that merges overlapping integer intervals. Code only, under 15 lines."
+```python
+def merge(intervals):
+    if not intervals: return []
+    intervals.sort(key=lambda x: x[0])
+    res = [intervals[0]]
+    for s, e in intervals[1:]:
+        if s <= res[-1][1]: res[-1][1] = max(res[-1][1], e)
+        else: res.append([s, e])
+    return res
+```
+````
+
+*exit 0 · 47.5 s*
+
+`ttt dialog` is `prompt` in a desktop window. It needs `zenity` and a display, so it has no capture here.
+
+## Files and code
+
+`review` is a first-pass review of one file, with line numbers. Treat each finding as unverified.
+
+````text
+$ ttt -C mytiiny review resolve-device-ip.py
+Here is the first-pass review of `resolve-device-ip.py`.
+
+### Confirmed Defects
+
+**1. Race Condition / TOCTOU in File Writing (`write_target`)**
+*   **Line 117-120**: The code checks if `new != cfg` (read from file) before writing back to `CFG`. If another process modifies `CFG` between the `open(CFG)` read and the subsequent `open(CFG, "w")` write, the write will overwrite that external change with stale data.
+*   **Line 110-113**: Similarly, `write_target` writes to `HOSTS` unconditionally. If this script is invoked concurrently (e.g., parallel discovery or concurrent configuration runs), one writer may truncate/overwrite the file while another is reading or has just finished writing a partial state.
+*   **Confidence**: [confirmed] - This is a standard race condition in file-based coordination without locks.
+
+**2. Silent Failure on Partial Network Discovery (`discover_all`)**
+*   **Line 139-148**: The `while True` loop catches `socket.timeout`. If the network has high latency or packet loss, valid responses arriving after the first timeout are silently ignored. The function returns whatever it collected so far. If it collected *zero* devices (e.g., one device was slightly slower to reply than another), the caller receives an empty list but might have expected at least one result or failed differently.
+*   **Line 153-156**: In `main()`, if `discover()` times out, it prints a specific error and exits 1. However, `discover_all()` (used for multi-device selection) returns an empty list on timeout. The caller of `discover_all` is not shown here, but returning `[]` on timeout makes it impossible to distinguish between "no devices found" and "network failure/noisy network".
+*   **Confidence**: [verify] - Depends on the caller's handling of empty lists. If the caller treats `[]` as "found none," this is a correctness issue regarding reliability in noisy networks.
+
+[… 23 more lines cut]
+[stderr]
+reviewing resolve-device-ip.py… (streaming live; --smart can take a few min)
+````
+
+*exit 0 · 46.1 s*
+
+`judge` grades one file against a numbered rubric. `rubric.txt` has three items; `unlock-help.txt` is the output of `ttt unlock --help`.
+
+````text
+$ ttt -C mytiiny judge rubric.txt unlock-help.txt
+1. FOUND — "Unlock the device's storage after a reboot."
+2. FOUND — "requests fail with HTTP 502."
+3. FOUND — "ttt unlock"
+
+SCORE: 3/3
+````
+
+*exit 0 · 5.3 s*
+
+`duckeye` turns a sentence into a [duckeye](https://github.com/teaguesterling/duckeye) command. `--dry-run` shows the command and runs nothing.
+
+````text
+$ ttt -C mytiiny duckeye "show the outline of troubleshooting.md" --dry-run
+'~/.local/bin/duckeye' '-T' '<work-dir>/troubleshooting.md'
+[stderr]
+[tiiny-duckeye] 10 files · model='Qwen/Qwen3.6-35B-A3B-Turbo'
+[tiiny-duckeye] 'outline of headings'
+````
+
+*exit 0 · 6.1 s*
+
+Without it, `ttt` runs the command.
+
+````text
+$ ttt -C mytiiny duckeye "show the outline of troubleshooting.md"
+Troubleshooting
+  "I can't reach the device"
+    1. Is it actually unreachable, or just unreachable one way?
+    2. Distinguish DNS from unreachable
+    3. Device truly dark on every path?
+  "The app can't connect but the device is fine"
+  "Everything returns 502"
+  "A model won't load"
+  "An import or download is stuck"
+  "MCP clients lost woollamad, but the daemon is healthy"
+  Quick reference — what each symptom usually is
+[stderr]
+[tiiny-duckeye] 10 files · model='Qwen/Qwen3.6-35B-A3B-Turbo'
+[tiiny-duckeye] 'outline of headings'
+````
+
+*exit 0 · 7.1 s*
+
+`do` is a read-only file task in a sandbox. It can read under `--path` and cannot write.
+
+````text
+$ ttt -C mytiiny do "return all markdown files" --path .
+✓ "embedder-watchdog.md\nexplain.md\nnetworking.md\ntldr.md\ntroubleshooting.md\nutilities.md"
+````
+
+*exit 0 · 15.6 s*
+
+It can count too. `rg -c 502 troubleshooting.md` also says 4.
+
+````text
+$ ttt -C mytiiny do "return the number of lines in troubleshooting.md that mention 502" --path .
+✓ "4"
+````
+
+*exit 0 · 7.1 s*
+
+`ask --code` answers questions about a source tree. It needs the `fastmcp` and `squackit` Python packages. This computer lacks `fastmcp`.
+
+````text
+$ ttt -C mytiiny ask --code . "Which function finds the device address?"
+tiiny-ask: `ttt ask --code` needs fastmcp — pip install fastmcp
+````
+
+*exit 3 · 2.7 s*
+
+## Choosing and ranking
+
+`decide` picks one option, scores all of them, and gives a reason.
+
+````text
+$ ttt -C mytiiny decide "Where should a home server keep its nightly database backup?" --option "same disk" --option "second disk" --option "off-site bucket" --criteria "survives a house fire" --criteria "costs little"
+choice: off-site bucket
+
+  off-site bucket   9/10
+  second disk       3/10
+  same disk         1/10
+
+reason: A house fire destroys everything in the building. 'Same disk' and 'second disk' (assuming local/onsite) would both be lost to fire damage. An off-site bucket (cloud storage) is geographically separate, ensuring survival of the data during a physical disaster like fire, satisfying the primary safety criterion while typically incurring low cost.
+[stderr]
+deciding on Qwen/Qwen3.6-35B-A3B-Turbo…
+````
+
+*exit 0 · 8.0 s*
+
+`--json` gives the whole record for a script.
+
+````text
+$ ttt -C mytiiny decide "Which should I run first when requests to the unit start failing?" --option "ttt doctor" --option "reboot the unit" --option "reinstall the vendor CLI" --json
+{
+  "question": "Which should I run first when requests to the unit start failing?",
+  "options": [
+    "ttt doctor",
+    "reboot the unit",
+    "reinstall the vendor CLI"
+  ],
+  "criteria": [],
+  "choice": "ttt doctor",
+  "scores": {
+    "ttt doctor": 10,
+    "reboot the unit": 4,
+    "reinstall the vendor CLI": 1
+  },
+  "reason": "\"ttt doctor\" sounds like a diagnostic tool intended to identify root causes without disrupting service. In troubleshooting protocols, you always diagnose before acting. Rebooting (option 2) is a disruptive step that might mask the error or cause data loss, so it should only be tried after diagnosis fails. Reinstalling the CLI (option 3) is an extreme last resort with high risk and complexity, definitely not the first step.",
+  "route": "Qwen/Qwen3.6-35B-A3B-Turbo",
+  "model_raw": "{\n\"choice\": \"ttt doctor\",\n\"scores\": {\n\"ttt doctor\": 10,\n\"reboot the unit\": 4,\n\"reinstall the vendor CLI\": 1\n},\n\"reason\": \"\\\"ttt doctor\\\" sounds like a diagnostic tool intended to identify root causes without disrupting service. In troubleshooting protocols, you always diagnose before acting. Rebooting (option 2) is a disruptive step that might mask the error or cause data loss, so it should only be tried after diagnosis fails. Reinstalling the CLI (option 3) is an extreme last resort with high risk and complexity, definitely not the first step.\"\n}"
+}
+[stderr]
+deciding on Qwen/Qwen3.6-35B-A3B-Turbo…
+````
+
+*exit 0 · 8.1 s*
+
+`decide` checks the reply and does not repair it. With longer options, one run came back with the choice wrapped in extra quotes, so `ttt` refused it with exit 2. Run it again, or use shorter options.
+
+````text
+$ ttt -C mytiiny decide "Where should a home server keep its nightly database backup?" --option "on the same disk as the database" --option "on a second disk in the same box" --option "in an off-site bucket" --criteria "survives a house fire" --criteria "costs little"
+deciding on Qwen/Qwen3.6-35B-A3B-Turbo…
+tiiny-decide: choice '"in an off-site bucket"' is not one of the options ['on the same disk as the database', 'on a second disk in the same box', 'in an off-site bucket']
+````
+
+*exit 2 · 8.6 s*
+
+`rerank` orders lines by how well they answer a query. No reranker is installed on this unit, so it asks the chat model, and says so.
+
+````text
+$ ttt -C mytiiny rerank "every request returns 502 after a reboot" "Distinguish DNS from unreachable" "Everything returns 502" "A model will not load" "An import or download is stuck" "MCP clients lost woollamad, but the daemon is healthy"
+1. Everything returns 502
+2. Distinguish DNS from unreachable
+3. MCP clients lost woollamad, but the daemon is healthy
+4. A model will not load
+5. An import or download is stuck
+[stderr]
+ttt rerank: no reranker installed; ranking with a prompt to Qwen/Qwen3.6-35B-A3B-Turbo
+````
+
+*exit 0 · 4.6 s*
+
+`--file` takes one candidate per line. `headings.txt` holds the section headings of the troubleshooting page.
+
+````text
+$ ttt -C mytiiny rerank "my download has not moved for an hour" --file headings.txt
+1. "An import or download is stuck"
+2. "I can't reach the device"
+3. "The app can't connect but the device is fine"
+4. "Everything returns 502"
+5. "A model won't load"
+6. "MCP clients lost woollamad, but the daemon is healthy"
+7. Quick reference — what each symptom usually is
+[stderr]
+ttt rerank: no reranker installed; ranking with a prompt to Qwen/Qwen3.6-35B-A3B-Turbo
+````
+
+*exit 0 · 4.5 s*
+
+`embed` turns text into a 1024-number vector. `cut` keeps the line readable here.
+
+````text
+$ ttt -C mytiiny embed "the unit is locked after a reboot" | cut -c1-72
+[-0.72998046875, -8.2265625, -0.75341796875, -5.90625, 3.009765625, -3.1
+[stderr]
+dim=1024  tokens=8
+````
+
+*exit 0 · 2.7 s*
+
+To compare texts, embed several at once (one vector per line):
+
+````text
+$ ttt -C mytiiny embed "the unit is locked after a reboot" "its storage stays encrypted since it restarted" "a recipe for banana bread" > vectors.jsonl
+dim=1024  count=3  tokens=22
+````
+
+*exit 0 · 3.1 s*
+
+Then take the cosine similarity. `compare.py` is a few lines of standard-library Python. The two sentences about a locked unit score well above the unrelated one.
+
+````text
+$ python3 compare.py
+reboot vs locked storage: 0.634
+reboot vs banana bread:   0.359
+````
+
+*exit 0 · 0.0 s*
+
+## Pictures
+
+`image` makes a 512×512 picture. The image model does not fit beside the chat model, so `ttt` says so, swaps them, and swaps back.
+
+````text
+$ ttt -C mytiiny image "a hand-painted wooden sign that reads TINY BUT MIGHTY, on a workbench" --out sign.png
+sign.png
+[stderr]
+no room beside the loaded models: abenzerps/Qwen-Image-2.1-Uncensored-Quantized needs 62% of the NPU, so the device will unload Qwen/Qwen3.6-35B-A3B-Turbo (49%)
+loading abenzerps/Qwen-Image-2.1-Uncensored-Quantized on the device…
+generating 512x512 with abenzerps/Qwen-Image-2.1-Uncensored-Quantized (about 30s)…
+the device unloaded Qwen/Qwen3.6-35B-A3B-Turbo
+unloaded abenzerps/Qwen-Image-2.1-Uncensored-Quantized; loading Qwen/Qwen3.6-35B-A3B-Turbo again…
+loaded Qwen/Qwen3.6-35B-A3B-Turbo again
+````
+
+*exit 0 · 49.9 s*
+
+![The picture that command made: a painted sign that should read TINY BUT MIGHTY](images/ttt-sign.jpg)
+
+The chat model is loaded again afterwards. `--keep` would leave the image model in place.
+
+````text
+$ ttt -C mytiiny models
++---------------------+--------------------------+------------------+---------+------+-------------------+-------------------+-------+
+|Name                 |Model ID                  |Type              |NPU Usage|Source|Started            |Last Used          |Aliases|
++---------------------+--------------------------+------------------+---------+------+-------------------+-------------------+-------+
+|Qwen3.6-35B-A3B-Turbo|Qwen/Qwen3.6-35B-A3B-Turbo|Image-Text-to-Text|49%      |Store |2026-12-10 08:12:48|2026-12-10 08:13:03|default|
++---------------------+--------------------------+------------------+---------+------+-------------------+-------------------+-------+
+````
+
+*exit 0 · 2.6 s*
+
+`ocr` reads the text in a picture. The image model misspelled the sign and dropped a word, and `ocr` reports what is really there.
+
+````text
+$ ttt -C mytiiny ocr sign.png
+TONY
+MIGHTY
+[stderr]
+ttt ocr: reading on device (Qwen/Qwen3.6-35B-A3B-Turbo)…
+ttt ocr: engine=tiiny model=Qwen/Qwen3.6-35B-A3B-Turbo (11 chars)
+````
+
+*exit 0 · 5.5 s*
+
+Other flags: `--transparent` and `--px N` for sprites (both need Pillow), and `ocr --engine rapidocr` to read on this computer's CPU instead.
+
+## Speech and music
+
+None of the speech or music models is installed on this unit. Each command says which model it wants and the exact command that gets it. These downloads were not run.
+
+`say` needs a text-to-speech model.
+
+````text
+$ ttt -C mytiiny say "The nightly backup finished."
+ttt say: no tts model on mytiiny: Supertone/supertonic-3 is not installed, nor any other; get it with:  ttt -C mytiiny tiiny download Supertone/supertonic-3
+````
+
+*exit 1 · 2.8 s*
+
+`asr` needs a speech-to-text model, plus `ffmpeg` on this computer.
+
+````text
+$ ttt -C mytiiny asr clip.wav
+ttt asr: no asr model on mytiiny: Qwen/Qwen3-ASR-1.7B is not installed, nor any other; get it with:  ttt -C mytiiny tiiny download Qwen/Qwen3-ASR-1.7B
+````
+
+*exit 1 · 2.1 s*
+
+`listen` records first, then calls `asr`. So you learn about the missing model only after you have spoken. It also needs a recorder (`parecord`, `pw-record` or `arecord`).
+
+````text
+$ ttt -C mytiiny listen --seconds 2
+recording 2s from the default microphone… (ctrl-c to stop early)
+transcribing…
+ttt asr: no asr model on mytiiny: Qwen/Qwen3-ASR-1.7B is not installed, nor any other; get it with:  ttt -C mytiiny tiiny download Qwen/Qwen3-ASR-1.7B
+````
+
+*exit 1 · 4.8 s*
+
+`music` needs a music model.
+
+````text
+$ ttt -C mytiiny music "slow piano, rainy evening" --seconds 5
+ttt music: no music model on mytiiny: tencent/SongGeneration-v2-large is not installed, nor any other; get it with:  ttt -C mytiiny tiiny download tencent/SongGeneration-v2-large
+````
+
+*exit 1 · 2.1 s*
+
+`say --play` and `music --play` also need an audio player.
+
+## The device
+
+`status` is the vendor's health view.
+
+````text
+$ ttt -C mytiiny status
+Device: <unit-ip>
+Connected: True
+Activated: True
+Service version: 0.1.60
+NPU-COMPUTE  [████████████████████                    ] 49.0%
+SOC          [█                                       ] 2.6%
+RAM          [████                                    ] 9.8% 3.0 / 31.1 GiB 
+DISK         [████████████                            ] 30.0% 260.6 / 869.8 GiB 
+NPU-RAM      [███████████████████                     ] 48.6% 23.3 / 47.9 GiB 
+  Qwen/Qwen3.6-35B-A3B-Turbo 49%
+````
+
+*exit 0 · 2.8 s*
+
+`top` is the NPU budget and what is using it.
+
+````text
+$ ttt -C mytiiny top
+NPU Used: 49.00%
++---------------------+--------------------------+------------------+---------+
+|Model Name           |Model ID                  |Model Type        |NPU Usage|
++---------------------+--------------------------+------------------+---------+
+|Qwen3.6-35B-A3B-Turbo|Qwen/Qwen3.6-35B-A3B-Turbo|Image-Text-to-Text|49%      |
++---------------------+--------------------------+------------------+---------+
+````
+
+*exit 0 · 2.6 s*
+
+`models` lists what is loaded.
+
+````text
+$ ttt -C mytiiny models
++---------------------+--------------------------+------------------+---------+------+-------------------+-------------------+-------+
+|Name                 |Model ID                  |Type              |NPU Usage|Source|Started            |Last Used          |Aliases|
++---------------------+--------------------------+------------------+---------+------+-------------------+-------------------+-------+
+|Qwen3.6-35B-A3B-Turbo|Qwen/Qwen3.6-35B-A3B-Turbo|Image-Text-to-Text|49%      |Store |2026-12-09 22:17:04|2026-12-10 07:55:27|default|
++---------------------+--------------------------+------------------+---------+------+-------------------+-------------------+-------+
+````
+
+*exit 0 · 2.6 s*
+
+`models --all` lists what is installed.
+
+````text
+$ ttt -C mytiiny models --all
++----------------------------------+---------------------------------------------+-------------------+---------+------+
+|Name                              |Model ID                                     |Type               |NPU Usage|Source|
++----------------------------------+---------------------------------------------+-------------------+---------+------+
+|d3                                |vllm-sr/d3                                   |Text Classification|81%      |Store |
+|d3-flash                          |vllm-sr/d3-flash                             |Text Classification|34%      |Store |
+|d3-edge                           |vllm-sr/d3-edge                              |Text Classification|21%      |Store |
+|d3-lite                           |vllm-sr/d3-lite                              |Text Classification|7%       |Store |
+|Qwen3.6-35B-A3B-Turbo             |Qwen/Qwen3.6-35B-A3B-Turbo                   |Image-Text-to-Text |49%      |Store |
+|Qwen3-Embedding-0.6B              |Qwen/Qwen3-Embedding-0.6B                    |Text Embedding     |2%       |Store |
+|Qwen3-Coder-30B-A3B-Instruct-Turbo|Qwen/Qwen3-Coder-30B-A3B-Instruct-Turbo      |Text Generation    |55%      |Store |
+|Qwen3-30B-A3B-Instruct            |Qwen/Qwen3-30B-A3B-Instruct                  |Text Generation    |55%      |Store |
+|Ornith-1.5-35B-A3B-Turbo          |ornith-ai/Ornith-1.5-35B-A3B-Turbo           |Image-Text-to-Text |49%      |Store |
+[… 11 more lines cut]
+````
+
+*exit 0 · 2.6 s*
+
+`models --aliases` shows what each role name means on this unit.
+
+````text
+$ ttt -C mytiiny models --aliases
+fast    Qwen/Qwen3.6-35B-A3B-Turbo
+smart   Qwen/Qwen3.6-35B-A3B
+coder   Qwen/Qwen3.6-35B-A3B-Turbo
+embed   Qwen/Qwen3-Embedding-0.6B
+rerank  not installed
+ocr     Qwen/Qwen3.6-35B-A3B-Turbo
+image   abenzerps/Qwen-Image-2.1-Uncensored-Quantized
+tts     not installed
+asr     not installed
+music   not installed
+35b     Qwen/Qwen3.6-35B-A3B
+small   Qwen/Qwen3-8B
+````
+
+*exit 0 · 2.6 s*
+
+`load` takes a role name or a model ID. The embedding model uses 2% of the NPU, so it sits beside the chat model.
+
+````text
+$ ttt -C mytiiny load embed
+loaded: Qwen/Qwen3-Embedding-0.6B
+[stderr]
+loading Qwen/Qwen3-Embedding-0.6B…
+````
+
+*exit 0 · 13.0 s*
+
+````text
+$ ttt -C mytiiny models
++---------------------+--------------------------+------------------+---------+------+-------------------+-------------------+-------+
+|Name                 |Model ID                  |Type              |NPU Usage|Source|Started            |Last Used          |Aliases|
++---------------------+--------------------------+------------------+---------+------+-------------------+-------------------+-------+
+|Qwen3.6-35B-A3B-Turbo|Qwen/Qwen3.6-35B-A3B-Turbo|Image-Text-to-Text|49%      |Store |2026-12-09 22:17:04|2026-12-10 08:11:38|default|
+|Qwen3-Embedding-0.6B |Qwen/Qwen3-Embedding-0.6B |Text Embedding    |2%       |Store |2026-12-10 08:11:53|2026-12-10 08:11:56|       |
++---------------------+--------------------------+------------------+---------+------+-------------------+-------------------+-------+
+````
+
+*exit 0 · 2.6 s*
+
+`unload` frees it again.
+
+````text
+$ ttt -C mytiiny unload embed
+Model(s) unloaded successfully.
+````
+
+*exit 0 · 5.5 s*
+
+````text
+$ ttt -C mytiiny models
++---------------------+--------------------------+------------------+---------+------+-------------------+-------------------+-------+
+|Name                 |Model ID                  |Type              |NPU Usage|Source|Started            |Last Used          |Aliases|
++---------------------+--------------------------+------------------+---------+------+-------------------+-------------------+-------+
+|Qwen3.6-35B-A3B-Turbo|Qwen/Qwen3.6-35B-A3B-Turbo|Image-Text-to-Text|49%      |Store |2026-12-09 22:17:04|2026-12-10 08:11:38|default|
++---------------------+--------------------------+------------------+---------+------+-------------------+-------------------+-------+
+````
+
+*exit 0 · 2.6 s*
+
+Unloading the chat model is not captured, because it stops every text command until the model is loaded again. There is no dry run. This is its help:
+
+````text
+$ COLUMNS=40 ttt unload --help
+ttt unload NAME
+  Unload a model. NAME is a model ID or
+  an alias. Runs the vendor CLI on the
+  selected device and exits with its
+  code.
+
+--all
+  Unload every model.
+
+--json
+  Machine-readable output.
+
+Any command takes -C NAME|FILE (or
+--device NAME) to pick the device. Exit
+codes: 0 ok, 1 failed, 2 bad usage, 3
+something is missing.
+````
+
+*exit 0 · 0.1 s*
+
+`unlock` is for after a reboot. On an unlocked unit it does nothing.
+
+````text
+$ ttt -C mytiiny unlock
+already unlocked.
+````
+
+*exit 0 · 2.7 s*
+
+`api` calls the management API with your key. This path is read-only.
+
+````text
+$ ttt -C mytiiny api /models/npu/status
+{
+  "npu_total": 100,
+  "npu_used": 49,
+  "npu_available": 51,
+  "models": [
+    {
+      "model_id": "Qwen/Qwen3.6-35B-A3B-Turbo",
+      "npu_usage": 49,
+      "status": "running",
+      "instance_id": "runtime_<id>"
+    }
+  ]
+}
+````
+
+*exit 0 · 2.7 s*
+
+`tiiny` passes everything to the vendor CLI, aimed at the unit you selected.
+
+````text
+$ ttt -C mytiiny tiiny status
+Device: <unit-ip>
+Connected: True
+Activated: True
+Service version: 0.1.60
+NPU-COMPUTE  [████████████████████                    ] 49.0%
+SOC          [█                                       ] 2.5%
+RAM          [████                                    ] 9.3% 2.9 / 31.1 GiB 
+DISK         [████████████                            ] 30.0% 260.6 / 869.8 GiB 
+NPU-RAM      [███████████████████                     ] 48.6% 23.3 / 47.9 GiB 
+  Qwen/Qwen3.6-35B-A3B-Turbo 49%
+````
+
+*exit 0 · 2.9 s*
+
+`logs` reads the unit's own service log (times are UTC).
+
+````text
+$ ttt -C mytiiny logs -n 8
+16:13:28 info    app.services.model_storage_s Model config directory size: model=vllm-sr/d3 path=/config/models/vllm-sr__d3 size=0
+16:13:28 info    app.services.model_storage_s Model output directory size: model=vllm-sr/d3 path=/config/download_model/vllm-sr__d3/20261110 size=35683771219
+16:13:28 info    app.services.model_storage_s Original HF artifact size: model=vllm-sr/d3 path= size=0
+16:13:28 info    app.services.model_storage_s Total storage for model vllm-sr/d3: 33.73 GB
+16:13:42 info    httpx                        HTTP Request: GET {'classification': 'unsupported', 'class': 'URL'} "HTTP/1.1 200 OK"
+16:13:43 info    app.services.model_service   Online model index unchanged (304), using cache.
+16:13:48 info    app.services.model_target_se Resolved default chat model to primary model: Qwen/Qwen3.6-35B-A3B-Turbo
+16:13:58 info    app.services.model_target_se Resolved default chat model to primary model: Qwen/Qwen3.6-35B-A3B-Turbo
+````
+
+*exit 0 · 2.7 s*
+
+## When something breaks
+
+Start with `ttt doctor`, then `ttt logs --errors`.
+
+````text
+$ ttt -C mytiiny logs --errors -n 5
+04:39:16 error   app.api.openai_router        "Tongyi-MAI/Z-Image-Turbo" is not loaded.
+04:41:17 error   app.api.openai_router        "Tongyi-MAI/Z-Image-Turbo" is not loaded.
+04:43:18 error   app.api.openai_router        "Tongyi-MAI/Z-Image-Turbo" is not loaded.
+04:45:19 error   app.api.openai_router        "Tongyi-MAI/Z-Image-Turbo" is not loaded.
+04:47:20 error   app.api.openai_router        "Tongyi-MAI/Z-Image-Turbo" is not loaded.
+````
+
+*exit 0 · 2.0 s*
+
+A rejected key: `doctor` says the key was rejected and where the key came from.
+
+````text
+$ TIINY_AUTH_KEY=not-the-key ttt -C mytiiny doctor
+name <unit-ip>            (direct address, device mytiiny)
+reachable :80                 reachable, but the key was REJECTED (HTTP 401) — key from TIINY_AUTH_KEY
+/data                         unlocked
+management API                HTTP 401 at http://<unit-ip>/api/v1
+models loaded                 unknown
+woollama 127.0.0.1:47600      down (optional — only needed if you route through it)
+[stderr]
+see above: at least one check failed.
+````
+
+*exit 1 · 0.4 s*
+
+A unit name that does not exist lists the ones that do.
+
+````text
+$ ttt -C nosuchunit status
+ttt: no vendor config ~/.local/tiiny/nosuchunit.json for device 'nosuchunit'. Known devices: mytiiny, othertiiny
+````
+
+*exit 1 · 0.2 s*
+
+A role with no installed model fails at once, with the download command.
+
+````text
+$ ttt -C mytiiny load rerank
+ttt load: no rerank model on mytiiny: Qwen/Qwen3-Reranker-0.6B is not installed, nor any other; get it with:  ttt -C mytiiny tiiny download Qwen/Qwen3-Reranker-0.6B
+````
+
+*exit 1 · 2.6 s*
+
+A missing argument prints usage and exits 2.
+
+````text
+$ ttt -C mytiiny load
+usage: ttt load <alias|MODEL_ID>
+or a role: fast smart coder embed rerank ocr image tts asr music (see: ttt models --aliases)
+````
+
+*exit 2 · 0.0 s*
+
+A missing file:
+
+````text
+$ ttt -C mytiiny review nothing.py
+ttt review: not a file: nothing.py
+````
+
+*exit 1 · 2.5 s*
+
+| Exit code | Meaning |
+|---|---|
+| 0 | it worked |
+| 1 | it failed |
+| 2 | bad usage (for `decide`, also a bad reply) |
+| 3 | something is missing, such as a Python package |
+
+| Symptom | Try |
+|---|---|
+| Everything answers HTTP 502 | `ttt unlock` (the unit rebooted and its storage is locked) |
+| A model is "not installed" | Run the `tiiny download` command in the message |
+| A piped input seems ignored | Drop the instruction argument; use `prompt --template` or `ask -` |
+| The unit does not answer | `ttt doctor`, then [Troubleshooting](troubleshooting.md) |
