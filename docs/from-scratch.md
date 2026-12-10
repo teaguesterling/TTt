@@ -20,12 +20,6 @@ The vendor CLI writes the device's address and your auth key to
 setup: **no Wine, no `pcsvr`, no bridge host, no vendor `.exe`.** Then step 8
 if you want the woollama router, step 9 if you want the watcher.
 
-`tiiny-unlock.sh` is the one tool this does not configure. It is not tied to
-`pcsvr` — it reads `TIINY_AUTH_KEY` first and only falls back to `pcsvr`'s
-`auth_data` — but unlike `ttt` it never reads `~/.tiiny/config.json`, so on a
-vendor-CLI-only host you have to export the key yourself. `ttt unlock` does the
-same job and finds the key the same way `ttt` does, so prefer it.
-
 Read [`architecture.md`](architecture.md) first if you want to know *why* the
 stack is shaped this way. This file is the *how*.
 
@@ -205,11 +199,8 @@ Then steps 8 and 9 if that host should route inference or watch the device.
 `TIINY_IP` is mandatory for the watcher on a bridged host — see
 [`../deploy/README.md`](https://github.com/teaguesterling/TTt/blob/main/deploy/README.md).
 
-**`tiiny-unlock.sh` is the one tool that does not read the vendor config**: it
-takes `TIINY_AUTH_KEY` first and falls back to pcsvr's `auth_data`, so it runs
-anywhere the key is in the environment — but it will not pick one up from
-`~/.tiiny/config.json` the way `ttt` does. Use `ttt unlock` unless you need to
-script the unlock without the CLI.
+`tiiny-unlock.sh` picks the device and key the same way `ttt` does. Use
+`ttt unlock` unless you need to script the unlock without the CLI.
 
 ---
 
