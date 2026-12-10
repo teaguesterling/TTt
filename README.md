@@ -17,37 +17,19 @@ git clone https://github.com/teaguesterling/TTt.git ~/tiiny-tools
 ```
 
 **Nothing else to configure if you have used the vendor `tiiny` CLI.** It runs
-natively on Linux, and `tiiny scan && tiiny connect && tiiny login` writes both
-things `ttt` needs — the device's address and the auth key — to
-`~/.tiiny/config.json`. `ttt` reads them from there. No Wine, no `pcsvr`, no
-bridge host.
+natively on Linux, and `tiiny scan && tiiny connect && tiiny login` writes the
+vendor config, `~/.local/tiiny/config.json`. `ttt` takes the device's address
+from it and gets the auth key by running `tiiny auth key`. No Wine, no `pcsvr`,
+no bridge host.
 
 `doctor` before `status`: it walks name → port 80 → `/data` → management API →
 NPU and tells you which hop broke, where `status` only reports the end state.
 
-Overrides come in two independent kinds, so they have two precedences. The
-**auth key**, highest first:
-
-| | |
-|---|---|
-| `TIINY_AUTH_KEY` | the key, explicitly |
-| `pcsvr`'s `auth_data/<serial>.json` | used when it exists (the desktop-app host) |
-| `~/.tiiny/config.json` | the vendor CLI's `account.authKey` |
-
-And the **address**, which is resolved separately and is not an auth source at
-all:
-
-| | |
-|---|---|
-| `TIINY_IP` | checked first: talk straight to an address, skipping name resolution |
-| `TIINY_HOST`, else `api.tiiny` | the name, when it resolves |
-| `~/.tiiny/config.json` | the vendor CLI's `deviceAddress`, when the name does not |
-
-The default host is the *name* `api.tiiny`, which assumes a bridge host running
-dnsmasq and Caddy. That is worth building eventually — it survives the device's
-DHCP drift and its roam-unstable radio, see [Networking](docs/networking.md) —
-but it is not where to start, and when the name does not resolve `ttt` falls
-back to the vendor config's address rather than failing.
+**Which unit.** `-C <name>` uses `~/.local/tiiny/<name>.json`; `--device` or
+`TTT_DEVICE` name a unit too. With none of them, `ttt` uses the vendor default
+config. `TIINY_AUTH_KEY` overrides the key, and `TIINY_IP` or `TIINY_HOST`
+override the default unit's address. The details are in
+[Utilities](docs/utilities.md#conventions-shared-by-every-tool).
 
 `ttt` is the companion CLI: ask questions about a codebase, run one-shot
 prompts, generate images, embed text, OCR a screenshot, swap the loaded model,
@@ -58,10 +40,10 @@ ttt ask    "<question>"                 ask the device anything (the default)
 ttt ask    --code [DIR] "<question>"    agentic code intelligence over DIR
 ttt ask    --librarian "<question>"     answer from a tiibrarian corpus (loose)
 ttt do     "<intent>" [--path DIR]      read-only file task (lackpy + your device)
-ttt code   "<prompt>"                   direct coding, via woollama
-ttt review <file>                       first-pass code review, via woollama
+ttt code   "<prompt>"                   write code
+ttt review <file>                       first-pass code review
 ttt judge  <rubric> <candidate>         grade a candidate against a rubric
-bin/tiiny-decide.py "<q>" --route R --option A --option B   pick one option, with scores
+ttt decide "<q>" --option A --option B  pick one option, with scores
 ttt image  "<prompt>" [--out F]         image generation
 ttt embed  "<text>" | --file F          local embeddings
 ttt ocr    <image>                      image → text
@@ -83,12 +65,11 @@ ttt api    <PATH> [--post JSON]         anything the wrappers don't cover
 ttt unlock                              unlock /data after a reboot
 ```
 
-`code`, `review` and `judge` post to `127.0.0.1:47600`: they need a local
-woollama router ([docs/woollama.md](docs/woollama.md)). Everything else talks
-to the device.
+`code`, `review` and `judge` talk to the device like everything else. With
+`TTT_VIA_WOOLLAMA=1` they go through a local woollama router instead
+([docs/woollama.md](docs/woollama.md)).
 
-`load` and `unload` hand off to the vendor `tiiny` CLI when it's installed, and
-fall back to the API when it isn't. Aliases (`fast`, `smart`, `coder`, `tts`, …)
+`load` and `unload` run the vendor `tiiny` CLI, so it must be installed. Aliases (`fast`, `smart`, `coder`, `tts`, …)
 are yours to redefine — see [`deploy/ttt.models.example`](deploy/ttt.models.example).
 
 **These are plumbing.** One payload rule everywhere: a bare argument is the
@@ -98,7 +79,7 @@ is read anyway. Results go to stdout, progress to stderr:
 
 ```bash
 ttt listen | ttt prompt --template card.md | duckeye -Q -    # speech → selector → code
-cat notes.md | ttt prompt "summarise this" | ttt say --play
+(echo "summarise this:"; cat notes.md) | ttt prompt | ttt say --play
 ```
 
 [`examples/voice-code-query.sh`](examples/voice-code-query.sh) is the whole
@@ -110,6 +91,7 @@ pipes.
 
 | | |
 |---|---|
+| [**The manual**](docs/manual.md) | Every command by task, with real output. **Start here.** |
 | [**Running the desktop app on Linux**](docs/linux-desktop.md) | TiinyOS ships Windows-only. Native Electron for the app, patched Wine for the PC Service. |
 | [**Fronting the device with woollama**](docs/woollama.md) | A queue, on-demand model loading and one stable endpoint in front of a single-session device. |
 | [From scratch](docs/from-scratch.md) | Bare machine → working stack, in order. |

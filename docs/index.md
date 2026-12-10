@@ -17,10 +17,10 @@ git clone https://github.com/teaguesterling/TTt.git ~/tiiny-tools
 ```
 
 **Nothing else to configure if you have used the vendor `tiiny` CLI.** It runs
-natively on Linux, and `tiiny scan && tiiny connect && tiiny login` writes both
-things `ttt` needs — the device's address and the auth key — to
-`~/.tiiny/config.json`. `ttt` reads them from there. No Wine, no `pcsvr`, no
-bridge host.
+natively on Linux, and `tiiny scan && tiiny connect && tiiny login` writes the
+vendor config, `~/.local/tiiny/config.json`. `ttt` takes the device's address
+from it and gets the auth key by running `tiiny auth key`. No Wine, no `pcsvr`,
+no bridge host.
 
 `doctor` before `status`: it walks name → port 80 → `/data` → management API →
 NPU and tells you which hop broke, where `status` only reports the end state.
@@ -47,6 +47,7 @@ prefers them in are in
 
 | If you want to… | Read |
 |---|---|
+| Learn the commands, with real output | [The manual](manual.md) |
 | Set a machine up from nothing | [From scratch](from-scratch.md) |
 | Run the desktop app on Linux | [Running the desktop app on Linux](linux-desktop.md) |
 | Put a queue and one stable endpoint in front of the device | [Fronting the device with woollama](woollama.md) |
@@ -65,9 +66,10 @@ ttt ask    "<question>"                 ask the device anything (the default)
 ttt ask    --code [DIR] "<question>"    agentic code intelligence over DIR
 ttt ask    --librarian "<question>"     answer from a tiibrarian corpus (loose)
 ttt do     "<intent>" [--path DIR]      read-only file task (lackpy, local)
-ttt code   "<prompt>"                   direct coding, via woollama
-ttt review <file>                       first-pass code review, via woollama
+ttt code   "<prompt>"                   write code
+ttt review <file>                       first-pass code review
 ttt judge  <rubric> <candidate>         grade a candidate against a rubric
+ttt decide "<q>" --option A --option B  pick one option, with scores
 ttt image  "<prompt>" [--out F]         image generation
 ttt embed  "<text>" | --file F          local embeddings
 ttt ocr    <image>                      image → text
@@ -89,9 +91,9 @@ ttt api    <PATH> [--post JSON]         anything the wrappers don't cover
 ttt unlock                              unlock /data after a reboot
 ```
 
-`code`, `review` and `judge` post to `127.0.0.1:47600`: they need a local
-woollama router ([woollama.md](woollama.md)). Everything else talks to the
-device.
+`code`, `review` and `judge` talk to the device like everything else. With
+`TTT_VIA_WOOLLAMA=1` they go through a local woollama router instead
+([woollama.md](woollama.md)).
 
 Every command follows one payload rule: a bare argument is the payload (text
 for text commands, a path for file ones), `-` is stdin, and `--text` / `--file`
@@ -100,7 +102,7 @@ commands compose:
 
 ```bash
 ttt listen | ttt prompt --template card.md | duckeye -Q -    # speech → selector → code
-cat notes.md | ttt prompt "summarise this" | ttt say --play
+(echo "summarise this:"; cat notes.md) | ttt prompt | ttt say --play
 ```
 
 [Utilities](utilities.md) documents every tool in `bin/`.

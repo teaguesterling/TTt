@@ -61,9 +61,8 @@ ttt unlock           # POST /api/v1/account/unlock_with_auth_key
 Auth key only — no decryption password. **Any reboot needs this.** There is no
 user-facing cue; it looks broken rather than locked.
 
-Nothing in step 5 is required to get here: `ttt` finds the key in the
-environment or in the vendor CLI's `~/.tiiny/config.json`, so the unlock does
-not wait on `pcsvr`. On the `pcsvr` host, `bin/tiiny-unlock.sh` does the same
+Nothing in step 5 is required to get here: `ttt` takes the key from the
+environment or from `tiiny auth key`, so the unlock does not wait on `pcsvr`. On the `pcsvr` host, `bin/tiiny-unlock.sh` does the same
 thing from `auth_data` and is the way to script it without the CLI.
 
 ### 2. Device: containers start
