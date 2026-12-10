@@ -8,11 +8,8 @@ Hermetic: a shim `python3` earlier on PATH intercepts only the helper launches
 received; every other python call execs the real interpreter, so `ttt`'s own
 JSON reads still work. No device, no network.
 
-WHY. `ttt` resolves the device key from three sources -- TIINY_AUTH_KEY, pcsvr's
-auth_data, then the vendor CLI's ~/.tiiny/config.json -- and the address from
-TIINY_IP or that same vendor config. The helpers read ONLY the first two sources
-and never the vendor config (bin/tiiny-ask.py, bin/tiiny-duckeye.py). So a host
-set up the documented way -- `tiiny scan && tiiny connect && tiiny login`, no
+WHY. `ttt` once resolved the key and address from more places than its helpers
+did: they never read the vendor config. So a host set up the documented way -- `tiiny scan && tiiny connect && tiiny login`, no
 Wine, no pcsvr -- had a working `ttt status` and a `ttt ask --code` that died
 with "no device token", because the launch passed TIINY_ROUTE alone.
 
@@ -48,9 +45,14 @@ exec %s "$@"
 
 fails = 0
 with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as binz:
-    os.makedirs(os.path.join(home, ".tiiny"))
-    with open(os.path.join(home, ".tiiny", "config.json"), "w") as f:
-        json.dump({"deviceAddress": ADDR, "account": {"authKey": KEY}}, f)
+    os.makedirs(os.path.join(home, ".local", "tiiny"))
+    with open(os.path.join(home, ".local", "tiiny", "config.json"), "w") as f:
+        json.dump({"deviceAddress": ADDR}, f)
+    # A stub vendor CLI: `tiiny --config F auth key` prints the key. The real one
+    # is never run, and ttt must get the key from it, not from the file.
+    with open(os.path.join(binz, "tiiny"), "w") as f:
+        f.write('#!/bin/sh\necho "API Credentials: %s"\n' % KEY)
+    os.chmod(os.path.join(binz, "tiiny"), 0o755)
     shim = os.path.join(binz, "python3")
     with open(shim, "w") as f:
         f.write(SHIM % subprocess.run(["bash","-lc","command -v python3"],
@@ -60,7 +62,7 @@ with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as bin
     env = dict(os.environ)
     env.update({"HOME": home, "PATH": binz + os.pathsep + env["PATH"],
                 "TIINY_HOST": "no-bridge.invalid", "TIINY_AUTH_HOST": "no-bridge.invalid"})
-    for k in ("TIINY_IP", "TIINY_AUTH_KEY", "TIINY_MGMT"):
+    for k in ("TIINY_IP", "TIINY_AUTH_KEY", "TIINY_MGMT", "TTT_DEVICE", "XDG_CONFIG_HOME"):
         env.pop(k, None)
 
     # Only `ask --code` reaches its launch without a device: `duckeye` must first

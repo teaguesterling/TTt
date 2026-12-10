@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """tiiny-decide.py — the device picks one option and says why, as a checked record.
 
-    tiiny-decide.py "<question>" --option A --option B --route <name>
-                    [--criteria "<c>" …] [--smart] [--json] [--response FILE|-]
+    ttt decide "<question>" --option A --option B
+               [--criteria "<c>" …] [--smart] [--json] [--response FILE|-]
 
-The route comes from --route, else $ROUTE. There is no built-in default.
+It asks the device's resident chat model. --route (or $ROUTE) names another
+model. With TTT_VIA_WOOLLAMA=1 it goes through the router, which needs a route.
 
 The reply is validated, never repaired: a script can act on the record, so a
 choice that is not one of the options, or a missing score, is an error.
 
 Exit: 0 valid record, 1 device error, 2 bad arguments or bad reply.
 
-Needs a local woollama router on 127.0.0.1:47600, like `ttt judge`.
---response skips it and parses the given reply instead.
+--response parses the given reply instead, with no device at all.
 """
 import argparse
 import dataclasses
@@ -21,19 +21,12 @@ import os
 import re
 import reprlib
 import sys
-import urllib.request
 
-URL = "http://127.0.0.1:47600/v1/chat/completions"
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import tiinylib  # noqa: E402
+from tiinylib import printable  # noqa: E402
+
 REASON_MAX = 600
-
-
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None  # urllib then raises HTTPError for the 3xx
-
-
-# No proxy and no redirect: the question and the header go to URL and nowhere else.
-OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
 
 
 class DecisionError(ValueError):
@@ -90,11 +83,6 @@ def unique_keys(pairs):
     return d
 
 
-def printable(text):
-    """Replace control characters, so model or device text cannot drive the terminal."""
-    return re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", text)
-
-
 def parse_response(text, options, question="", criteria=(), route=""):
     check_options(options)
     body = text.strip()
@@ -145,61 +133,26 @@ def parse_response(text, options, question="", criteria=(), route=""):
                           {o: scores[o] for o in options}, reason, route, text)
 
 
-def ask_device(messages, route, max_tokens):
+def ask_device(messages, route, max_tokens, smart=False):
+    """-> (reply text, the model or route that answered)."""
     # Same clamp as `ttt judge`: prompt plus completion must fit the 32K context.
     prompt_tokens = sum(len(m["content"]) for m in messages) // 4
-    body = {"model": route, "messages": messages,
-            "max_tokens": max(1024, min(max_tokens, 31000 - prompt_tokens)),
-            "stream": True}  # stream: beat the device's 120s idle timeout
-    req = urllib.request.Request(
-        URL, method="POST", data=json.dumps(body).encode(),
-        headers={"Authorization": "Bearer local", "Content-Type": "application/json"})
-    parts, finish, done, error, event = [], None, False, None, ""
+    max_tokens = max(1024, min(max_tokens, 31000 - prompt_tokens))
+    via_router = os.environ.get("TTT_VIA_WOOLLAMA") == "1"
     try:
-        with OPENER.open(req, timeout=600) as resp:
-            for raw in resp:
-                line = raw.decode("utf-8", "replace").strip()
-                if not line:
-                    event = ""  # a blank line ends an SSE event
-                if line.startswith("event:"):
-                    event = line[6:].strip()
-                if not line.startswith("data:"):
-                    continue
-                data = line[5:].strip()
-                if data == "[DONE]":
-                    done = True
-                    break
-                try:
-                    payload = json.loads(data)
-                except (ValueError, RecursionError):
-                    payload = None
-                reported = payload.get("error") if isinstance(payload, dict) else None
-                if reported or event == "error":
-                    if isinstance(reported, dict):
-                        reported = reported.get("message") or reported
-                    error = str(reported or data)
-                    break
-                try:
-                    chunk = payload["choices"][0]
-                except Exception:
-                    continue
-                piece = (chunk.get("delta") or {}).get("content")
-                if piece:
-                    parts.append(piece)
-                finish = chunk.get("finish_reason") or finish
-    except Exception as e:
-        raise DeviceError(f"{type(e).__name__}: {e}; retry "
-                          "(first call after a model swap can 500)") from None
-    if error is not None:
-        raise DeviceError(f"the device reported: {printable(error)}")
+        device = tiinylib.router() if via_router else tiinylib.resolve()
+        model = route or device.require_chat_model()
+        print(f"deciding on {model}…", file=sys.stderr)
+        text, finish = device.stream(messages, model, max_tokens,
+                                     think=None if via_router or smart else False)
+    except tiinylib.DeviceError as e:
+        raise DeviceError(str(e)) from None
     if finish == "length":
         raise DeviceError("the reply was cut off at the token limit; try --smart "
                           "(a larger limit) or a shorter question")
-    if not (finish or done):
-        raise DeviceError("the stream ended early (no finish_reason, no [DONE]); retry")
-    if not parts:
+    if not text:
         raise DeviceError("the device sent no text; retry")
-    return "".join(parts)
+    return text, model
 
 
 def summary(r):
@@ -211,24 +164,24 @@ def summary(r):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Ask the device to pick one option, with scores and a reason.")
+    ap = argparse.ArgumentParser(
+        prog="ttt decide", description="Ask the device to pick one option, with scores and a reason.",
+        epilog="exit codes: 0 valid record, 1 device error, 2 bad arguments or bad reply")
     ap.add_argument("question")
     ap.add_argument("--option", action="append", default=[], help="repeat; 2-10, unique")
     ap.add_argument("--criteria", action="append", default=[], help="repeat; optional")
-    ap.add_argument("--route", help="model route to ask; default $ROUTE")
+    ap.add_argument("--route", help="model or route to ask; default the resident chat model")
     ap.add_argument("--smart", action="store_true",
-                    help="allow a longer reply, for a thinking route")
+                    help="allow thinking and a longer reply")
     ap.add_argument("--json", action="store_true", help="print the record as JSON")
     ap.add_argument("--response", metavar="FILE|-", help="parse this reply; do not call the device")
     a = ap.parse_args(argv)
 
-    # No default route here: bin/ttt owns the route names.
-    route = a.route or os.environ.get("ROUTE")
+    route = a.route or os.environ.get("ROUTE") or ""
     max_tokens = 16384 if a.smart else 2048
     try:
-        if not route:
-            raise DecisionError(
-                "pass --route <name> (bin/ttt sets it once ttt decide is wired after Jan 9)")
+        if os.environ.get("TTT_VIA_WOOLLAMA") == "1" and not (route or a.response):
+            raise DecisionError("TTT_VIA_WOOLLAMA=1: pass --route <name>")
         if not a.question.strip():
             raise DecisionError("the question is empty")
         check_options(a.option)  # before the device call, not after it
@@ -246,8 +199,8 @@ def main(argv=None):
             except UnicodeDecodeError as e:
                 raise DecisionError(f"the --response reply is not valid UTF-8: {e}") from None
         else:
-            print(f"deciding on {route}…", file=sys.stderr)
-            reply = ask_device(build_messages(a.question, a.option, a.criteria), route, max_tokens)
+            reply, route = ask_device(build_messages(a.question, a.option, a.criteria),
+                                      route, max_tokens, a.smart)
         record = parse_response(reply, a.option, a.question, a.criteria, route)
     except DecisionError as e:
         print(f"tiiny-decide: {e}", file=sys.stderr)

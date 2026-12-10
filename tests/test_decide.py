@@ -6,7 +6,8 @@ fail loudly instead of being repaired into a plausible one.
 
 Stdlib only, no device: reply cases go through `--response`, which feeds the
 model reply in directly; network cases run against a stand-in listener on an
-ephemeral 127.0.0.1 port. Nothing here is skippable.
+ephemeral 127.0.0.1 port, named as the device with TIINY_IP. Nothing here is
+skippable.
 """
 import http.server
 import json
@@ -22,8 +23,12 @@ AB = ("--option", "A", "--option", "B")
 GOOD = {"choice": "A", "scores": {"A": 8, "B": 3}, "reason": "A is cheaper."}
 
 ROUTE = ("--route", "device-fast/default")
-# A ROUTE left in the caller's shell must not decide what these cases see.
-ENV = {k: v for k, v in os.environ.items() if k != "ROUTE"}
+# A ROUTE or a device setting left in the caller's shell must not decide what
+# these cases see, and the real $HOME (with real keys) is never read.
+HOME = tempfile.TemporaryDirectory()
+ENV = {k: v for k, v in os.environ.items()
+       if k != "ROUTE" and not k.startswith(("TIINY_", "TTT_", "XDG_"))}
+ENV["HOME"] = HOME.name
 
 passed = failed = 0
 
@@ -90,11 +95,13 @@ check("without --route the route comes from $ROUTE, which is how bin/ttt passes 
 code, out, err = run(GOOD, extra=("--json",), env={**ENV, "ROUTE": "from-env/default"})
 check("--route wins over $ROUTE",
       code == 0 and json.loads(out)["route"] == "device-fast/default", (code, err))
-code, out, err = run(GOOD, route=())
-check("with no --route and no $ROUTE it exits 2 and says what to pass, not a guessed route",
-      code == 2 and not out
-      and "pass --route <name> (bin/ttt sets it once ttt decide is wired after Jan 9)" in err,
-      (code, out, err))
+code, out, err = run(GOOD, extra=("--json",), route=())
+check("no route is needed: the device's own chat model is used",
+      code == 0 and json.loads(out)["route"] == "", (code, out, err))
+r = subprocess.run([sys.executable, HELPER, "q", *AB], capture_output=True, text=True,
+                   timeout=30, env={**ENV, "TTT_VIA_WOOLLAMA": "1"})
+check("through the router there is no guessed route: it exits 2 and says what to pass",
+      r.returncode == 2 and not r.stdout and "--route" in r.stderr, (r.returncode, r.stderr))
 
 print("== --json round-trips ==")
 _, first, _ = run(GOOD, extra=("--json",))
@@ -246,21 +253,12 @@ def listener(status=200, body=b"", headers=()):
     return f"http://127.0.0.1:{srv.server_address[1]}/v1/chat/completions", hits, srv
 
 
-# Load the helper, point its URL at the stand-in, then run it as the CLI would.
-SHIM = """
-import importlib.util, sys
-spec = importlib.util.spec_from_file_location("decide", sys.argv[1])
-d = importlib.util.module_from_spec(spec)
-sys.modules["decide"] = d
-spec.loader.exec_module(d)
-d.URL = sys.argv[2]
-sys.exit(d.main(sys.argv[3:]))
-"""
 NO_PROXY_VARS = {k: v for k, v in ENV.items() if not k.lower().endswith("_proxy")}
 
 
 def ask(url, env=NO_PROXY_VARS):
-    r = subprocess.run([sys.executable, "-c", SHIM, HELPER, url, "Which one?", *AB, *ROUTE, "--json"],
+    env = {**env, "TIINY_IP": url.split("/")[2], "TIINY_AUTH_KEY": "fake-key"}
+    r = subprocess.run([sys.executable, HELPER, "Which one?", *AB, *ROUTE, "--json"],
                        capture_output=True, text=True, timeout=30, env=env)
     return r.returncode, r.stdout, r.stderr
 
