@@ -685,7 +685,7 @@ PYEOF
     case "$ENGINE" in
       tiiny)
         need_device
-        OCR_MODEL="${MODEL_ARG:-${TTT_OCR_MODEL:-Qwen/Qwen3.6-35B-A3B-turbo}}"
+        OCR_MODEL="${MODEL_ARG:-${TTT_OCR_MODEL:-Qwen/Qwen3.6-35B-A3B-Turbo}}"
         IMG="$IMG" MODEL="$OCR_MODEL" OUT="$OUT_ARG" tl - <<'PYEOF'
 import os,sys,base64, tiinylib as t
 img=os.environ["IMG"]; out=os.environ.get("OUT",""); model=os.environ["MODEL"]
@@ -700,6 +700,7 @@ def go():
     d=t.resolve()
     try:
         if model not in d.chat_models():
+            d.require_installed(model)
             print(f"ttt ocr: loading {model} on the device (evicts the current chat model; ~30-60s)…",
                   file=sys.stderr, flush=True)
             d.ensure_chat_model(model)
@@ -845,6 +846,7 @@ PYEOF
       exit 2
     fi
     MODEL="$(resolve_model "${ARGS[0]}")"
+    tl "$HERE/tiinylib.py" require-installed load "$MODEL" || exit 1
     manage load -y "$MODEL"
     ;;
 
@@ -1180,10 +1182,9 @@ PYEOF
     # Same round trip as a general `ttt ask` — see device_chat, which also
     # refuses to pass off an empty reply from a thinking model as an answer.
     ANSWER="$(device_chat "$FULL" "$cmd")" || exit 1
+    printf '%s\n' "$ANSWER"
     if [ "$GUI" = 1 ]; then
-      printf '%s' "$ANSWER" | zenity --text-info --title="ttt — $PMODEL" --width=760 --height=520 2>/dev/null || printf '%s\n' "$ANSWER"
-    else
-      printf '%s\n' "$ANSWER"
+      printf '%s' "$ANSWER" | zenity --text-info --title="ttt — $PMODEL" --width=760 --height=520 2>/dev/null || true
     fi
     ;;
 
@@ -1226,10 +1227,7 @@ PYEOF
       exit 1
     fi
     if [ -z "$LOGS" ]; then
-      echo "ttt logs: no route to the device's log API." >&2
-      echo "       It answers only on the device's own :8800 and 404s through the" >&2
-      echo "       gateway, unlike the rest of the model API. Tried TIINY_LOGS_BASE," >&2
-      echo "       the device's :8800 and ${MGMT}." >&2
+      echo "ttt logs: no route to the device's log API (it answers only on the device's own :8800; tried TIINY_LOGS_BASE, that port and ${MGMT})" >&2
       exit 1
     fi
     SID="${SESSION_ARG:-$(curl -s -m 15 "${LOGS}/model-logs/sessions" -H @<(bearer) 2>/dev/null \

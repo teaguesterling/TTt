@@ -20,6 +20,7 @@ for which device), a locked /data, an unreachable device. Inference requests to
 one device take turns through a lock file; the device serves one at a time.
 
 Shell callers:  tiinylib.py shell-env | key | require-model WHO
+                tiinylib.py require-installed WHO MODEL
                 tiinylib.py tiiny ARGS…    the vendor CLI, for a selected device
                 tiinylib.py manage ARGS…   the same, for ttt status/models/load…
 """
@@ -231,7 +232,13 @@ class Device:
     def mgmt(self):
         if self.direct:
             return self.base + "/api/v1"
-        return os.environ.get("TIINY_MGMT") or "http://p8800.api.tiiny/api/v1"
+        if os.environ.get("TIINY_MGMT"):
+            return os.environ["TIINY_MGMT"]
+        # A TIINY_HOST that is not the bridge serves /api/v1 itself. Sending
+        # management to the bridge would ask a different unit.
+        if not host_only(self.addr).endswith(".tiiny"):
+            return self.base + "/api/v1"
+        return "http://p8800.api.tiiny/api/v1"
 
     @property
     def auth_base(self):
@@ -389,6 +396,24 @@ class Device:
     def running(self):
         return self.api("/models/running", timeout=10).get("running") or []
 
+    def installed(self):
+        """Ids of every model downloaded to the device."""
+        d = self.api("/models/", timeout=15)
+        items = d if isinstance(d, list) else d.get("data") or d.get("models") or []
+        return [m.get("model_id") or m.get("fullname") for m in items
+                if isinstance(m, dict) and (m.get("model_id") or m.get("fullname"))]
+
+    def download_hint(self, model):
+        unit = "-C %s " % shlex.quote(self.name) if self.selected and self.name else ""
+        return "ttt %stiiny download %s" % (unit, shlex.quote(model))
+
+    def require_installed(self, model):
+        """Checked before anything is stopped or started: the device accepts a start
+        for a model it does not have, and then never reports it loaded."""
+        if model not in self.installed():
+            raise DeviceError("%s is not installed on %s; get it with:  %s"
+                              % (model, self.label, self.download_hint(model)), "not-installed")
+
     def _verb(self, model, verb, timeout):
         self.api("/models/%s/%s" % (urllib.parse.quote(model, safe=""), verb), {}, timeout=timeout)
 
@@ -415,6 +440,7 @@ class Device:
         """A non-chat model, loaded beside whatever is resident. Stops nothing."""
         if model in self.running():
             return False
+        self.require_installed(model)
         print("loading %s on the device (does not evict the chat model)…" % model,
               file=sys.stderr, flush=True)
         self._start_and_wait(model, lambda: model in self.running())
@@ -427,6 +453,7 @@ class Device:
         with self.lock():  # never evict a model under another process's request
             if model in self.chat_models():
                 return False
+            self.require_installed(model)
             for other in self.running():
                 if other != model and not is_service_model(other):
                     self.stop(other)
@@ -742,6 +769,8 @@ def _cli(argv):
     if what == "require-model":
         who = argv[1] if len(argv) > 1 else "ask"
         print(run(who, lambda: resolve().require_chat_model()))
+    elif what == "require-installed":
+        run(argv[1], lambda: resolve().require_installed(argv[2]))
     elif what == "tiiny":
         own = any(a.split("=", 1)[0] == "--device-address" for a in argv[1:])
         exec_vendor(vendor_flags(passthrough=True, address=not own), argv[1:])

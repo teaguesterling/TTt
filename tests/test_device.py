@@ -387,10 +387,15 @@ def vendor():
         if os.path.exists(h.tiiny_log):
             os.remove(h.tiiny_log)
         r = h.ttt("-C", "unit-b", *argv)
-        check("`ttt %s` runs `tiiny %s` for that unit and sends nothing itself"
+        # `load` reads the installed list first; nothing here changes a device.
+        check("`ttt %s` runs `tiiny %s` for that unit and changes nothing itself"
               % (" ".join(argv), " ".join(want)),
-              r[0] == 0 and h.vendor_argv() == ["--config", path] + want
-              and not a.requests and not b.requests, (r, h.vendor_argv()))
+              r[0] == 0 and h.vendor_argv() == ["--config", path] + want and not a.requests
+              and all(q["method"] == "GET" for q in b.requests), (r, h.vendor_argv()))
+        if argv[0] != "load":
+            check("`ttt %s` sends no request of its own" % " ".join(argv), not b.requests,
+                  b.requests)
+        del b.requests[:]
     h.write("tiiny.exit", "7")
     for argv in (["status"], ["top"], ["load", "tts"]):
         r = h.ttt("-C", "unit-b", *argv)
