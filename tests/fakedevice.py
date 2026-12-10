@@ -29,9 +29,10 @@ CHAT_TYPES = ("Text Generation", "Image-Text-to-Text")
 
 class FakeDevice:
     def __init__(self, key="key-a", running=(), reply="hello from the fake device",
-                 locked=False, cut=False, delay=0.0, ipv6=False):
+                 locked=False, cut=False, delay=0.0, ipv6=False, gone=False):
         self.key, self.running, self.reply = key, list(running), reply
         self.ipv6 = ipv6
+        self.gone = gone  # the model is listed, then unloaded before the chat call
         self.locked, self.cut, self.delay = locked, cut, delay
         self.requests, self.chat_spans = [], []
         self._srv = None
@@ -113,6 +114,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 {"id": m, "type": TYPES.get(m, ""), "supports_chat": TYPES.get(m) in CHAT_TYPES}
                 for m in d.running]})
         if path == "/v1/chat/completions":
+            if d.gone:
+                return self.send(404, {"error": {"code": "model_not_found",
+                                                 "message": "model not found"}})
             return self.chat(body or {})
         if path == "/v1/embeddings":
             inp = body["input"]

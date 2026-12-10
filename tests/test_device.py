@@ -462,6 +462,21 @@ def symlink():
                   (p.returncode, p.stdout[:200], p.stderr[-300:]))
 
 
+def gone():
+    print("== the model is unloaded between ttt's check and the call ==")
+    h = Home()
+    dev = FakeDevice(running=[CHAT], gone=True).start()
+    for argv in (["ask", "hi"], ["code", "x"], ["prompt", "hi"],
+                 ["decide", "q?", "--option", "a", "--option", "b"]):
+        r = h.ttt(*argv, env=h.legacy(dev))
+        # Progress lines are fine; the error itself is the one line.
+        err = [ln for ln in r[2].splitlines() if not ln.endswith("…")]
+        err, count = "\n".join(err), len(err)
+        check("`ttt %s` says the model is not loaded, in one line" % argv[0],
+              r[0] == 1 and count == 1 and CHAT + " is not loaded on " in err
+              and "ttt load " + CHAT in err and "model_not_found" not in err, r)
+
+
 def extras():
     print("== a missing optional piece exits 3 and says how to get it ==")
     h = Home()
@@ -571,7 +586,7 @@ def decide():
 
 
 GROUPS = {f.__name__: f for f in (selection, config_flag, errors, working, models, vendor, bare,
-                                  symlink, extras, help_, direct, decide)}
+                                  symlink, gone, extras, help_, direct, decide)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:

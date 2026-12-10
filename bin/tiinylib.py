@@ -220,7 +220,7 @@ class Device:
         host = urllib.parse.urlsplit(url).netloc
         return DeviceError("cannot reach the device at %s (%s)" % (host, reason), kind)
 
-    def _http_error(self, e):
+    def _http_error(self, e, model=None):
         if e.code in (401, 403):
             return DeviceError(
                 "the device rejected the key (HTTP %d) for device '%s'; the key came from %s"
@@ -237,6 +237,9 @@ class Device:
             detail = printable(e.read(400).decode("utf-8", "replace"))[:160]
         except (OSError, http.client.HTTPException):
             detail = ""
+        if e.code == 404 and model and "model_not_found" in detail:
+            return DeviceError("%s is not loaded on %s (unloaded since ttt checked); "
+                               "run ttt load %s" % (model, self.label, model), "no-model", 404)
         return DeviceError("device HTTP %d from %s%s" % (e.code, urllib.parse.urlsplit(e.url).path,
                                                         ": " + detail if detail else ""),
                            "http", e.code)
@@ -247,6 +250,7 @@ class Device:
         if url.startswith("/"):
             url = self.base + url
         h = {"Authorization": "Bearer " + self.key} if auth else {}
+        model = data.get("model") if isinstance(data, dict) else None
         if isinstance(data, (dict, list)):
             data = json.dumps(data).encode()
             h["Content-Type"] = "application/json"
@@ -258,7 +262,7 @@ class Device:
         try:
             resp = OPENER.open(req, timeout=timeout)
         except urllib.error.HTTPError as e:
-            raise self._http_error(e) from None
+            raise self._http_error(e, model) from None
         except (OSError, http.client.HTTPException, ValueError) as e:
             raise self._unreachable(url, e) from None
         with resp:
