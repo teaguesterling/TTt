@@ -57,7 +57,7 @@ and check what the device is doing.
 ttt ask    "<question>"                 ask the device anything (the default)
 ttt ask    --code [DIR] "<question>"    agentic code intelligence over DIR
 ttt ask    --librarian "<question>"     answer from a tiibrarian corpus (loose)
-ttt do     "<intent>" [--path DIR]      sandboxed file task (lackpy, local)
+ttt do     "<intent>" [--path DIR]      read-only file task (lackpy, local)
 ttt code   "<prompt>"                   direct coding, via woollama
 ttt review <file>                       first-pass code review, via woollama
 ttt judge  <rubric> <candidate>         grade a candidate against a rubric

@@ -506,15 +506,69 @@ class Device:
                                   % (model, limit), "load")
             time.sleep(float(os.environ.get("TTT_LOAD_POLL") or 3))
 
+    def _no_room_notice(self, model):
+        """Say what the device will unload to fit `model`, in the device's own figures."""
+        try:
+            fit = self.api("/models/%s/unload_candidate" % urllib.parse.quote(model, safe=""),
+                           timeout=10)
+            if not fit.get("unload_required"):
+                return
+            victim = (fit.get("candidate") or {}).get("model_id") or "another model"
+            shares = {m.get("model_id"): m.get("npu_usage") for m in
+                      (self.api("/models/running", timeout=10).get("instances") or {})
+                      .get("running") or []}
+            need = (fit.get("target_model") or {}).get("npu_usage")
+        except (DeviceError, AttributeError):
+            print("ttt: the device did not say whether %s fits beside the loaded models" % model,
+                  file=sys.stderr, flush=True)
+            return
+        print("no room beside the loaded models: %s needs %s%% of the NPU, so the device will "
+              "unload %s (%s%%)" % (model, "?" if need is None else need, victim,
+                                    shares.get(victim, "?")), file=sys.stderr, flush=True)
+
     def ensure_service_model(self, model):
-        """A non-chat model, loaded beside whatever is resident. Stops nothing."""
+        """A non-chat model. ttt stops nothing for it, but the device unloads
+        other models when there is no room."""
         if model in self.running():
             return False
         self.require_installed(model)
-        print("loading %s on the device (does not evict the chat model)…" % model,
-              file=sys.stderr, flush=True)
+        self._no_room_notice(model)
+        print("loading %s on the device…" % model, file=sys.stderr, flush=True)
         self._start_and_wait(model, lambda: model in self.running())
         return True
+
+    @contextlib.contextmanager
+    def borrowed(self, model, keep=False):
+        """`model` loaded for one job. If loading it cost a chat model, then on the
+        way out (failed job too) unload it and load that chat model again, unless
+        `keep`. The caller holds the lock."""
+        chat = [] if model in self.running() else self.chat_models()
+        try:
+            self.ensure_service_model(model)
+            yield
+        finally:
+            if chat:
+                self._give_back(model, [m for m in chat if m not in self.running()], keep)
+
+    def _give_back(self, borrowed, gone, keep):
+        if not gone:
+            return
+        unit = "-C %s " % shlex.quote(self.name) if self.selected and self.name else ""
+        how = "; ".join("ttt %sload %s" % (unit, shlex.quote(m)) for m in gone)
+        if keep:
+            print("%s stays loaded (--keep); the device unloaded %s. To get it back: %s"
+                  % (borrowed, ", ".join(gone), how), file=sys.stderr, flush=True)
+            return
+        try:
+            self.stop(borrowed)
+            print("unloaded %s; loading %s again…" % (borrowed, ", ".join(gone)),
+                  file=sys.stderr, flush=True)
+            for m in gone:
+                self._start_and_wait(m, lambda: m in self.chat_models())
+                print("loaded %s again" % m, file=sys.stderr, flush=True)
+        except DeviceError as e:
+            raise DeviceError("could not restore the chat model (%s). Run: %s" % (e, how),
+                              e.kind) from None
 
     def ensure_chat_model(self, model):
         """Make `model` the resident chat model; service models stay."""

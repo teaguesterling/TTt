@@ -55,11 +55,11 @@ cloud tokens.
 ttt ask    "<question>" [--smart]                ask the device (general; default)
 ttt ask    --code [DIR] "<question>"             agentic code-intelligence
 ttt ask    --librarian "<question>" [--raw]      answer from a tiibrarian corpus
-ttt do     "<intent>"   [--path DIR]             sandboxed file task via lackpy
+ttt do     "<intent>"   [--path DIR]             read-only file task via lackpy
 ttt code   "<prompt>"   [--smart]                direct coding via woollama
 ttt review <file>       [--smart]                first-pass code review
 ttt judge  <rubric> <candidate> [--smart]        grade candidate against rubric
-ttt image  "<prompt>" [--transparent] [--px N] [--out F]
+ttt image  "<prompt>" [--transparent] [--px N] [--out F] [--keep]
 ttt embed  "<text>" … | --file F                 1024-dim local embeddings
 ttt ocr    <image> [--engine tiiny|rapidocr] [--model ID] [--out F]  image → text
 ttt asr    <audio> [--model ID] [--out F]        speech → text (~6x real time)
@@ -90,6 +90,17 @@ directory (`alias = model id`) wins. See
 [`../deploy/ttt.models.example`](https://github.com/teaguesterling/TTt/blob/main/deploy/ttt.models.example).
 A model that is not installed fails at once, with the `ttt tiiny download`
 command that gets it.
+
+**`do` is read-only.** The program can read files under `--path` and cannot
+write any. `ttt` runs lackpy with `policy = { read_only = true }`, whatever the
+directory's own lackpy profile says.
+
+**`image` and your chat model.** A large image model does not fit beside a large
+chat model, so the device unloads the chat model to load it. `ttt image` says so
+first, and after the picture is written it unloads the image model and loads the
+chat model again. `--keep` leaves the image model loaded. The vendor `tiiny`
+CLI renders the picture with the key in its vendor config file, so
+`TIINY_AUTH_KEY` does not reach it.
 
 **`say` and `listen`.** Speech synthesis needs a TTS model resident — the
 service returns 503 until then — so `say` loads one on demand; it costs ~0% of

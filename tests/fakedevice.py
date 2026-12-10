@@ -7,7 +7,9 @@
 Knobs: `locked` (everything but /api/v1/connect answers 502), `cut` (the SSE
 stream closes after the first piece), `delay` (seconds per chat reply),
 `installed` (model ids on the device; default all of TYPES), `pending` (how many
-/models/running polls a started model spends in `pending` first).
+/models/running polls a started model spends in `pending` first), `npu` ({model:
+percent of the NPU}; unlisted models take 10). With `npu` set, a start that does
+not fit unloads the largest loaded models until it does, as the real device does.
 """
 import base64
 import http.server
@@ -38,7 +40,8 @@ TYPES.update({RERANK: "Text Reranking", "Qwen/Qwen3-Embedding-4b": "Text Embeddi
 class FakeDevice:
     def __init__(self, key="key-a", running=(), reply="hello from the fake device",
                  locked=False, cut=False, delay=0.0, ipv6=False, gone=False, installed=None,
-                 pending=0):
+                 pending=0, npu=None):
+        self.npu = npu
         self.key, self.running, self.reply = key, list(running), reply
         self.ipv6 = ipv6
         self.gone = gone  # the model is listed, then unloaded before the chat call
@@ -72,6 +75,13 @@ class FakeDevice:
     def stop(self):
         self._srv.shutdown()
         self._srv.server_close()
+
+    def share(self, model):
+        return (self.npu or {}).get(model, 10)
+
+    def fits(self, model):
+        return model in self.running or (
+            sum(map(self.share, self.running)) + self.share(model) <= 100)
 
     def paths(self, contains=""):
         return [r["path"] for r in self.requests if contains in r["path"]]
@@ -161,7 +171,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                     d.running.append(m)
             waiting = list(d.starting)
             return self.send(200, {"running": list(d.running), "pending": waiting, "instances": {"running": [
-                {"model_id": m, "npu_usage": 10, "active_request_count": 0} for m in d.running],
+                {"model_id": m, "npu_usage": d.share(m), "active_request_count": 0} for m in d.running],
                 "pending": waiting}})
         if path == "/api/v1/models/":
             return self.send(200, [{"model_id": m, "type": TYPES.get(m, ""),
@@ -169,7 +179,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                                     "status": "running" if m in d.running else "downloaded"}
                                    for m in d.installed])
         if path == "/api/v1/models/npu/status":
-            return self.send(200, {"npu_total": 100, "npu_used": 40, "npu_available": 60})
+            used = 40 if d.npu is None else sum(map(d.share, d.running))
+            return self.send(200, {"npu_total": 100, "npu_used": used,
+                                   "npu_available": 100 - used})
+        if path.endswith("/unload_candidate") and method == "GET":
+            model = urllib.parse.unquote(path[len("/api/v1/models/"):-len("/unload_candidate")])
+            reply = {"unload_required": d.npu is not None and not d.fits(model),
+                     "target_model": {"model_id": model, "npu_usage": d.share(model)}}
+            if reply["unload_required"]:
+                reply["candidate"] = {"model_id": max(d.running, key=d.share)}
+            return self.send(200, reply)
         if path == "/api/v1/models/unload_all":
             d.running.clear()
             return self.send(200, {})
@@ -179,6 +198,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if verb == "start":
                 # The real device answers 200 even for a model it does not have.
                 if model in d.installed and model not in d.running:
+                    while d.npu is not None and d.running and not d.fits(model):
+                        d.running.remove(max(d.running, key=d.share))
                     if d.pending:
                         d.starting[model] = d.pending
                     else:
