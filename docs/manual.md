@@ -381,7 +381,40 @@ tiiny-decide: choice '"in an off-site bucket"' is not one of the options ['on th
 
 *exit 2 · 8.6 s*
 
-`rerank` orders lines by how well they answer a query. No reranker is installed on this unit, so it asks the chat model, and says so.
+`rerank` orders lines by how well they answer a query. With a reranker installed it uses that model, and stderr names it. The first call also loads the model, which stays loaded.
+
+````text
+$ ttt -C mytiiny rerank "every request returns 502 after a reboot" "Distinguish DNS from unreachable" "Everything returns 502" "A model will not load" "An import or download is stuck" "MCP clients lost woollamad, but the daemon is healthy"
+1. Everything returns 502
+2. A model will not load
+3. An import or download is stuck
+4. MCP clients lost woollamad, but the daemon is healthy
+5. Distinguish DNS from unreachable
+[stderr]
+loading Qwen/Qwen3-Reranker-0.6B on the device…
+ttt rerank: using Qwen/Qwen3-Reranker-0.6B (the device's rerank endpoint)
+````
+
+*exit 0 · 6.4 s*
+
+`--file` takes one candidate per line. `headings.txt` holds the section headings of the troubleshooting page.
+
+````text
+$ ttt -C mytiiny rerank "my download has not moved for an hour" --file headings.txt
+1. "An import or download is stuck"
+2. "The app can't connect but the device is fine"
+3. "Everything returns 502"
+4. "I can't reach the device"
+5. "MCP clients lost woollamad, but the daemon is healthy"
+6. "A model won't load"
+7. Quick reference — what each symptom usually is
+[stderr]
+ttt rerank: using Qwen/Qwen3-Reranker-0.6B (the device's rerank endpoint)
+````
+
+*exit 0 · 3.2 s*
+
+With no reranker installed, `rerank` asks the chat model instead, and says so. This run is from before the reranker was installed:
 
 ````text
 $ ttt -C mytiiny rerank "every request returns 502 after a reboot" "Distinguish DNS from unreachable" "Everything returns 502" "A model will not load" "An import or download is stuck" "MCP clients lost woollamad, but the daemon is healthy"
@@ -395,23 +428,6 @@ ttt rerank: no reranker installed; ranking with a prompt to Qwen/Qwen3.6-35B-A3B
 ````
 
 *exit 0 · 4.6 s*
-
-`--file` takes one candidate per line. `headings.txt` holds the section headings of the troubleshooting page.
-
-````text
-$ ttt -C mytiiny rerank "my download has not moved for an hour" --file headings.txt
-1. "An import or download is stuck"
-2. "I can't reach the device"
-3. "The app can't connect but the device is fine"
-4. "Everything returns 502"
-5. "A model won't load"
-6. "MCP clients lost woollamad, but the daemon is healthy"
-7. Quick reference — what each symptom usually is
-[stderr]
-ttt rerank: no reranker installed; ranking with a prompt to Qwen/Qwen3.6-35B-A3B-Turbo
-````
-
-*exit 0 · 4.5 s*
 
 `embed` turns text into a 1024-number vector. `cut` keeps the line readable here.
 
@@ -493,9 +509,16 @@ Other flags: `--transparent` and `--px N` for sprites (both need Pillow), and `o
 
 ## Speech and music
 
-None of the speech or music models is installed on this unit. Each command says which model it wants and the exact command that gets it. These downloads were not run.
+These need their own models. The runs in this section, and the reranker runs above, were made later on 2026-12-10, with `ttt` at commit `c761321`, after four models were installed. Captures elsewhere in this manual are older and show them as not installed.
 
-`say` needs a text-to-speech model.
+| Command | Model | Download size | NPU | Download took |
+|---|---|---|---|---|
+| `say` | `Supertone/supertonic-3` | 215.5 MiB | 0% | about 15 s |
+| `asr`, `listen` | `Qwen/Qwen3-ASR-1.7B` | 5.8 GiB | 24% | 3 min |
+| `music` | `tencent/SongGeneration-v2-large` | 6.4 GiB | 20% | 3 min |
+| `rerank` | `Qwen/Qwen3-Reranker-0.6B` | 685.3 MiB | 2% | under 1 min |
+
+When a model is missing, the command says which one it wants and how to get it:
 
 ````text
 $ ttt -C mytiiny say "The nightly backup finished."
@@ -504,36 +527,139 @@ ttt say: no tts model on mytiiny: Supertone/supertonic-3 is not installed, nor a
 
 *exit 1 · 2.8 s*
 
-`asr` needs a speech-to-text model, plus `ffmpeg` on this computer.
+Run that download in a real terminal. In a script with no terminal, one `tiiny download` installed its model and then never exited. Under `script -qc "…" /dev/null`, three others exited normally.
+
+After the downloads, each role has a model:
 
 ````text
-$ ttt -C mytiiny asr clip.wav
-ttt asr: no asr model on mytiiny: Qwen/Qwen3-ASR-1.7B is not installed, nor any other; get it with:  ttt -C mytiiny tiiny download Qwen/Qwen3-ASR-1.7B
+$ ttt -C mytiiny models --aliases
+fast    Qwen/Qwen3.6-35B-A3B-Turbo
+smart   Qwen/Qwen3.6-35B-A3B
+coder   Qwen/Qwen3.6-35B-A3B-Turbo
+embed   Qwen/Qwen3-Embedding-0.6B
+rerank  Qwen/Qwen3-Reranker-0.6B
+ocr     Qwen/Qwen3.6-35B-A3B-Turbo
+image   abenzerps/Qwen-Image-2.1-Uncensored-Quantized
+tts     Supertone/supertonic-3
+asr     Qwen/Qwen3-ASR-1.7B
+music   tencent/SongGeneration-v2-large
+35b     Qwen/Qwen3.6-35B-A3B
+small   Qwen/Qwen3-8B
 ````
 
-*exit 1 · 2.1 s*
+*exit 0 · 2.6 s*
 
-`listen` records first, then calls `asr`. So you learn about the missing model only after you have spoken. It also needs a recorder (`parecord`, `pw-record` or `arecord`).
+`say` turns text into a WAV file. It loads the model if needed.
 
 ````text
-$ ttt -C mytiiny listen --seconds 2
-recording 2s from the default microphone… (ctrl-c to stop early)
-transcribing…
-ttt asr: no asr model on mytiiny: Qwen/Qwen3-ASR-1.7B is not installed, nor any other; get it with:  ttt -C mytiiny tiiny download Qwen/Qwen3-ASR-1.7B
+$ ttt -C mytiiny say "The nightly backup finished. All forty two files were copied to the second disk." --out backup.wav
+loading Supertone/supertonic-3 on the device…
+wrote backup.wav
 ````
 
-*exit 1 · 4.8 s*
-
-`music` needs a music model.
+*exit 0 · 7.9 s*
 
 ````text
-$ ttt -C mytiiny music "slow piano, rainy evening" --seconds 5
-ttt music: no music model on mytiiny: tencent/SongGeneration-v2-large is not installed, nor any other; get it with:  ttt -C mytiiny tiiny download tencent/SongGeneration-v2-large
+$ ffprobe -v error -show_entries format=duration:stream=codec_name,sample_rate,channels -of default=noprint_wrappers=1 backup.wav
+codec_name=pcm_s16le
+sample_rate=44100
+channels=1
+duration=5.907664
 ````
 
-*exit 1 · 2.1 s*
+*exit 0 · 1.3 s*
 
-`say --play` and `music --play` also need an audio player.
+With the model already loaded it is quicker. `--voice` takes `F1`–`F5` or `M1`–`M5`.
+
+````text
+$ ttt -C mytiiny say "The nightly backup finished." --voice M1 --out short.wav
+wrote short.wav
+````
+
+*exit 0 · 2.8 s*
+
+`asr` turns speech into text, and needs `ffmpeg` on this computer. Here it reads the file `say` just made. It wrote "forty-two" with a hyphen; the words match.
+
+````text
+$ ttt -C mytiiny asr backup.wav
+The nightly backup finished. All forty-two files were copied to the second disk.
+[stderr]
+loading Qwen/Qwen3-ASR-1.7B on the device…
+````
+
+*exit 0 · 13.3 s*
+
+````text
+$ ttt -C mytiiny asr short.wav
+The nightly backup finished.
+````
+
+*exit 0 · 3.1 s*
+
+`listen` records from the microphone, then calls `asr`. It also needs a recorder (`parecord`, `pw-record` or `arecord`). It records *before* it checks for the model. It needs a person at a microphone, so only its help is shown.
+
+````text
+$ COLUMNS=40 ttt listen --help
+ttt listen
+  Record from the microphone, then turn
+  it to text. Needs a recorder
+  (parecord, pw-record or arecord) and
+  ffmpeg.
+
+--seconds N
+  How long to record (default 8).
+
+--out FILE
+  Where to write the result.
+
+Any command takes -C NAME|FILE (or
+--device NAME) to pick the device. Exit
+codes: 0 ok, 1 failed, 2 bad usage, 3
+something is missing.
+````
+
+*exit 0 · 0.1 s*
+
+`music` **did not work on this unit.** It loads the model, then connects to the unit's port 8800, which refuses the connection:
+
+````text
+$ ttt -C mytiiny music "slow piano, rainy evening" --seconds 5 --out piano.wav
+loading tencent/SongGeneration-v2-large on the device…
+generating 5s (about 40s of work)…
+ttt music: cannot reach the device at <unit-ip>:8800 ([Errno 111] Connection refused)
+````
+
+*exit 1 · 9.4 s*
+
+The model itself works: the same request, sent by hand to port 80, returned a 5-second, 48 kHz stereo WAV after 41 s. `ttt music` has no option to use that port.
+
+The speech, rerank and music models stay loaded after use. All of them fit beside the chat model, at 95% of the NPU:
+
+````text
+$ ttt -C mytiiny models
++-----------------------+-------------------------------+------------------+---------+------+-------------------+-------------------+-------+
+|Name                   |Model ID                       |Type              |NPU Usage|Source|Started            |Last Used          |Aliases|
++-----------------------+-------------------------------+------------------+---------+------+-------------------+-------------------+-------+
+|supertonic-3           |Supertone/supertonic-3         |Text-to-Speech    |0%       |Store |2026-12-10 14:55:12|2026-12-10 14:55:31|       |
+|Qwen3-ASR-1.7B         |Qwen/Qwen3-ASR-1.7B            |ASR               |24%      |Store |2026-12-10 14:55:47|2026-12-10 14:56:12|       |
+|Qwen3-Reranker-0.6B    |Qwen/Qwen3-Reranker-0.6B       |Text Reranking    |2%       |Store |2026-12-10 14:56:28|2026-12-10 14:56:45|       |
+|SongGeneration-v2-large|tencent/SongGeneration-v2-large|Music Generation  |20%      |Store |2026-12-10 14:57:23|2026-12-10 14:57:27|       |
+|Qwen3.6-35B-A3B-Turbo  |Qwen/Qwen3.6-35B-A3B-Turbo     |Image-Text-to-Text|49%      |Store |2026-12-10 08:12:48|2026-12-10 14:45:45|default|
++-----------------------+-------------------------------+------------------+---------+------+-------------------+-------------------+-------+
+````
+
+*exit 0 · 2.7 s*
+
+`ttt unload` frees one again:
+
+````text
+$ ttt -C mytiiny unload tencent/SongGeneration-v2-large
+Model(s) unloaded successfully.
+````
+
+*exit 0 · 3.5 s*
+
+`say --play` and `music --play` also need an audio player. `--play` was not tested.
 
 ## The device
 
