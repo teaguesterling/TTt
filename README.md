@@ -61,6 +61,7 @@ ttt do     "<intent>" [--path DIR]      sandboxed file task (lackpy, local)
 ttt code   "<prompt>"                   direct coding, via woollama
 ttt review <file>                       first-pass code review, via woollama
 ttt judge  <rubric> <candidate>         grade a candidate against a rubric
+bin/tiiny-decide.py "<q>" --route R --option A --option B   pick one option, with scores
 ttt image  "<prompt>" [--out F]         image generation
 ttt embed  "<text>" | --file F          local embeddings
 ttt ocr    <image>                      image → text

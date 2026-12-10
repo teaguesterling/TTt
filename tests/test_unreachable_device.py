@@ -22,6 +22,8 @@ Two things it pins, both found 2026-10-05:
    inconsistency visible.
 """
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -43,6 +45,16 @@ env.update({
     "TIINY_AUTH_KEY": "dummy-not-a-real-token",
 })
 env.pop("TIINY_IP", None)
+
+# `ttt` also probes the local woollama router with curl. A test must not touch
+# that port on the machine running it, so a stub curl fails those URLs (as curl
+# does when nothing listens) and passes every other call to the real one.
+stub = os.path.join(home.name, "curl")
+with open(stub, "w") as f:
+    f.write('#!/bin/sh\nfor a in "$@"; do case "$a" in *127.0.0.1:47600*) exit 7;; esac; done\n'
+            'exec %s "$@"\n' % shlex.quote(shutil.which("curl")))
+os.chmod(stub, 0o755)
+env["PATH"] = home.name + os.pathsep + env["PATH"]
 
 p = subprocess.run([TTT, "status"], capture_output=True, text=True, env=env, timeout=180)
 out = p.stdout

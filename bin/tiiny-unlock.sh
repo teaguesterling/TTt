@@ -24,7 +24,8 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-AUTH_DIR="${TIINY_AUTH_DIR:-$HOME/.local/share/tiiny-pcsvr/auth_data}"
+# A selected device must supply address and key together: that is `ttt unlock`.
+if [ -n "${TTT_DEVICE:-}${TTT_SELECT_CONFIG:-}" ]; then exec "$HERE/ttt" unlock; fi
 
 if [ -n "${TIINY_IP:-}" ]; then
   BASE="http://$TIINY_IP/api/v1"
@@ -34,22 +35,8 @@ else
   H=()
 fi
 
-# Key: the environment first, so this runs on hosts with no pcsvr; pcsvr's
-# auth_data is the fallback, not the requirement.
-KEY="${TIINY_AUTH_KEY:-}"
-if [ -z "$KEY" ]; then
-  KEY_JSON="$(ls -1 "$AUTH_DIR"/*.json 2>/dev/null | head -1 || true)"
-  if [ -n "$KEY_JSON" ]; then
-    KEY=$(python3 -c "
-import json,sys
-try: print(json.load(open(sys.argv[1]))['auth_key'])
-except Exception: print('')" "$KEY_JSON" 2>/dev/null)
-  fi
-fi
-if [ -z "$KEY" ]; then
-  echo "no device token: set TIINY_AUTH_KEY, or run where pcsvr writes $AUTH_DIR" >&2
-  exit 1
-fi
+# Key: TIINY_AUTH_KEY, else the same lookup `ttt` uses.
+KEY="$(python3 "$HERE/tiinylib.py" key)" || exit 1
 
 # data_state needs no token, so it answers even when the key is wrong.
 state() {

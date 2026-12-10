@@ -7,6 +7,15 @@
 # text commands, a path for the file ones), "-" for stdin, or --text/--file to
 # say it explicitly. With no argument, a piped stdin is read anyway.
 #
+# Which device (flags go before or after the subcommand):
+#   -C, --config <path|name>   a vendor `tiiny` config file, or a name meaning
+#                              ~/.local/tiiny/<name>.json. Wins over TTT_DEVICE.
+#   --device <name>            same as TTT_DEVICE=<name>: a [[device]] in
+#                              ttt/devices.toml (in your config directory), else
+#                              ~/.local/tiiny/<name>.json
+#   (neither)                  the vendor CLI's default, ~/.local/tiiny/config.json
+# The key comes from `tiiny --config <file> auth key`; TIINY_AUTH_KEY overrides it.
+#
 #   ttt ask  "<question>" | FILE | -  [--smart]     ask the device a general question
 #                                                     (plain answer; the default mode)
 #            --code [DIR]                            ask about CODE in DIR (default: cwd)
@@ -15,12 +24,17 @@
 #                                                     (LOOSE: real retrieval, claims unchecked)
 #   ttt do   "<intent>"   [--path DIR]              sandboxed file task via lackpy
 #                                                     (fast; phrase as "return X")
-#   ttt code "<prompt>"   [--smart]                 direct coding via woollama
-#                                                     (generous token budget)
+#   ttt code "<prompt>"   [--smart]                 coding on the device
+#                                                     (generous token budget; TTT_VIA_WOOLLAMA=1
+#                                                     sends code/review/judge through woollama)
 #   ttt review <file>     [--smart]                 first-pass code review of a file
 #                                                     (real defects only; cites line #s)
 #   ttt judge <rubric> <candidate> [--smart]        grade candidate vs rubric items
 #                                                     (device as judge — free/offload)
+#   ttt decide "<question>" --option A --option B [--criteria C] [--json]
+#                                                     the device picks one option and scores all
+#                                                     (exit 0 record, 1 device error, 2 bad reply/args;
+#                                                     --response FILE|- parses a reply, no device)
 #   ttt image "<prompt>" [--transparent] [--px N] [--out F]  text-to-image (Z-Image-Turbo)
 #                                                     (--transparent = chroma-key; --px = NxN pixel sprite)
 #   ttt embed "<text>" ["<t2>" …] | --file F        local text embedding(s) -> 1024-dim
@@ -30,6 +44,7 @@
 #   ttt asr   <audio> [--model ID] [--out F]        speech -> text (~6x real time)
 #                                                     (any ffmpeg-readable audio/video; 7% NPU, does NOT evict chat)
 #   ttt load <alias|ID>                             load a model (aliases from ~/.config/ttt/models)
+#                                                     (non-chat models load beside the chat model)
 #   ttt unload [<alias|ID>|--all]                   free NPU again
 #   ttt say   "<text>" [--voice F1] [--play] [--out F]   text -> speech on the device
 #                                                     (reads stdin when given no argument)
@@ -54,6 +69,7 @@
 #   ttt doctor                                      one-shot check of the whole path
 #   ttt top                                         NPU utilisation + what's loaded
 #   ttt api <PATH> [--post JSON]                    authenticated call to the model API
+#   ttt tiiny <args…>                               the vendor CLI, pointed at the selected device
 #
 #   --smart  : use the Thinking/35B route (slower, for hard problems).
 #              Needs a reasoning model loaded — run `ttt load smart` first.
@@ -64,6 +80,22 @@
 # token budget (handled below).
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Global flags, accepted before or after the subcommand. Everything after a
+# `tiiny` subcommand belongs to the vendor CLI and is left untouched.
+_args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --config|-C|--device)
+      [ -n "${2:-}" ] || { echo "ttt: $1 needs a value" >&2; exit 2; }
+      if [ "$1" = --device ]; then export TTT_DEVICE="$2"; else export TTT_SELECT_CONFIG="$2"; fi
+      shift 2;;
+    --config=*) export TTT_SELECT_CONFIG="${1#*=}"; shift;;
+    --device=*) export TTT_DEVICE="${1#*=}"; shift;;
+    tiiny) if [ ${#_args[@]} -eq 0 ]; then _args=("$@"); break; fi; _args+=("$1"); shift;;
+    *) _args+=("$1"); shift;;
+  esac
+done
+set -- ${_args[@]+"${_args[@]}"}
 # Interpreter: prefer a venv beside the script (the workstation's layout, where
 # lackpy and squackit live), else fall back to system python3. The device commands only need
 # python3 for JSON; `ttt do` / `ttt ask` additionally need lackpy/squackit and
@@ -94,144 +126,38 @@ fi
 LACKPY="$HERE/.venv/bin/lackpy"
 [ -x "$LACKPY" ] || LACKPY="$(command -v lackpy 2>/dev/null || echo "$LACKPY")"
 WOOLLAMA="http://127.0.0.1:47600/v1/chat/completions"
-# --- device endpoints -------------------------------------------------------
-# *.tiiny is REAL DNS now: the bridge host's dnsmasq answers address=/tiiny/<bridge host>,
-# and the bridge host's Caddy proxies to the device over the USB /30. So the default is a
-# NAME, not an address — it survives the device's IP changing under DHCP and
-# its roam-unstable radio, and it works from any host on the LAN.
-#
-#   TIINY_IP   set it to talk to the device directly (off-LAN, the bridge host down, or
-#              debugging the bridge itself). Everything below follows.
-#   HOST       :80 surface (OpenAI + the vhosts)
-#   MGMT       management API — reached as p8800.api.tiiny on :80, NOT :8800.
-#              The device's own nginx maps that vhost to its internal 8800, so
-#              it rides the bridge; a literal :8800 does not.
-#   the vendor CLI   `tiiny scan` + `tiiny connect` write the chosen device's
-#              address to ~/.tiiny/config.json. It is the fallback when there is
-#              no bridge and no TIINY_IP -- which is most people, since the
-#              bridge is something you build and the vendor CLI is something you
-#              already have. Only consulted if the NAME does not resolve, so a
-#              host with a working bridge behaves exactly as it did before.
-vendor_cfg() {   # $1 = dotted key; prints nothing if absent
-  "$PY" - "$1" <<'VENDOR' 2>/dev/null || true
-import json, os, sys
-try:
-    d = json.load(open(os.path.expanduser("~/.tiiny/config.json")))
-except Exception:
-    sys.exit(0)
-for part in sys.argv[1].split("."):
-    if not isinstance(d, dict) or part not in d:
-        sys.exit(0)
-    d = d[part]
-print(d if isinstance(d, str) else "")
-VENDOR
-}
-if [ -n "${TIINY_IP:-}" ]; then
-  HOST="$TIINY_IP"; MGMT="http://$TIINY_IP:8800/api/v1"
-else
-  _name="${TIINY_HOST:-api.tiiny}"
-  # A name that does not resolve is useless whatever set it, so fall back on
-  # resolution failure rather than on "was TIINY_HOST unset" -- but SAY SO when
-  # overriding something explicit, because silently ignoring a typo'd
-  # TIINY_HOST would be worse than failing.
-  if getent hosts "$_name" >/dev/null 2>&1; then
-    _vip=""
-  else
-    _vip="$(vendor_cfg deviceAddress)"
-    if [ -n "$_vip" ] && [ -n "${TIINY_HOST:-}" ]; then
-      echo "ttt: TIINY_HOST=$_name does not resolve; using $_vip from ~/.tiiny/config.json" >&2
-    fi
-  fi
-  if [ -n "$_vip" ]; then
-    TIINY_IP="$_vip"                      # everything downstream keys off this
-    HOST="$_vip"; MGMT="http://$_vip:8800/api/v1"
-  else
-    HOST="$_name"; MGMT="${TIINY_MGMT:-http://p8800.api.tiiny/api/v1}"
-  fi
-fi
-IP="$HOST"   # back-compat: existing call sites interpolate $IP
+# --- the device ---------------------------------------------------------------
+# Which device, its key, and every request to it live in tiinylib.py. Which one:
+#   --config <path|name>  >  --device <name> / TTT_DEVICE  >  the vendor CLI's
+#   default config (see `ttt help` and docs/utilities.md).
+KEY=""; IP=""; MGMT=""; TL_KEY_SOURCE=""; TL_SELECTED=""; TL_VENDOR_CONFIG=""; TL_PORT8800=""
 
-# --- bearer token -----------------------------------------------------------
-# TIINY_AUTH_KEY first so this runs on hosts with no pcsvr; the pcsvr auth_data
-# directory exists only on the host where pcsvr runs, and is the fallback, not
-# the requirement.
-KEY="${TIINY_AUTH_KEY:-$("$PY" -c "import json,glob,os
-m=glob.glob(os.path.expanduser('~/.local/share/tiiny-pcsvr/auth_data/*.json'))
-print(json.load(open(m[0]))['auth_key'] if m else '')" 2>/dev/null)}"
-# The vendor CLI keeps the same key, and unlike pcsvr it runs natively on Linux
-# -- so this is the route that does not require Wine at all.
-[ -z "$KEY" ] && KEY="$(vendor_cfg account.authKey)"
-if [ -z "$KEY" ]; then
-  # local-only commands (ocr) and help don't touch the device — don't demand a token.
-  case "${1:-}" in
-    ocr|-h|--help|help) : ;;
-    *)
-      echo "ttt: no device token. Easiest fix: the vendor CLI --" >&2
-      echo "       tiiny scan && tiiny connect && tiiny login" >&2
-      echo "       which writes ~/.tiiny/config.json (address + key) and needs no Wine." >&2
-      echo "       Or set TIINY_AUTH_KEY, or run where pcsvr keeps" >&2
-      echo "       ~/.local/share/tiiny-pcsvr/auth_data/<serial>.json." >&2
-      exit 1;;
-  esac
-fi
+# python with tiinylib importable. Once the key is known it is handed down in
+# the environment, so the vendor CLI is asked for it only once per command.
+tl() {
+  if [ -n "$KEY" ]; then
+    TIINY_AUTH_KEY="$KEY" TTT_KEY_SOURCE="$TL_KEY_SOURCE" \
+      PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" "$PY" "$@"
+  else
+    PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" "$PY" "$@"
+  fi
+}
 
-# The resident CHAT model (empty if none, or if the device is unreachable).
-# /v1/models reports supports_chat, and it matters: this device happily holds a
-# TTS or ASR model alongside everything else, and handing one of those to a
-# chat route earns a 503 that reads like the device being broken.
-loaded_model() {
-  curl -s -m 8 "http://$IP/v1/models" -H "Authorization: Bearer $KEY" 2>/dev/null | "$PY" -c "
-import json,sys
-try: d=json.load(sys.stdin)
-except Exception: print(''); raise SystemExit
-items=d.get('data',[])
-chat=[m['id'] for m in items if m.get('supports_chat')]
-if not chat:                      # no flag (older firmware): exclude the obvious non-chat types
-    skip=('text embedding','text-to-speech','asr','text reranking','music generation')
-    chat=[m['id'] for m in items
-          if 'mbed' not in m['id'] and not (m.get('type') or '').lower().startswith(skip)]
-print(chat[0] if chat else '')"
+# Resolve the device once; sets KEY, IP (host[:port]) and MGMT.
+need_device() {
+  [ -n "$KEY" ] && return 0
+  local e
+  e="$(tl "$HERE/tiinylib.py" shell-env)" || exit 1
+  eval "$e"
+  KEY="$TL_KEY"; IP="$TL_HOST"; MGMT="$TL_MGMT"
+  # A unit picked by default (the only one known) stays picked for child processes.
+  if [ -n "$TL_SELECTED" ] && [ -z "${TTT_SELECT_CONFIG:-}${TTT_DEVICE:-}" ]; then
+    export TTT_DEVICE="$TL_NAME"
+  fi
 }
-# --- /data lock state --------------------------------------------------------
-# The device boots with /data (LUKS2, detached header) LOCKED: docker.service
-# won't start and every model call answers 502, with no cue anywhere that
-# unlocking is what's needed. /api/v1/connect reports the state and needs no
-# token, so this answers even when the bearer key is missing or rejected.
-auth_base() {
-  if [ -n "${TIINY_IP:-}" ]; then printf 'http://%s/api/v1' "$TIINY_IP"
-  else printf 'http://%s/api/v1' "${TIINY_AUTH_HOST:-auth.api.tiiny}"; fi
-}
-# -> exactly ONE token on one line. Callers interpolate this into a sentence,
-# so a stray newline does not just look wrong, it breaks the sentence in half.
-# It used to: `set -euo pipefail` is on, so an unreachable device failed the
-# PIPELINE even though the python fallback had already printed '?', and the
-# `|| printf` fired as well -- yielding "?\n?" and a bare second line reading
-# "? -- run 'ttt unlock'". Capture, keep the first line, default once.
-device_state() {
-  local hdr=() out
-  if [ -n "${TIINY_IP:-}" ]; then hdr=(-H "Host: ${TIINY_AUTH_HOST:-auth.api.tiiny}"); fi
-  out="$(curl -s -m 8 "${hdr[@]}" -X POST -H 'Content-Type: application/json' \
-    -d '{"auth_key":""}' "$(auth_base)/connect" 2>/dev/null | "$PY" -c "
-import json,sys
-try: print(json.load(sys.stdin).get('data_state','?'))
-except Exception: print('?')" 2>/dev/null)" || out=""
-  out="${out%%$'\n'*}"
-  printf '%s' "${out:-?}"
-}
-# Explain a 502 rather than printing the number. Locked /data is the usual
-# cause, and the device gives no other hint.
-lock_hint() {
-  local s; s="$(device_state)"
-  case "$s" in
-    unlocked)
-      echo "ttt: device returned HTTP 502 while /data reports unlocked — the backend may still be starting." >&2;;
-    '?'|'')
-      echo "ttt: device returned HTTP 502 and would not report its lock state — check 'ttt status'." >&2;;
-    *)
-      echo "ttt: the device booted with /data locked (data_state: $s). Nothing works until it is unlocked." >&2
-      echo "       run:  ttt unlock" >&2;;
-  esac
-}
+
+# The resident chat model, or exit with the real reason there is none to use.
+require_model() { tl "$HERE/tiinylib.py" require-model "$1"; }
 
 # Model aliases: ~/.config/ttt/models, one `alias = model id` per line, with
 # the built-ins below as the fallback. Anything unrecognised is passed through
@@ -258,31 +184,13 @@ resolve_model() {
   esac
 }
 
-# Load a NON-chat model (TTS, ASR) without evicting the resident chat model:
-# these cost a few percent of the NPU and sit alongside everything else. The
-# service behind them 503s until its model is actually resident.
-#
-# Check the `running` LIST, not the whole response: a model that is merely
-# `pending`, or named inside `instances`, matches a naive grep — and then the
-# service 503s a second later because it isn't actually up yet.
-is_running() {
-  curl -s -m 10 "${MGMT}/models/running" -H "Authorization: Bearer $KEY" 2>/dev/null | "$PY" -c "
-import json,sys
-try: run=json.load(sys.stdin).get('running') or []
-except Exception: sys.exit(1)
-sys.exit(0 if sys.argv[1] in run else 1)" "$1" 2>/dev/null
-}
+# Load a NON-chat model (TTS, ASR, embeddings, images) beside the resident chat
+# model. These cost a few percent of the NPU; this never stops anything.
 ensure_service_model() {
-  local want="$1" i
-  if is_running "$want"; then return 0; fi
-  echo "loading $want on the device (does not evict the chat model)…" >&2
-  curl -s -m 180 -X POST "${MGMT}/models/$(printf '%s' "$want" | sed 's#/#%2F#g')/start" \
-    -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{}' >/dev/null 2>&1
-  for i in $(seq 1 36); do
-    sleep 5
-    if is_running "$want"; then return 0; fi
-  done
-  return 1
+  MODEL_ID="$1" WHO="$cmd" tl - <<'PYEOF'
+import os, tiinylib as t
+t.run(os.environ["WHO"], lambda: t.resolve().ensure_service_model(os.environ["MODEL_ID"]))
+PYEOF
 }
 
 # --- where the payload comes from -------------------------------------------
@@ -352,56 +260,25 @@ is_thinking() { case "$1" in *Thinking*|*35B*|*35b*) return 0;; *) return 1;; es
 # this function exists to remove.
 have_vendor_cli() {
   command -v tiiny >/dev/null 2>&1 || return 1
+  # A selected unit with no vendor config: the CLI would act on some other one.
+  if [ -n "$TL_SELECTED" ] && [ -z "$TL_VENDOR_CONFIG" ]; then return 1; fi
   ( exec 2>/dev/null; : >/dev/tty ) || return 1
+}
+vendor_cli() {
+  if [ -n "$TL_VENDOR_CONFIG" ]; then tiiny --config "$TL_VENDOR_CONFIG" "$@"; else tiiny "$@"; fi
 }
 
 # One chat round trip: device_chat "<text>" [<caller>] [<max_tokens>] -> answer.
-# `ttt prompt` and a general `ttt ask` are the same call with different framing,
-# and a second copy of it would be a second place for the 502 hint and the
-# timeout to drift. The caller name only shapes the error text, so a 502 still
-# names the command the user actually typed.
+# Thinking is off, and an empty reply is an error rather than an empty answer.
 device_chat() {
-  local text="$1" who="${2:-prompt}" maxtok="${3:-1200}" model
-  model="$(loaded_model)"
-  if [ -z "$model" ]; then
-    echo "ttt $who: no chat model loaded — run 'ttt load fast'" >&2; return 1
-  fi
-  FULL="$text" PMODEL="$model" IP="$IP" KEY="$KEY" WHO="$who" MAXTOK="$maxtok" "$PY" - <<'PYEOF'
-import json, os, sys, urllib.request
-who = os.environ["WHO"]
-body = {"model": os.environ["PMODEL"],
-        "messages": [{"role": "user", "content": os.environ["FULL"]}],
-        "max_tokens": int(os.environ["MAXTOK"]),
-        # Thinking OFF by default. A reasoning model spends the budget in
-        # reasoning_content and hands back content="" with finish_reason
-        # "length" — an empty answer shaped exactly like a successful one.
-        # Both spellings: the device has honoured each on different models.
-        "enable_thinking": False,
-        "chat_template_kwargs": {"enable_thinking": False}}
-req = urllib.request.Request("http://" + os.environ["IP"] + "/v1/chat/completions", method="POST",
-    headers={"Authorization": "Bearer " + os.environ["KEY"], "Content-Type": "application/json"},
-    data=json.dumps(body).encode())
-try:
-    d = json.loads(urllib.request.urlopen(req, timeout=300).read())
-except urllib.error.HTTPError as e:
-    if e.code == 502:
-        sys.exit("ttt %s: device returned 502 — /data is probably locked. Run:  ttt unlock" % who)
-    sys.exit("ttt %s: device HTTP %s" % (who, e.code))
-ch = (d.get("choices") or [{}])[0]
-msg = ch.get("message") or {}
-out = (msg.get("content") or "").strip()
-if out:
-    print(out)
-    raise SystemExit(0)
-# An empty answer must never leave here looking like an answer. Say which of the
-# two it was, because the fixes differ.
-fin = ch.get("finish_reason")
-think = (msg.get("reasoning_content") or "").strip()
-if think:
-    sys.exit("ttt %s: the model reasoned for the whole budget and returned no answer "
-             "(finish_reason=%s). It is a thinking model and ignored thinking-off: raise "
-             "the budget, or load an Instruct model with 'ttt load fast'." % (who, fin))
-sys.exit("ttt %s: the device returned an empty answer (finish_reason=%s)." % (who, fin))
+  FULL="$1" WHO="${2:-prompt}" MAXTOK="${3:-1200}" tl - <<'PYEOF'
+import os, tiinylib as t
+
+def go():
+    d = t.resolve()
+    print(d.ask(os.environ["FULL"], d.require_chat_model(), int(os.environ["MAXTOK"])))
+
+t.run(os.environ["WHO"], go)
 PYEOF
 }
 
@@ -430,28 +307,19 @@ librarian_py() {
   return 1
 }
 
-# ensure a specific model is the resident chat model (stopping other chat models;
-# the device serves one chat model at a time). Returns non-zero if it never loads.
-ensure_loaded() {
-  local want="$1" running m i
-  [ "$(loaded_model)" = "$want" ] && return 0
-  running=$(curl -s -m 10 "${MGMT}/models/running" -H "Authorization: Bearer $KEY" \
-    | "$PY" -c "import json,sys;print(' '.join(x for x in json.load(sys.stdin).get('running',[]) if 'mbed' not in x and '/' in x))" 2>/dev/null || true)
-  for m in $running; do
-    [ "$m" = "$want" ] && continue
-    curl -s -m 60 -X POST "${MGMT}/models/$m/stop" -H "Authorization: Bearer $KEY" >/dev/null
-  done
-  curl -s -m 120 -X POST "${MGMT}/models/$want/start" -H "Authorization: Bearer $KEY" >/dev/null
-  for i in $(seq 1 40); do
-    [ "$(loaded_model)" = "$want" ] && return 0
-    sleep 3
-  done
-  return 1
-}
-
-usage() { sed -n '2,64p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+# The help text is the header comment of this file.
+usage() { sed -n '2,/^set -euo/{/^set -euo/!s/^# \{0,1\}//p}' "${BASH_SOURCE[0]}"; exit "${1:-0}"; }
 [ $# -eq 0 ] && usage 1
 cmd="$1"; shift
+
+# These two take their own flags, so they leave before ttt's flag parser.
+if [ "$cmd" = tiiny ]; then
+  command -v tiiny >/dev/null 2>&1 || { echo "ttt tiiny: the vendor tiiny CLI is not on PATH" >&2; exit 127; }
+  f="$(tl "$HERE/tiinylib.py" vendor-config)" || exit 1
+  if [ -n "$f" ]; then exec tiiny --config "$f" "$@"; fi
+  exec tiiny "$@"
+fi
+if [ "$cmd" = decide ]; then exec "$PY" "$HERE/tiiny-decide.py" "$@"; fi
 
 # collect optional flags
 PATH_ARG="$PWD"; SMART=0; TRANSPARENT=0; OUT_ARG=""; PX_ARG=""; FILE_ARG=""; ALL=0; ENGINE_ARG=""; MODEL_ARG=""; STAMPS=0; ARGS=()
@@ -510,10 +378,17 @@ done
 # device. (The device holds several models at once, bounded by NPU RAM, but the
 # chat route uses whichever chat model is resident.) Warn instead of silently
 # no-op'ing on an Instruct model.
-if [ "$SMART" = 1 ]; then
+# Resolve the device for the commands that talk to it. (ocr decides by engine.)
+case "$cmd" in
+  code|review|judge) [ "${TTT_VIA_WOOLLAMA:-}" = 1 ] || need_device;;
+  ask|image|embed|asr|load|unload|say|music|rerank|duckeye|prompt|dialog|models|status|unlock|logs|doctor|top|api)
+    need_device;;
+esac
+
+if [ "$SMART" = 1 ] && [ -n "$KEY" ]; then
   case "$cmd" in
     ask|code|review)
-      LM="$(loaded_model)"
+      LM="$(require_model "$cmd" 2>/dev/null)" || LM=""
       if [ -n "$LM" ] && ! is_thinking "$LM"; then
         echo "note: --smart wants reasoning, but the device has '$LM' loaded (Instruct)." >&2
         echo "      run 'ttt load smart' first for real reasoning; proceeding on the loaded model." >&2
@@ -546,7 +421,8 @@ case "$cmd" in
       if [ -n "$CHARS_ARG" ]; then LARGS+=(--chars "$CHARS_ARG"); fi
       if [ -n "$CORPUS_ARG" ]; then LARGS+=(--corpus "$CORPUS_ARG"); fi
       if [ "$RAW" = 1 ]; then LARGS+=(--raw); fi
-      TIINY_ROUTE="$(loaded_model)" TIINY_IP="$IP" TIINY_AUTH_KEY="$KEY" \
+      LM="$(require_model "ask --librarian")" || exit 1
+      TIINY_ROUTE="$LM" TIINY_IP="$IP" TIINY_AUTH_KEY="$KEY" TTT_KEY_SOURCE="$TL_KEY_SOURCE" \
         exec "$LPY" "$HERE/tiiny-librarian.py" "$ASK_Q" "${LARGS[@]}"
     fi
     # --code, or an explicit --path (which in `ask` only ever meant code), drives
@@ -557,13 +433,9 @@ case "$cmd" in
     # through to the general path would answer the same question twice.
     if [ "$CODE" = 1 ] || [ "$PATH_SET" = 1 ]; then
       ROUTE="default"; [ "$SMART" = 1 ] && ROUTE="pygmy/Qwen3-Thinking"  # informational; device serves loaded model
-      # Pass the RESOLVED key and address, as the librarian launch above does.
-      # ttt finds a key in three places (env, pcsvr auth_data, ~/.tiiny/config.json)
-      # and an address in two; tiiny-ask.py reads only the first two key sources and
-      # no vendor config at all. Launching it with TIINY_ROUTE alone meant a host set
-      # up the documented way -- vendor CLI, no pcsvr -- had a working `ttt status`
-      # and an `ttt ask --code` that exited "no device token".
-      TIINY_ROUTE="$ROUTE" TIINY_IP="$IP" TIINY_AUTH_KEY="$KEY" \
+      # Pass the RESOLVED key and address, as the librarian launch above does,
+      # so the helper talks to the same unit with the same key as `ttt status`.
+      TIINY_ROUTE="$ROUTE" TIINY_IP="$IP" TIINY_AUTH_KEY="$KEY" TTT_KEY_SOURCE="$TL_KEY_SOURCE" \
         "$PY" "$HERE/tiiny-ask.py" "$ASK_Q" --path "$PATH_ARG"
       exit $?
     fi
@@ -593,35 +465,18 @@ PYEOF
     ARGS=("$CODE_PROMPT")
     ROUTE="pygmy-fast/default"; MAXTOK=4096
     [ "$SMART" = 1 ] && { ROUTE="pygmy/default"; MAXTOK=16384; }
-    PROMPT="${ARGS[0]}" ROUTE="$ROUTE" MAXTOK="$MAXTOK" "$PY" - <<'PYEOF'
-import json,os,sys,urllib.request
+    [ "${TTT_VIA_WOOLLAMA:-}" = 1 ] || ROUTE=""    # direct to the device
+    PROMPT="${ARGS[0]}" ROUTE="$ROUTE" MAXTOK="$MAXTOK" SMART="$SMART" tl - <<'PYEOF'
+import os, tiinylib as t
 prompt=os.environ["PROMPT"]
 mt=max(2048, min(int(os.environ["MAXTOK"]), 31000-len(prompt)//4))  # fit 32K context
-# stream so the device's 120s idle-timeout can't fire on long generations (below)
-body={"model":os.environ["ROUTE"],"stream":True,"max_tokens":mt,
-      "messages":[{"role":"user","content":prompt}]}
-r=urllib.request.Request("http://127.0.0.1:47600/v1/chat/completions",method="POST",
-    headers={"Authorization":"Bearer local","Content-Type":"application/json"},
-    data=json.dumps(body).encode())
-parts=[]; finish=None
-try:
-    with urllib.request.urlopen(r,timeout=600) as resp:
-        for raw in resp:
-            line=raw.decode("utf-8","replace").strip()
-            if not line.startswith("data:"): continue
-            data=line[5:].strip()
-            if data=="[DONE]": break
-            try: ch=json.loads(data)["choices"][0]
-            except Exception: continue
-            piece=(ch.get("delta") or {}).get("content")
-            if piece: parts.append(piece); sys.stdout.write(piece); sys.stdout.flush()
-            if ch.get("finish_reason"): finish=ch["finish_reason"]
-except Exception as e:
-    if not parts:
-        raise SystemExit(f"ttt code: device error ({type(e).__name__}: {e}); retry (first call after a model swap can 500)")
-    sys.stderr.write(f"\n[stream ended early: {type(e).__name__}]\n")
-print()
-if finish=="length": print("[ttt: truncated — retry with a shorter task]")
+
+def go():
+    finish=t.stream_reply([{"role":"user","content":prompt}], mt,
+                          os.environ["ROUTE"], os.environ["SMART"]=="1")
+    if finish=="length": print("[ttt: truncated — retry with a shorter task]")
+
+t.run("code", go)
 PYEOF
     ;;
 
@@ -633,9 +488,10 @@ PYEOF
     # gateway times out (500/504). 8192 is the least-bad middle — completes on
     # small files, degrades on large ones. Fast is the reliable default.
     [ "$SMART" = 1 ] && { ROUTE="pygmy/default"; MAXTOK=8192; }
-    echo "reviewing $(basename "$F") on ${ROUTE##*/} route… (streaming live; --smart can take a few min)" >&2
-    FILE="$F" ROUTE="$ROUTE" MAXTOK="$MAXTOK" "$PY" - <<'PYEOF'
-import json,os,sys,urllib.request
+    [ "${TTT_VIA_WOOLLAMA:-}" = 1 ] || ROUTE=""    # direct to the device
+    echo "reviewing $(basename "$F")… (streaming live; --smart can take a few min)" >&2
+    FILE="$F" ROUTE="$ROUTE" MAXTOK="$MAXTOK" SMART="$SMART" tl - <<'PYEOF'
+import os, tiinylib as t
 path=os.environ["FILE"]
 src=open(path,encoding="utf-8",errors="replace").read().splitlines()
 MAXLINES=800; truncated=len(src)>MAXLINES
@@ -659,40 +515,24 @@ sysmsg=("You are a careful reviewer giving a FIRST-PASS review. Look for real "
 usermsg=f"Review this file: {os.path.basename(path)}\n\n{numbered}"
 # Clamp so prompt + completion stays under the 32K context window (else 500).
 mt=max(2048, min(int(os.environ["MAXTOK"]), 31000-(len(sysmsg)+len(usermsg))//4))
-# STREAM: the device gateway enforces a 120s *idle* timeout (silent prefill/thinking
-# 504s before the first token). Streaming keeps tokens flowing so the timeout never
-# fires — and shows output live instead of ~60-120s of silence.
-body={"model":os.environ["ROUTE"],"max_tokens":mt,"stream":True,
-      "messages":[{"role":"system","content":sysmsg},{"role":"user","content":usermsg}]}
-r=urllib.request.Request("http://127.0.0.1:47600/v1/chat/completions",method="POST",
-    headers={"Authorization":"Bearer local","Content-Type":"application/json"},
-    data=json.dumps(body).encode())
 if truncated: print(f"[ttt review: {os.path.basename(path)} — first {MAXLINES} of {len(src)} lines]\n")
-parts=[]; finish=None
-try:
-    with urllib.request.urlopen(r,timeout=600) as resp:
-        for raw in resp:
-            line=raw.decode("utf-8","replace").strip()
-            if not line.startswith("data:"): continue
-            data=line[5:].strip()
-            if data=="[DONE]": break
-            try: ch=json.loads(data)["choices"][0]
-            except Exception: continue
-            piece=(ch.get("delta") or {}).get("content")
-            if piece: parts.append(piece); sys.stdout.write(piece); sys.stdout.flush()
-            if ch.get("finish_reason"): finish=ch["finish_reason"]
-except Exception as e:
-    if not parts:
-        smart=os.environ["ROUTE"]=="pygmy/default"
-        hint=("the Thinking model likely timed out — use fast review or a smaller section") \
-             if smart else "retry (first call after a model swap can 500)"
-        raise SystemExit(f"ttt review: device error ({type(e).__name__}: {e}); {hint}")
-    sys.stderr.write(f"\n[stream ended early: {type(e).__name__}]\n")
-print()
-if finish=="length": print("[ttt: output truncated — review a smaller section]")
-print("— first-pass review by a small local model; findings are UNVERIFIED and "
-      "may be wrong. Confirm each before acting; for subtle systems/protocol code, "
-      "re-run with --smart (Thinking).")
+
+def go():
+    smart=os.environ["SMART"]=="1"
+    try:
+        finish=t.stream_reply([{"role":"system","content":sysmsg},{"role":"user","content":usermsg}],
+                              mt, os.environ["ROUTE"], smart)
+    except t.DeviceError as e:
+        if smart and e.kind in ("stream","timeout"):
+            raise t.DeviceError(f"{e} — the Thinking model likely timed out; use fast review "
+                                "or a smaller section", e.kind) from None
+        raise
+    if finish=="length": print("[ttt: output truncated — review a smaller section]")
+    print("— first-pass review by a small local model; findings are UNVERIFIED and "
+          "may be wrong. Confirm each before acting; for subtle systems/protocol code, "
+          "re-run with --smart (Thinking).")
+
+t.run("review", go)
 PYEOF
     ;;
 
@@ -702,8 +542,9 @@ PYEOF
     { [ -f "$RUB" ] && [ -f "$CAND" ]; } || { echo "need two existing files: <rubric> <candidate>" >&2; exit 1; }
     ROUTE="pygmy-fast/default"; MAXTOK=2048
     [ "$SMART" = 1 ] && { ROUTE="pygmy/default"; MAXTOK=16384; }
-    RUBRIC="$(cat "$RUB")" CANDIDATE="$(cat "$CAND")" ROUTE="$ROUTE" MAXTOK="$MAXTOK" "$PY" - <<'PYEOF'
-import json,os,sys,urllib.request
+    [ "${TTT_VIA_WOOLLAMA:-}" = 1 ] || ROUTE=""    # direct to the device
+    RUBRIC="$(cat "$RUB")" CANDIDATE="$(cat "$CAND")" ROUTE="$ROUTE" MAXTOK="$MAXTOK" SMART="$SMART" tl - <<'PYEOF'
+import os, tiinylib as t
 sysmsg=("You are a STRICT grader. You get a numbered rubric of expected items and "
   "a candidate text. For EACH rubric item, output exactly one line: "
   "'<n>. FOUND — \"<short quote from candidate>\"' if the candidate genuinely and "
@@ -712,29 +553,13 @@ sysmsg=("You are a STRICT grader. You get a numbered rubric of expected items an
   "unrelated text or in quoted source code does not count). End with 'SCORE: X/N'.")
 user=f"RUBRIC (expected items):\n{os.environ['RUBRIC']}\n\nCANDIDATE (text to grade):\n{os.environ['CANDIDATE']}"
 mt=max(1024, min(int(os.environ["MAXTOK"]), 31000-(len(sysmsg)+len(user))//4))  # fit 32K context
-body={"model":os.environ["ROUTE"],"max_tokens":mt,"stream":True,  # stream: beat the 120s idle-timeout
-      "messages":[{"role":"system","content":sysmsg},{"role":"user","content":user}]}
-r=urllib.request.Request("http://127.0.0.1:47600/v1/chat/completions",method="POST",
-    headers={"Authorization":"Bearer local","Content-Type":"application/json"},
-    data=json.dumps(body).encode())
-parts=[]; finish=None
-try:
-    with urllib.request.urlopen(r,timeout=600) as resp:
-        for raw in resp:
-            line=raw.decode("utf-8","replace").strip()
-            if not line.startswith("data:"): continue
-            data=line[5:].strip()
-            if data=="[DONE]": break
-            try: ch=json.loads(data)["choices"][0]
-            except Exception: continue
-            piece=(ch.get("delta") or {}).get("content")
-            if piece: parts.append(piece); sys.stdout.write(piece); sys.stdout.flush()
-            if ch.get("finish_reason"): finish=ch["finish_reason"]
-except Exception as e:
-    if not parts: raise SystemExit(f"ttt judge: device error ({type(e).__name__}: {e}); retry")
-    sys.stderr.write(f"\n[stream ended early: {type(e).__name__}]\n")
-print()
-if finish=="length": print("[ttt: truncated — raise --smart budget]")
+
+def go():
+    finish=t.stream_reply([{"role":"system","content":sysmsg},{"role":"user","content":user}],
+                          mt, os.environ["ROUTE"], os.environ["SMART"]=="1")
+    if finish=="length": print("[ttt: truncated — raise --smart budget]")
+
+t.run("judge", go)
 PYEOF
     ;;
 
@@ -743,19 +568,11 @@ PYEOF
     ARGS=("$IMG_PROMPT")
     IMG_MODEL="Tongyi-MAI/Z-Image-Turbo"
     OUT="${OUT_ARG:-./ttt-image-$(date +%H%M%S).png}"
-    # ensure the image model is loaded (it coexists with the chat model on the device)
-    if ! curl -s -m 10 "${MGMT}/models/running" -H "Authorization: Bearer $KEY" | grep -qF "$IMG_MODEL"; then
-      echo "loading $IMG_MODEL (first time ~20-40s)…" >&2
-      curl -s -m 60 -X POST "${MGMT}/models/$IMG_MODEL/start" -H "Authorization: Bearer $KEY" >/dev/null
-      for _ in $(seq 1 24); do
-        curl -s -m 10 "${MGMT}/models/running" -H "Authorization: Bearer $KEY" | grep -qF "$IMG_MODEL" && break
-        sleep 5
-      done
-    fi
+    ensure_service_model "$IMG_MODEL" || exit 1
     echo "generating 512x512 (~38s)…" >&2
-    PROMPT="${ARGS[0]}" TRANSPARENT="$TRANSPARENT" PX="$PX_ARG" OUT="$OUT" IP="$IP" KEY="$KEY" \
-      NEG="blurry, washed out, gradient background, shadow, deformed" "$PY" - <<'PYEOF'
-import json,os,sys,base64,urllib.request,urllib.error
+    PROMPT="${ARGS[0]}" TRANSPARENT="$TRANSPARENT" PX="$PX_ARG" OUT="$OUT" \
+      NEG="blurry, washed out, gradient background, shadow, deformed" tl - <<'PYEOF'
+import os,sys,base64, tiinylib as t
 prompt=os.environ["PROMPT"]; transparent=os.environ.get("TRANSPARENT")=="1"; out=os.environ["OUT"]
 # --transparent needs a keyable flat plate; add one if the prompt doesn't ask for a bg
 if transparent and "background" not in prompt.lower():
@@ -766,16 +583,14 @@ if len(prompt)>260:
     prompt=prompt[:260]
 body={"model":"Tongyi-MAI/Z-Image-Turbo","prompt":prompt,"n":1,"size":"512x512",
       "response_format":"b64_json","negative_prompt":os.environ.get("NEG","")}
-r=urllib.request.Request("http://"+os.environ["IP"]+"/v1/images/generations",method="POST",
-    headers={"Authorization":"Bearer "+os.environ["KEY"],"Content-Type":"application/json"},
-    data=json.dumps(body).encode())
-try:
-    d=json.loads(urllib.request.urlopen(r,timeout=240).read())
-except urllib.error.HTTPError as e:
-    if e.code == 502:
-        raise SystemExit("ttt image: device returned 502 — /data is probably locked. Run:  ttt unlock")
-    raise SystemExit(f"ttt image: device HTTP {e.code} ({e.read().decode('utf-8','replace')[:120]}); "
-                     f"note: size is fixed at 512x512 and prompts must be short.")
+def go():
+    try:
+        return t.resolve().infer_json("/v1/images/generations", body, timeout=240)
+    except t.DeviceError as e:
+        if e.kind!="http": raise
+        raise t.DeviceError(f"{e} (note: size is fixed at 512x512 and prompts must be short)",
+                            e.kind, e.status) from None
+d=t.run("image", go)
 open(out,"wb").write(base64.b64decode(d["data"][0]["b64_json"]))
 if transparent:
     from PIL import Image, ImageFilter
@@ -836,36 +651,21 @@ PYEOF
     { [ ${#ARGS[@]} -gt 0 ] || [ -n "$FILE_ARG" ]; } || { echo "usage: ttt embed \"<text>\" [\"<t2>\" …]  |  ttt embed --file FILE" >&2; exit 1; }
     [ -n "$FILE_ARG" ] && [ ! -f "$FILE_ARG" ] && { echo "no such file: $FILE_ARG" >&2; exit 1; }
     EMB_MODEL="Qwen/Qwen3-Embedding-0.6B"
-    if ! curl -s -m 10 "${MGMT}/models/running" -H "Authorization: Bearer $KEY" | grep -qF "$EMB_MODEL"; then
-      echo "loading $EMB_MODEL…" >&2
-      curl -s -m 60 -X POST "${MGMT}/models/$EMB_MODEL/start" -H "Authorization: Bearer $KEY" >/dev/null
-      for _ in $(seq 1 20); do
-        curl -s -m 10 "${MGMT}/models/running" -H "Authorization: Bearer $KEY" | grep -qF "$EMB_MODEL" && break
-        sleep 3
-      done
-    fi
+    ensure_service_model "$EMB_MODEL" || exit 1
     # batch inputs: --file (one text per line) OR each positional arg = one input.
     # a single positional arg stays single-string mode (its output is one vector).
     INFILE=""
     if [ -n "$FILE_ARG" ]; then INFILE="$FILE_ARG"
     elif [ ${#ARGS[@]} -gt 1 ]; then INFILE="$(mktemp)"; printf '%s\n' "${ARGS[@]}" > "$INFILE"; fi
-    INFILE="$INFILE" SINGLE="${ARGS[0]:-}" IP="$IP" KEY="$KEY" EMB_MODEL="$EMB_MODEL" "$PY" - <<'PYEOF'
-import json,os,sys,urllib.request,urllib.error
+    INFILE="$INFILE" SINGLE="${ARGS[0]:-}" EMB_MODEL="$EMB_MODEL" tl - <<'PYEOF'
+import json,os,sys, tiinylib as t
 infile=os.environ["INFILE"]
 if infile:
     payload=[ln.rstrip("\n") for ln in open(infile,encoding="utf-8") if ln.strip()]
 else:
     payload=os.environ["SINGLE"]          # single string
 body={"model":os.environ["EMB_MODEL"],"input":payload}
-r=urllib.request.Request("http://"+os.environ["IP"]+"/v1/embeddings",method="POST",
-    headers={"Authorization":"Bearer "+os.environ["KEY"],"Content-Type":"application/json"},
-    data=json.dumps(body).encode())
-try:
-    d=json.loads(urllib.request.urlopen(r,timeout=120).read())
-except urllib.error.HTTPError as e:
-    if e.code == 502:
-        raise SystemExit("ttt embed: device returned 502 — /data is probably locked. Run:  ttt unlock")
-    raise SystemExit(f"ttt embed: device HTTP {e.code} ({e.read().decode('utf-8','replace')[:120]})")
+d=t.run("embed", lambda: t.resolve().infer_json("/v1/embeddings", body, timeout=120))
 data=sorted(d["data"], key=lambda x: x.get("index",0))
 tok=d.get("usage",{}).get("total_tokens")
 if isinstance(payload,list):                # batch -> JSONL, one vector per line (aligned to inputs)
@@ -892,56 +692,44 @@ PYEOF
     ENGINE="${ENGINE_ARG:-${TTT_OCR_ENGINE:-tiiny}}"
     case "$ENGINE" in
       tiiny)
-        [ -n "$KEY" ] || { echo "ttt ocr: engine 'tiiny' needs a device token (set TIINY_AUTH_KEY) — or use --engine rapidocr for host CPU OCR." >&2; exit 1; }
+        need_device
         OCR_MODEL="${MODEL_ARG:-${TTT_OCR_MODEL:-Qwen/Qwen3.6-35B-A3B-turbo}}"
-        if [ "$(loaded_model)" != "$OCR_MODEL" ]; then
-          echo "ttt ocr: loading $OCR_MODEL on the device (evicts the current chat model; ~30-60s)…" >&2
-          ensure_loaded "$OCR_MODEL" || { echo "ttt ocr: $OCR_MODEL failed to load — try --engine rapidocr, or a different --model." >&2; exit 1; }
-        fi
-        echo "ttt ocr: reading on device ($OCR_MODEL)…" >&2
-        IMG="$IMG" MODEL="$OCR_MODEL" IP="$IP" KEY="$KEY" OUT="$OUT_ARG" "$PY" - <<'PYEOF'
-import os,sys,json,base64,urllib.request,urllib.error
-img=os.environ["IMG"]; out=os.environ.get("OUT","")
-ext=os.path.splitext(img)[1].lower().lstrip(".");
+        IMG="$IMG" MODEL="$OCR_MODEL" OUT="$OUT_ARG" tl - <<'PYEOF'
+import os,sys,base64, tiinylib as t
+img=os.environ["IMG"]; out=os.environ.get("OUT",""); model=os.environ["MODEL"]
+ext=os.path.splitext(img)[1].lower().lstrip(".")
 mime={"jpg":"jpeg","jpeg":"jpeg","png":"png","webp":"webp","gif":"gif","bmp":"bmp"}.get(ext,"png")
 b=base64.b64encode(open(img,"rb").read()).decode()
-body={"model":os.environ["MODEL"],"stream":True,"max_tokens":4096,
-  "messages":[{"role":"user","content":[
+messages=[{"role":"user","content":[
     {"type":"text","text":"Transcribe ALL text in this image exactly, preserving line breaks and reading order. Output only the transcribed text, nothing else."},
-    {"type":"image_url","image_url":{"url":f"data:image/{mime};base64,{b}"}}]}]}
-# stream so the device's 120s idle-timeout can't fire during prefill/thinking; the
-# model may emit reasoning first — we keep only the final `content` deltas.
-r=urllib.request.Request("http://"+os.environ["IP"]+"/v1/chat/completions",method="POST",
-  headers={"Authorization":"Bearer "+os.environ["KEY"],"Content-Type":"application/json"},
-  data=json.dumps(body).encode())
-parts=[]; finish=None
-try:
-    with urllib.request.urlopen(r,timeout=300) as resp:
-        for raw in resp:
-            line=raw.decode("utf-8","replace").strip()
-            if not line.startswith("data:"): continue
-            data=line[5:].strip()
-            if data=="[DONE]": break
-            try: ch=json.loads(data)["choices"][0]
-            except Exception: continue
-            piece=(ch.get("delta") or {}).get("content")
-            if piece: parts.append(piece)
-            if ch.get("finish_reason"): finish=ch["finish_reason"]
-except urllib.error.HTTPError as e:
-    if e.code == 502:
-        raise SystemExit("ttt ocr: device returned 502 — /data is probably locked. Run:  ttt unlock\n"
-                         "         (or use --engine rapidocr, which never touches the device)")
-    raise SystemExit(f"ttt ocr: device HTTP {e.code} ({e.read().decode('utf-8','replace')[:160]}); "
-                     f"model '{os.environ['MODEL']}' may not have vision enabled on-device — try --engine rapidocr or another --model.")
-except Exception as e:
-    if not parts: raise SystemExit(f"ttt ocr: device error ({type(e).__name__}: {e})")
-text="".join(parts).strip()
+    {"type":"image_url","image_url":{"url":f"data:image/{mime};base64,{b}"}}]}]
+
+def go():
+    d=t.resolve()
+    try:
+        if model not in d.chat_models():
+            print(f"ttt ocr: loading {model} on the device (evicts the current chat model; ~30-60s)…",
+                  file=sys.stderr, flush=True)
+            d.ensure_chat_model(model)
+        print(f"ttt ocr: reading on device ({model})…", file=sys.stderr, flush=True)
+        # the model may emit reasoning first — only the final `content` is kept
+        return d.stream(messages, model, 4096, timeout=300)
+    except t.DeviceError as e:
+        hint={"locked": "\n         (or use --engine rapidocr, which never touches the device)",
+              "load": " — try --engine rapidocr, or a different --model",
+              "http": f"; model '{model}' may not have vision enabled on-device — try "
+                      "--engine rapidocr or another --model"}.get(e.kind)
+        if not hint: raise
+        raise t.DeviceError(f"{e}{hint}", e.kind, e.status) from None
+
+text,finish=t.run("ocr", go)
+text=text.strip()
 if out:
     with open(out,"w",encoding="utf-8") as fh: fh.write(text+("\n" if text else ""))
-    sys.stderr.write(f"ttt ocr: engine=tiiny model={os.environ['MODEL']} -> {out} ({len(text)} chars)\n")
+    sys.stderr.write(f"ttt ocr: engine=tiiny model={model} -> {out} ({len(text)} chars)\n")
 else:
     if text: print(text)
-    sys.stderr.write(f"ttt ocr: engine=tiiny model={os.environ['MODEL']} ({len(text)} chars)\n")
+    sys.stderr.write(f"ttt ocr: engine=tiiny model={model} ({len(text)} chars)\n")
 if finish=="length": sys.stderr.write("ttt ocr: hit the token cap — image may be text-heavy; rerun with a smaller crop.\n")
 PYEOF
         ;;
@@ -996,14 +784,11 @@ PYEOF
     # timestamps stay absolute.
     AUD="$(payload_file 'ttt asr AUDIO | -   [--model ID] [--out FILE] [--timestamps]')"
     command -v ffmpeg >/dev/null || { echo "ttt asr: needs ffmpeg (converts audio to the raw PCM16 the device expects)" >&2; exit 1; }
-    [ -n "$KEY" ] || { echo "ttt asr: needs a device token (set TIINY_AUTH_KEY)" >&2; exit 1; }
     ASR_MODEL="${MODEL_ARG:-${TTT_ASR_MODEL:-Qwen/Qwen3-ASR-1.7B}}"
-    if ! curl -s -m 10 -H "Authorization: Bearer $KEY" "http://$IP/v1/models" | grep -q "ASR"; then
-      echo "ttt asr: loading $ASR_MODEL on the device (~30s; does not evict the chat model)…" >&2
-      ensure_loaded "$ASR_MODEL" || { echo "ttt asr: $ASR_MODEL failed to load" >&2; exit 1; }
-    fi
-    AUD="$AUD" MODEL="$ASR_MODEL" IP="$IP" KEY="$KEY" OUT="$OUT_ARG" STAMPS="$STAMPS" "$PY" - <<'PYEOF'
-import json, os, subprocess, sys, urllib.request
+    # Beside the chat model, never instead of it.
+    ensure_service_model "$ASR_MODEL" || exit 1
+    AUD="$AUD" OUT="$OUT_ARG" STAMPS="$STAMPS" tl - <<'PYEOF'
+import os, subprocess, sys, tiinylib as t_lib
 
 RATE, SEG = 16000, 120          # 120s per request: ~20s of work, well inside the 60s cap
 aud, out, stamps = os.environ["AUD"], os.environ.get("OUT", ""), os.environ.get("STAMPS") == "1"
@@ -1015,16 +800,13 @@ if not pcm:
 def recognise(chunk):
     body = (b'--X\r\nContent-Disposition: form-data; name="audio"; filename="a.raw"\r\n'
             b"Content-Type: application/octet-stream\r\n\r\n" + chunk + b"\r\n--X--\r\n")
-    req = urllib.request.Request("http://" + os.environ["IP"] + "/v1/asr/recognize",
-        data=body, method="POST",
-        headers={"Content-Type": "multipart/form-data; boundary=X",
-                 "Authorization": "Bearer " + os.environ["KEY"]})
-    with urllib.request.urlopen(req, timeout=300) as r:
-        d = json.loads(r.read())
+    d = device.infer_json("/v1/asr/recognize", body,
+                          headers={"Content-Type": "multipart/form-data; boundary=X"})
     alt = ((d.get("channel") or {}).get("alternatives") or [{}])[0]
     return alt.get("transcript", "")
 
-step, lines = SEG * RATE * 2, []
+device = t_lib.run("asr", t_lib.resolve)
+step, lines, failed = SEG * RATE * 2, [], 0
 for off in range(0, len(pcm), step):
     part = pcm[off:off + step]
     if len(part) < RATE * 2:              # under a second of audio
@@ -1032,8 +814,12 @@ for off in range(0, len(pcm), step):
     t = off / (RATE * 2.0)
     try:
         txt = recognise(part)
-    except Exception as e:                # a failed window is UNMEASURED, not empty
-        print("ttt asr: window at %ds failed: %s" % (int(t), str(e)[:70]), file=sys.stderr)
+    except t_lib.DeviceError as e:
+        if e.kind in ("auth", "locked", "unreachable"):    # every window would fail alike
+            sys.exit("ttt asr: %s" % e)
+        # a failed window is UNMEASURED, not empty
+        print("ttt asr: window at %ds failed: %s" % (int(t), e), file=sys.stderr)
+        failed += 1
         continue
     if not txt:
         continue
@@ -1046,6 +832,8 @@ if out:
     print("ttt asr: wrote %s (%d chars)" % (out, len(text)), file=sys.stderr)
 else:
     print(text)
+if failed:
+    sys.exit("ttt asr: %d window(s) failed; the transcript is incomplete" % failed)
 PYEOF
     ;;
 
@@ -1053,73 +841,62 @@ PYEOF
     # --all lists every model INSTALLED on the device (what you can load), not
     # just what's currently serving. The device holds ~20 models but loads one
     # at a time, so "loaded" and "available" are very different questions.
-    if [ "$ALL" = 1 ]; then
-      resp="$(curl -s -m 15 -w '\n%{http_code}' -L "${MGMT}/models/" -H "Authorization: Bearer $KEY" 2>/dev/null || true)"
-      code="${resp##*$'\n'}"; body="${resp%$'\n'*}"
-      case "$code" in
-        200) ;;
-        401|403) echo "ttt: device rejected the token (HTTP $code). Check TIINY_AUTH_KEY." >&2; exit 1;;
-        502)     lock_hint; exit 1;;
-        000|"")  echo "ttt: no response from ${MGMT%/api/v1} — device or bridge unreachable." >&2; exit 1;;
-        *)       echo "ttt: device returned HTTP $code" >&2; exit 1;;
-      esac
-      printf '%s' "$body" | "$PY" -c "
-import json,sys
-d=json.load(sys.stdin)
-items=d if isinstance(d,list) else (d.get('data') or d.get('models') or [])
-run=[m for m in items if (m.get('status') or '')=='running']
-print(f'{len(items)} models on the device ({len(run)} loaded):')
-for m in sorted(items, key=lambda x:(x.get('status')!='running', (x.get('model_id') or ''))):
-    mid=m.get('model_id') or m.get('fullname') or '?'
-    sz=(m.get('total_size') or m.get('size') or 0)/2**30
-    mark='*' if (m.get('status') or '')=='running' else ' '
-    print(f'  {mark} {sz:6.1f} GiB  {mid}')
-print()
-print('  * = loaded now.  Load another with:  ttt load <ID>')"
-      exit 0
-    fi
-    # Capture the HTTP status separately. Previously a 401 rendered as an empty
-    # "loaded on device:" list — an auth failure and an idle device looked
-    # identical, which is the same silent-failure class we've been filing against
-    # the device's own API. Don't reproduce it here.
-    resp="$(curl -s -m 10 -w '\n%{http_code}' "${MGMT}/models/running" -H "Authorization: Bearer $KEY" 2>/dev/null || true)"
-    code="${resp##*$'\n'}"; body="${resp%$'\n'*}"
-    case "$code" in
-      200) ;;
-      401|403) echo "ttt: device rejected the token (HTTP $code). Check TIINY_AUTH_KEY." >&2; exit 1;;
-      502)     lock_hint; exit 1;;
-      000|"")  echo "ttt: no response from ${MGMT%/api/v1} — device or bridge unreachable." >&2; exit 1;;
-      *)       echo "ttt: device returned HTTP $code from ${MGMT}/models/running" >&2; exit 1;;
-    esac
-    printf '%s' "$body" | "$PY" -c "
-import json,sys
-try: d=json.load(sys.stdin)
-except Exception: print('ttt: unparseable response from the device', file=sys.stderr); raise SystemExit(1)
-r=d.get('running',[])
-print('loaded on device:' if r else 'no models loaded on the device')
-[print('  •',m) for m in r]"
+    ALL="$ALL" tl - <<'PYEOF'
+import os, tiinylib as t
+
+def go():
+    d=t.resolve()
+    if os.environ["ALL"]!="1":
+        r=d.running()
+        print('loaded on device:' if r else 'no models loaded on the device')
+        for m in r: print('  •',m)
+        return
+    r=d.api("/models/", timeout=15)
+    items=r if isinstance(r,list) else (r.get('data') or r.get('models') or [])
+    run=[m for m in items if (m.get('status') or '')=='running']
+    print(f'{len(items)} models on the device ({len(run)} loaded):')
+    for m in sorted(items, key=lambda x:(x.get('status')!='running', (x.get('model_id') or ''))):
+        mid=m.get('model_id') or m.get('fullname') or '?'
+        sz=(m.get('total_size') or m.get('size') or 0)/2**30
+        mark='*' if (m.get('status') or '')=='running' else ' '
+        print(f'  {mark} {sz:6.1f} GiB  {mid}')
+    print()
+    print('  * = loaded now.  Load another with:  ttt load <ID>')
+
+t.run("models", go)
+PYEOF
     ;;
 
   unload)
     # Proxies the vendor CLI, which already does this well; the API path is the
     # fallback for hosts without it.
     if [ "${ARGS[0]:-}" = "--all" ] || [ "$ALL" = 1 ]; then
+      MODEL=""
       if have_vendor_cli; then
-        if tiiny unload --all -y; then exit 0; fi
+        if vendor_cli unload --all -y; then exit 0; fi
         echo "note: the tiiny CLI failed — using the API instead" >&2
       fi
-      curl -s -m 60 -X POST "${MGMT}/models/unload_all" -H "Authorization: Bearer $KEY" >/dev/null
-      echo "unloaded all models"; exit 0
+    else
+      if [ -z "${ARGS[0]:-}" ]; then echo "usage: ttt unload <alias|MODEL_ID> | --all" >&2; exit 1; fi
+      MODEL="$(resolve_model "${ARGS[0]}")"
+      if have_vendor_cli; then
+        if vendor_cli unload "$MODEL" -y; then exit 0; fi
+        echo "note: the tiiny CLI failed — using the API instead" >&2
+      fi
     fi
-    if [ -z "${ARGS[0]:-}" ]; then echo "usage: ttt unload <alias|MODEL_ID> | --all" >&2; exit 1; fi
-    MODEL="$(resolve_model "${ARGS[0]}")"
-    if have_vendor_cli; then
-      if tiiny unload "$MODEL" -y; then exit 0; fi
-      echo "note: the tiiny CLI failed — using the API instead" >&2
-    fi
-    curl -s -m 60 -X POST "${MGMT}/models/$(printf '%s' "$MODEL" | sed 's#/#%2F#g')/stop" \
-      -H "Authorization: Bearer $KEY" >/dev/null
-    echo "unloaded: $MODEL"
+    MODEL_ID="$MODEL" tl - <<'PYEOF'
+import os, tiinylib as t
+model=os.environ["MODEL_ID"]
+
+def go():
+    d=t.resolve()
+    if model:
+        d.stop(model); print("unloaded:", model)
+    else:
+        d.api("/models/unload_all", {}, timeout=60); print("unloaded all models")
+
+t.run("unload", go)
+PYEOF
     ;;
 
   load)
@@ -1129,57 +906,71 @@ print('loaded on device:' if r else 'no models loaded on the device')
       exit 1
     fi
     MODEL="$(resolve_model "${ARGS[0]}")"
-    cur="$(loaded_model)"
-    if [ "$cur" = "$MODEL" ]; then echo "already loaded: $MODEL"; exit 0; fi
-    # Prefer the vendor CLI, but only when it can actually run, and never
-    # fatally — see have_vendor_cli. The API path below is the FALLBACK, not
-    # merely the no-CLI-installed path.
-    if have_vendor_cli; then
+    # A chat model replaces the resident chat model; anything else (TTS, ASR,
+    # embeddings, images, music) loads beside it. Only the first is handed to
+    # the vendor CLI, and only when it can run — see have_vendor_cli. The API
+    # path below is the FALLBACK, not merely the no-CLI-installed path.
+    if have_vendor_cli && ! tl -c 'import sys,tiinylib as t; sys.exit(not t.is_service_model(sys.argv[1]))' "$MODEL"; then
       echo "loading $MODEL via the tiiny CLI…" >&2
-      if tiiny load "$MODEL"; then exit 0; fi
+      if vendor_cli load "$MODEL"; then exit 0; fi
       echo "note: the tiiny CLI failed — falling back to the API" >&2
     fi
-    echo "loading $MODEL (stopping others; this can take 30-60s)…" >&2
-    running=$(curl -s -m 10 "${MGMT}/models/running" -H "Authorization: Bearer $KEY" \
-      | "$PY" -c "import json,sys;print(' '.join(m for m in json.load(sys.stdin).get('running',[]) if 'mbed' not in m and '/' in m))")
-    for m in $running; do
-      [ "$m" = "$MODEL" ] && continue
-      curl -s -m 60 -X POST "${MGMT}/models/$m/stop" -H "Authorization: Bearer $KEY" >/dev/null
-    done
-    curl -s -m 120 -X POST "${MGMT}/models/$MODEL/start" -H "Authorization: Bearer $KEY" >/dev/null
-    for _ in $(seq 1 40); do
-      [ "$(loaded_model)" = "$MODEL" ] && { echo "loaded: $MODEL"; exit 0; }
-      sleep 3
-    done
-    echo "warning: $MODEL did not report loaded within timeout — check 'ttt models'" >&2; exit 1
+    MODEL_ID="$MODEL" tl - <<'PYEOF'
+import os, sys, tiinylib as t
+model=os.environ["MODEL_ID"]
+
+def go():
+    d=t.resolve()
+    if t.is_service_model(model):
+        changed=d.ensure_service_model(model)
+    else:
+        if model not in d.chat_models():
+            print(f"loading {model} (replacing the chat model; this can take 30-60s)…",
+                  file=sys.stderr, flush=True)
+        changed=d.ensure_chat_model(model)
+    print(("loaded: " if changed else "already loaded: ")+model)
+
+t.run("load", go)
+PYEOF
     ;;
 
   status)
-    # Exits non-zero if the device could not be reached, so a script can tell
-    # "healthy" from "not there" -- `ttt doctor` already did and this did not.
-    # woollama being down is NOT counted: it is optional, and most users have
-    # no router at all.
+    # Exits non-zero if the device could not be reached or refused us, so a
+    # script can tell "healthy" from "not there" or "wrong key". woollama being
+    # down is NOT counted: it is optional, and most users have no router at all.
     st_rc=0
-    echo "device $IP:"
-    st="$(device_state)"
-    if [ "$st" = "unlocked" ]; then
-      echo "  /data:  unlocked"
-    elif [ "$st" = "?" ]; then
-      echo "  /data:  unknown — the device did not answer"
-      st_rc=1
-    else
-      echo "  /data:  $st — run 'ttt unlock' (everything 502s until then)"
-    fi
-    curl -s -m 8 "${MGMT}/models/running" -H "Authorization: Bearer $KEY" \
-      | "$PY" -c "import json,sys;d=json.load(sys.stdin);print('  models:',', '.join(d.get('running',[])) or '(none)')" 2>/dev/null \
-      || { echo "  UNREACHABLE"; st_rc=1; }
+    tl - <<'PYEOF' || st_rc=1
+import sys, tiinylib as t
+
+def go():
+    d=t.resolve()
+    rc=0
+    print(f"device {d.addr}:", flush=True)
+    st=d.data_state()
+    if st=="unlocked":
+        print("  /data:  unlocked")
+    elif st=="?":
+        print("  /data:  unknown — the device did not answer"); rc=1
+    else:
+        print(f"  /data:  {st} — run 'ttt unlock' (everything 502s until then)")
+    try:
+        print("  models:", ", ".join(d.running()) or "(none)")
+    except t.DeviceError as e:
+        gone=e.kind in ("unreachable","timeout")
+        print("  UNREACHABLE" if gone else "  models: unknown", flush=True)
+        print(f"ttt status: {e}", file=sys.stderr)
+        if gone:
+            print("       If you have no *.tiiny bridge host, select a device (TTT_DEVICE) or\n"
+                  "       set TIINY_IP to its address (`ttt doctor` checks the whole path).",
+                  file=sys.stderr)
+        rc=1
+    sys.exit(rc)
+
+t.run("status", go)
+PYEOF
     printf "woollama 127.0.0.1:47600: "
     curl -s -m 5 http://127.0.0.1:47600/v1/models -H "Authorization: Bearer local" >/dev/null 2>&1 \
       && echo "up" || echo "DOWN"
-    if [ "$st_rc" -ne 0 ]; then
-      echo "ttt: the device did not answer. If you have no *.tiiny bridge host," >&2
-      echo "       set TIINY_IP to its address (\`ttt doctor\` checks the whole path)." >&2
-    fi
     exit "$st_rc"
     ;;
 
@@ -1188,41 +979,37 @@ print('loaded on device:' if r else 'no models loaded on the device')
     # password. Then wait for the model API to actually answer — data_state
     # flips to "unlocked" before the backend finishes coming up, and a caller
     # who stops at the flag gets a 502 a second later.
-    st="$(device_state)"
-    if [ "$st" = "unlocked" ]; then
-      echo "already unlocked."
-      exit 0
-    fi
-    echo "data_state: $st — requesting unlock…"
-    hdr=()
-    if [ -n "${TIINY_IP:-}" ]; then hdr=(-H "Host: ${TIINY_AUTH_HOST:-auth.api.tiiny}"); fi
-    resp="$(curl -s -m 40 "${hdr[@]}" -X POST -H 'Content-Type: application/json' \
-      -d "{\"auth_key\":\"$KEY\"}" "$(auth_base)/account/unlock_with_auth_key" 2>/dev/null || true)"
-    printf '%s' "$resp" | "$PY" -c "
-import json,sys
-raw=sys.stdin.read()
-try:
-    d=json.loads(raw)
-    print('  device says: status=%s data_state=%s' % (d.get('status'), d.get('data_state')))
-except Exception:
-    print('  device returned:', (raw[:120] or '(empty)'))" || true
-    echo "waiting for /data to mount and the model API to answer…"
-    for i in $(seq 1 45); do
-      st="$(device_state)"
-      code="$(curl -s -m 8 -o /dev/null -w '%{http_code}' "http://$IP/v1/models" \
-        -H "Authorization: Bearer $KEY" 2>/dev/null || echo 000)"
-      if [ "$st" = "unlocked" ] && [ "$code" = "200" ]; then
-        echo "unlocked — model API ready (t+$((i*6))s)"
-        exit 0
-      fi
-      if [ $((i % 3)) -eq 0 ]; then
-        echo "  t+$((i*6))s: data_state=$st model_api=$code"
-      fi
-      sleep 6
-    done
-    echo "ttt unlock: unlock requested, but the model API did not answer within ~4½ min." >&2
-    echo "       check 'ttt status'; if data_state is still locked the key may be wrong." >&2
-    exit 1
+    tl - <<'PYEOF'
+import os, sys, time, tiinylib as t
+
+def go():
+    d=t.resolve()
+    st=d.data_state()
+    if st=="unlocked":
+        print("already unlocked."); return
+    print(f"data_state: {st} — requesting unlock…", flush=True)
+    r=d.fetch_json(d.auth_base+"/account/unlock_with_auth_key", {"auth_key": d.key},
+                   headers=d.auth_headers, auth=False, timeout=40)
+    print("  device says: status=%s data_state=%s" % (r.get("status"), r.get("data_state")))
+    print("waiting for /data to mount and the model API to answer…", flush=True)
+    pause=float(os.environ.get("TTT_LOAD_POLL") or 6)
+    for i in range(1,46):
+        st=d.data_state()
+        try:
+            d.fetch("/v1/models", timeout=8); api="200"
+        except t.DeviceError as e:
+            if e.kind=="auth": raise
+            api=str(e.status or "no response")
+        if st=="unlocked" and api=="200":
+            print(f"unlocked — model API ready (t+{(i-1)*6}s)"); return
+        if i%3==0:
+            print(f"  t+{i*6}s: data_state={st} model_api={api}", flush=True)
+        time.sleep(pause)
+    sys.exit("ttt unlock: unlock requested, but the model API did not answer within ~4½ min.\n"
+             "       check 'ttt status'; if data_state is still locked the key may be wrong.")
+
+t.run("unlock", go)
+PYEOF
     ;;
 
   say)
@@ -1236,20 +1023,25 @@ except Exception:
     SAY_LANG="${LANG_ARG:-${TTT_SAY_LANG:-auto}}"
     SAY_OUT="${OUT_ARG:-}"
     if [ -z "$SAY_OUT" ]; then SAY_OUT="$(mktemp -t ttt-say-XXXXXX.wav)"; TMP_SAY=1; else TMP_SAY=0; fi
-    ensure_service_model "$SAY_MODEL" || { echo "ttt say: $SAY_MODEL did not load" >&2; exit 1; }
-    req="$("$PY" -c "
-import json,os,sys
-print(json.dumps({'model':sys.argv[1],'input':sys.argv[2],'voice':sys.argv[3],'language':sys.argv[4]}))" \
-      "$SAY_MODEL" "$SAY_TEXT" "$SAY_VOICE" "$SAY_LANG")"
-    code="$(curl -s -m 180 -o "$SAY_OUT" -w '%{http_code}' -X POST "http://$IP/v1/audio/speech" \
-      -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d "$req" 2>/dev/null || echo 000)"
-    case "$code" in
-      200) ;;
-      502) lock_hint; exit 1;;
-      400) echo "ttt say: device rejected the request — voices are F1-F5 and M1-M5:" >&2
-           head -c 200 "$SAY_OUT" >&2; echo >&2; exit 1;;
-      *)   echo "ttt say: HTTP $code from the speech endpoint" >&2; head -c 200 "$SAY_OUT" >&2; echo >&2; exit 1;;
-    esac
+    ensure_service_model "$SAY_MODEL" || exit 1
+    SAY_MODEL="$SAY_MODEL" SAY_TEXT="$SAY_TEXT" SAY_VOICE="$SAY_VOICE" SAY_LANG="$SAY_LANG" \
+      SAY_OUT="$SAY_OUT" tl - <<'PYEOF'
+import os, tiinylib as t
+e_=os.environ
+
+def go():
+    try:
+        audio=t.resolve().infer("/v1/audio/speech",
+            {"model":e_["SAY_MODEL"],"input":e_["SAY_TEXT"],"voice":e_["SAY_VOICE"],
+             "language":e_["SAY_LANG"]}, timeout=180)
+    except t.DeviceError as e:
+        if e.status!=400: raise
+        raise t.DeviceError(f"device rejected the request — voices are F1-F5 and M1-M5: {e}",
+                            e.kind, e.status) from None
+    with open(e_["SAY_OUT"],"wb") as f: f.write(audio)
+
+t.run("say", go)
+PYEOF
     if [ "$PLAY" = 1 ]; then
       player=""
       for p in paplay pw-play aplay ffplay; do command -v "$p" >/dev/null 2>&1 && { player="$p"; break; }; done
@@ -1289,25 +1081,18 @@ print(json.dumps({'model':sys.argv[1],'input':sys.argv[2],'voice':sys.argv[3],'l
     # model service DIRECTLY on :8800 — the same constraint `ttt logs` has. If
     # there's no such route, say so while the NPU is still untouched rather than
     # loading a 28% model and then refusing to use it.
-    if [ -n "${TIINY_IP:-}" ]; then MUS_BASE="http://$TIINY_IP:8800"
-    else
-      _ip="$("$PY" -c "
-import json,os
-try: print(json.load(open(os.path.expanduser('~/.tiiny/config.json'))).get('deviceAddress') or '')
-except Exception: print('')" 2>/dev/null || true)"
-      if [ -n "$_ip" ]; then MUS_BASE="http://$_ip:8800"; else MUS_BASE="http://$IP"; fi
-    fi
+    MUS_BASE="$TL_PORT8800"
     case "$MUS_BASE" in
       *:8800) ;;
       *) echo "ttt music: no direct route to the device — a render takes minutes and the" >&2
-         echo "       gateway cuts every request at 60s. Set TIINY_IP, or run 'tiiny scan'." >&2
+         echo "       gateway cuts every request at 60s. Select a device, or set TIINY_IP." >&2
          exit 1;;
     esac
-    ensure_service_model "$MUS_MODEL" || { echo "ttt music: $MUS_MODEL did not load" >&2; exit 1; }
+    ensure_service_model "$MUS_MODEL" || exit 1
     echo "generating ${MUS_SECS}s (about $((MUS_SECS * 8))s of work)…" >&2
     MUS_TEXT="$MUS_TEXT" MUS_MODEL="$MUS_MODEL" MUS_SECS="$MUS_SECS" MUS_OUT="$MUS_OUT" \
-    MUS_FULL="$FULL" MUS_BASE="$MUS_BASE" KEY="$KEY" "$PY" - <<'PYEOF'
-import base64, json, os, sys, urllib.request
+    MUS_FULL="$FULL" MUS_BASE="$MUS_BASE" tl - <<'PYEOF'
+import base64, os, sys, tiinylib as t
 
 base = os.environ["MUS_BASE"]
 model, secs = os.environ["MUS_MODEL"], float(os.environ["MUS_SECS"])
@@ -1315,26 +1100,17 @@ full = os.environ.get("MUS_FULL") == "1"
 cfg = {"caption": os.environ["MUS_TEXT"], "generation_type": "bgm",
        "seconds_total": secs * 3 if full else secs, "preview_seconds": secs}
 
+device = t.run("music", t.resolve)
+
 def post(path, body, timeout=1800):
-    req = urllib.request.Request(base + path, method="POST", data=json.dumps(body).encode(),
-        headers={"Authorization": "Bearer " + os.environ["KEY"], "Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read())
-    except urllib.error.HTTPError as e:
-        raw = e.read().decode("utf-8", "replace")
-        try:
-            msg = json.loads(raw)
-            msg = (msg.get("error") or {}).get("message") if isinstance(msg.get("error"), dict) else msg.get("error")
-        except Exception:
-            msg = raw[:160]
-        if e.code == 502:
-            sys.exit("ttt music: device returned 502 — /data is probably locked. Run:  ttt unlock")
-        if e.code == 504 or not msg:
-            sys.exit("ttt music: HTTP %s with no detail from %s — a render takes minutes, so this "
-                     "is usually a proxy cutting the request short. Use a direct :8800 route "
-                     "(set TIINY_IP)." % (e.code, base))
-        sys.exit("ttt music: device HTTP %s — %s" % (e.code, msg))
+        with device.lock():
+            return device.fetch_json(base + path, body, timeout=timeout)
+    except t.DeviceError as e:
+        if e.status == 504:
+            sys.exit("ttt music: HTTP 504 from %s — a render takes minutes, so this is usually "
+                     "a proxy cutting the request short. Use a direct :8800 route." % base)
+        sys.exit("ttt music: %s" % e)
 
 d = post("/v1/music/generate/preview", {"model": model, "config": cfg})
 if d.get("error"):
@@ -1412,12 +1188,8 @@ PYEOF
     else
       CANDS=("${ARGS[@]:1}")
     fi
-    RMODEL="$(loaded_model)"
-    if [ -z "$RMODEL" ]; then
-      echo "ttt rerank: no chat model loaded on the device — run 'ttt load fast'" >&2; exit 1
-    fi
-    RQ="$RQ" RMODEL="$RMODEL" IP="$IP" KEY="$KEY" "$PY" - "${CANDS[@]}" <<'PYEOF'
-import json, os, sys, urllib.request
+    RQ="$RQ" tl - "${CANDS[@]}" <<'PYEOF'
+import os, sys, tiinylib as t
 cands = [c for c in sys.argv[1:] if c.strip()]
 if not cands:
     sys.exit("ttt rerank: no candidates")
@@ -1425,24 +1197,17 @@ listing = "\n".join("%d. %s" % (i + 1, c) for i, c in enumerate(cands))
 prompt = ("Rank these candidates by how well they answer the query.\n"
           "Reply with ONLY the numbers, best first, comma-separated. No words.\n\n"
           "Query: %s\n\nCandidates:\n%s" % (os.environ["RQ"], listing))
-body = {"model": os.environ["RMODEL"], "messages": [{"role": "user", "content": prompt}],
-        "max_tokens": 64, "temperature": 0,
-        # Thinking off: with 64 tokens a reasoning model spends the lot in
-        # reasoning_content and returns content="" — which parses to no digits
-        # and silently leaves the candidates in their ORIGINAL order. A rerank
-        # that quietly does not rerank is the worst shape of failure here.
-        "enable_thinking": False,
-        "chat_template_kwargs": {"enable_thinking": False}}
-req = urllib.request.Request("http://" + os.environ["IP"] + "/v1/chat/completions", method="POST",
-    headers={"Authorization": "Bearer " + os.environ["KEY"], "Content-Type": "application/json"},
-    data=json.dumps(body).encode())
-try:
-    d = json.loads(urllib.request.urlopen(req, timeout=120).read())
-except urllib.error.HTTPError as e:
-    if e.code == 502:
-        sys.exit("ttt rerank: device returned 502 — /data is probably locked. Run:  ttt unlock")
-    sys.exit("ttt rerank: device HTTP %s" % e.code)
-_ch = (d.get("choices") or [{}])[0]
+
+def go():
+    d = t.resolve()
+    # Thinking off: with 64 tokens a reasoning model spends the lot in
+    # reasoning_content and returns content="" — which parses to no digits and
+    # silently leaves the candidates in their ORIGINAL order. A rerank that
+    # quietly does not rerank is the worst shape of failure here.
+    return d.chat([{"role": "user", "content": prompt}], d.require_chat_model(), 64,
+                  temperature=0, timeout=120)
+
+_ch = t.run("rerank", go)
 _msg = _ch.get("message") or {}
 text = (_msg.get("content") or "").strip()
 if not text:
@@ -1478,17 +1243,13 @@ PYEOF
     # the helper, not here, because there they can be tested with --plan and no
     # device at all:  tiiny-duckeye.py --plan - <<< '{"file":…,"args":[…]}'
     DQ="$(payload_text 'ttt duckeye "<request>" | FILE | -   [--path DIR] [--dry-run] [--answer]')"
-    DMODEL="$(loaded_model)"
-    if [ -z "$DMODEL" ]; then
-      echo "ttt duckeye: no chat model loaded — run 'ttt load fast'" >&2; exit 1
-    fi
+    DMODEL="$(require_model duckeye)" || exit 1
     DARGS=(--path "$PATH_ARG")
     if [ "$DRYRUN" = 1 ]; then DARGS+=(--dry-run); fi
     if [ "$ANSWER" = 1 ]; then DARGS+=(--answer); fi
     if [ "$ALLOWWHERE" = 1 ]; then DARGS+=(--allow-where); fi
-    # TIINY_AUTH_KEY for the same reason as the ask --code launch above:
-    # tiiny-duckeye.py resolves a key from env or pcsvr only, never the vendor config.
-    TIINY_ROUTE="$DMODEL" TIINY_IP="$IP" TIINY_AUTH_KEY="$KEY" \
+    # Hand over the resolved key and address, as the ask --code launch above does.
+    TIINY_ROUTE="$DMODEL" TIINY_IP="$IP" TIINY_AUTH_KEY="$KEY" TTT_KEY_SOURCE="$TL_KEY_SOURCE" \
       "$PY" "$HERE/tiiny-duckeye.py" "$DQ" "${DARGS[@]}"
     ;;
 
@@ -1534,10 +1295,7 @@ PYEOF
     else
       FULL="$QTEXT"
     fi
-    PMODEL="$(loaded_model)"
-    if [ -z "$PMODEL" ]; then
-      echo "ttt prompt: no chat model loaded — run 'ttt load fast'" >&2; exit 1
-    fi
+    PMODEL="$(require_model "$cmd")" || exit 1
     # Same round trip as a general `ttt ask` — see device_chat, which also
     # refuses to pass off an empty reply from a thinking model as an answer.
     ANSWER="$(device_chat "$FULL" "$cmd")" || exit 1
@@ -1567,36 +1325,34 @@ PYEOF
       local c code ip
       local -a cands=()
       if [ -n "${TIINY_LOGS_BASE:-}" ]; then cands+=("$TIINY_LOGS_BASE"); fi
-      if [ -n "${TIINY_IP:-}" ]; then cands+=("http://$TIINY_IP:8800/api/v1"); fi
-      # The vendor CLI already knows where the device is: `tiiny scan` records it
-      # as deviceAddress in ~/.tiiny/config.json. Read that rather than pcsvr's
-      # hosts file, which only exists on a desktop host that runs pcsvr. Only the
-      # address is read — the account's auth key sits in the same file and is no
-      # business of a log reader.
-      ip="$("$PY" -c "
-import json,os
-try: print(json.load(open(os.path.expanduser('~/.tiiny/config.json'))).get('deviceAddress') or '')
-except Exception: print('')" 2>/dev/null || true)"
-      if [ -n "$ip" ]; then cands+=("http://$ip:8800/api/v1"); fi
+      # The selected device's own :8800 (or the address the vendor CLI records).
+      if [ -n "$TL_PORT8800" ]; then cands+=("$TL_PORT8800/api/v1"); fi
       # The proxy answers fast (404 today, and correctly if a later firmware
       # exposes this). The USB /30 goes LAST: off the host that holds the link
       # it is unroutable, and an unroutable candidate costs the whole connect
       # timeout on every single run.
-      cands+=("$MGMT" "http://172.20.19.89:8800/api/v1")
+      cands+=("$MGMT")
+      # Never wander to the USB link when a device was named: it may be another unit.
+      if [ -z "$TL_SELECTED" ]; then cands+=("http://172.20.19.89:8800/api/v1"); fi
+      local refused=1
       for c in "${cands[@]}"; do
         code="$(curl -s -m 6 --connect-timeout 2 -o /dev/null -w '%{http_code}' "$c/model-logs/sessions" \
-                -H "Authorization: Bearer $KEY" 2>/dev/null || echo 000)"
+                -H "Authorization: Bearer $KEY" 2>/dev/null || true)"
         if [ "$code" = "200" ]; then printf '%s' "$c"; return 0; fi
+        if [ "$code" = "401" ]; then refused=2; fi
       done
-      return 1
+      return "$refused"
     }
-    LOGS="$(logs_base || true)"
+    LOGS="$(logs_base)" && rc=0 || rc=$?
+    if [ "$rc" = 2 ]; then
+      echo "ttt logs: the device rejected the key (HTTP 401); the key came from $TL_KEY_SOURCE" >&2
+      exit 1
+    fi
     if [ -z "$LOGS" ]; then
       echo "ttt logs: no route to the device's log API." >&2
       echo "       It answers only on the device's own :8800 and 404s through the" >&2
       echo "       gateway, unlike the rest of the model API. Tried TIINY_LOGS_BASE," >&2
-      echo "       TIINY_IP, the tiiny CLI's deviceAddress, ${MGMT} and the USB /30." >&2
-      echo "       If you have the vendor CLI, 'tiiny scan' records the address." >&2
+      echo "       the device's :8800, ${MGMT} and (with no device named) the USB /30." >&2
       exit 1
     fi
     SID="${SESSION_ARG:-$(curl -s -m 15 "${LOGS}/model-logs/sessions" -H "Authorization: Bearer $KEY" 2>/dev/null \
@@ -1643,39 +1399,62 @@ for e in reversed(items):
     # rejected token and an idle-but-healthy device all look identical from a
     # single failing request.
     rc=0
-    printf 'name %-24s ' "$IP"
-    if [ -n "${TIINY_IP:-}" ]; then echo "(direct, TIINY_IP set)"
-    elif getent hosts "$IP" >/dev/null 2>&1; then echo "resolves -> $(getent hosts "$IP" | awk '{print $1; exit}')"
-    else echo "DOES NOT RESOLVE — point your resolver at whatever serves *.tiiny"; rc=1; fi
-    printf 'reachable %-19s ' ":80"
-    code="$(curl -s -m 8 -o /dev/null -w '%{http_code}' "http://$IP/v1/models" -H "Authorization: Bearer $KEY" 2>/dev/null || echo 000)"
-    case "$code" in
-      200) echo "yes (HTTP 200)";;
-      401|403) echo "reachable, but the token was REJECTED (HTTP $code) — check TIINY_AUTH_KEY"; rc=1;;
-      502) echo "HTTP 502 — /data is locked; run 'ttt unlock'"; rc=1;;
-      000) echo "no response — device off, bridge down, or wrong name"; rc=1;;
-      *) echo "HTTP $code"; rc=1;;
-    esac
-    printf '/data %-23s ' ""
-    st="$(device_state)"
+    tl - <<'PYEOF' || rc=1
+import socket, sys, tiinylib as t
+
+def line(label, text):
+    print("%-29s %s" % (label, text), flush=True)
+
+def go():
+    d=t.resolve()
+    rc=0
+    if d.direct:
+        line("name %s" % d.addr, "(direct address%s)" % (", device %s" % d.name if d.name else ""))
+    else:
+        try:
+            ip=socket.getaddrinfo(d.addr.rsplit(":",1)[0] if ":" in d.addr else d.addr, None)[0][4][0]
+            line("name %s" % d.addr, "resolves -> %s" % ip)
+        except OSError:
+            line("name %s" % d.addr, "DOES NOT RESOLVE — point your resolver at whatever serves *.tiiny"); rc=1
+    try:
+        d.fetch("/v1/models", timeout=8); line("reachable :80", "yes (HTTP 200)")
+    except t.DeviceError as e:
+        rc=1
+        line("reachable :80", {
+            "auth": "reachable, but the key was REJECTED (HTTP %s) — key from %s" % (e.status, d.key_source),
+            "locked": "HTTP 502 — /data is locked; run 'ttt unlock'",
+            "unreachable": "no response — device off, bridge down, or wrong name",
+            "timeout": "no response — device off, bridge down, or wrong name",
+        }.get(e.kind, str(e)))
+    st=d.data_state()
     # '?' means the device never answered, which is not a lock problem -- telling
     # someone to run `ttt unlock` against a device that is not there sends them
     # after the wrong fault. The reachability line above already named it.
-    if [ "$st" = "unlocked" ]; then echo "unlocked"
-    elif [ "$st" = "?" ]; then echo "unknown — the device did not answer (see the line above)"; rc=1
-    else echo "$st — run 'ttt unlock'"; rc=1; fi
-    printf 'management API %-14s ' ""
-    mcode="$(curl -s -m 8 -o /dev/null -w '%{http_code}' "${MGMT}/models/running" -H "Authorization: Bearer $KEY" 2>/dev/null || echo 000)"
-    if [ "$mcode" = "200" ]; then echo "yes (${MGMT})"; else echo "HTTP $mcode at ${MGMT} — :8800 is NOT proxied; use the p8800 vhost"; rc=1; fi
-    curl -s -m 10 "${MGMT}/models/npu/status" -H "Authorization: Bearer $KEY" 2>/dev/null | "$PY" -c "
-import json,sys
-try: d=json.load(sys.stdin)
-except Exception: print('NPU %-25s unreadable' % ''); raise SystemExit
-print('NPU %-25s %s%% used, %s%% free (models are budgeted as a %% of it)'
-      % ('', d.get('npu_used', '?'), d.get('npu_available', '?')))" 2>/dev/null || true
-    printf 'models loaded %-15s ' ""
-    curl -s -m 8 "${MGMT}/models/running" -H "Authorization: Bearer $KEY" 2>/dev/null \
-      | "$PY" -c "import json,sys;print(', '.join(json.load(sys.stdin).get('running',[])) or '(none — the device does not auto-load)')" 2>/dev/null || echo "unknown"
+    if st=="unlocked": line("/data", "unlocked")
+    elif st=="?": line("/data", "unknown — the device did not answer (see the line above)"); rc=1
+    else: line("/data", "%s — run 'ttt unlock'" % st); rc=1
+    running=None
+    try:
+        running=d.running(); line("management API", "yes (%s)" % d.mgmt)
+    except t.DeviceError as e:
+        rc=1
+        what="HTTP %s" % e.status if e.status else "no response"
+        # Only a 404 through the bridge points at the vhost; a 401 or 502 does not.
+        hint=" — :8800 is NOT proxied; use the p8800 vhost" if e.status==404 and not d.direct else ""
+        line("management API", "%s at %s%s" % (what, d.mgmt, hint))
+    if running is not None:
+        try:
+            n=d.api("/models/npu/status", timeout=10)
+            line("NPU", "%s%% used, %s%% free (models are budgeted as a %% of it)"
+                 % (n.get("npu_used","?"), n.get("npu_available","?")))
+        except t.DeviceError:
+            line("NPU", "unreadable")
+    line("models loaded", "unknown" if running is None
+         else ", ".join(running) or "(none — the device does not auto-load)")
+    sys.exit(rc)
+
+t.run("doctor", go)
+PYEOF
     printf 'woollama %-20s ' "127.0.0.1:47600"
     if curl -s -m 5 http://127.0.0.1:47600/v1/models -H "Authorization: Bearer local" >/dev/null 2>&1; then echo "up"; else echo "down (optional — only needed if you route through it)"; fi
     if [ "$rc" = 0 ]; then echo; echo "all checks passed."; else echo; echo "see above: at least one check failed." >&2; fi
@@ -1687,26 +1466,27 @@ print('NPU %-25s %s%% used, %s%% free (models are budgeted as a %% of it)'
     # device evicts on its own — so "what fits" is only answerable by looking.
     # Path matters: /models/npu/status is proxied; /npu/status (the same
     # service) 404s through the gateway and answers only on :8800 directly.
-    curl -s -m 10 "${MGMT}/models/npu/status" -H "Authorization: Bearer $KEY" | "$PY" -c "
-import json,sys
-try: d=json.load(sys.stdin)
-except Exception: sys.exit('ttt top: could not read the NPU budget')
-tot, used, free = d.get('npu_total', 100), d.get('npu_used', 0), d.get('npu_available', 0)
-bar = '#' * int(round(used * 30 / (tot or 100)))
-print('NPU %3s%% used  %3s%% free   [%-30s]' % (used, free, bar))"
-    echo
-    curl -s -m 10 "${MGMT}/models/running" -H "Authorization: Bearer $KEY" | "$PY" -c "
-import json,sys,time
-try: d=json.load(sys.stdin)
-except Exception: sys.exit('ttt top: could not read running models')
-inst=(d.get('instances') or {}).get('running') or []
-if not inst:
-    print('no models loaded (the device does not auto-load — ttt load <id>)'); raise SystemExit
-print('%-44s %5s %8s %10s' % ('model', 'npu%', 'inflight', 'last use'))
-for i in sorted(inst, key=lambda x: -(x.get('npu_usage') or 0)):
-    last=i.get('last_inference_time')
-    print('%-44s %5s %8s %10s' % ((i.get('model_id') or '?')[:44], i.get('npu_usage'),
-          i.get('active_request_count'), time.strftime('%H:%M:%S', time.localtime(last)) if last else '-'))"
+    tl - <<'PYEOF'
+import time, tiinylib as t
+
+def go():
+    d=t.resolve()
+    n=d.api("/models/npu/status", timeout=10)
+    tot, used, free = n.get('npu_total', 100), n.get('npu_used', 0), n.get('npu_available', 0)
+    bar = '#' * int(round(used * 30 / (tot or 100)))
+    print('NPU %3s%% used  %3s%% free   [%-30s]' % (used, free, bar))
+    print()
+    inst=(d.api("/models/running", timeout=10).get('instances') or {}).get('running') or []
+    if not inst:
+        print('no models loaded (the device does not auto-load — ttt load <id>)'); return
+    print('%-44s %5s %8s %10s' % ('model', 'npu%', 'inflight', 'last use'))
+    for i in sorted(inst, key=lambda x: -(x.get('npu_usage') or 0)):
+        last=i.get('last_inference_time')
+        print('%-44s %5s %8s %10s' % ((i.get('model_id') or '?')[:44], i.get('npu_usage'),
+              i.get('active_request_count'), time.strftime('%H:%M:%S', time.localtime(last)) if last else '-'))
+
+t.run("top", go)
+PYEOF
     ;;
 
   api)
@@ -1720,25 +1500,19 @@ for i in sorted(inst, key=lambda x: -(x.get('npu_usage') or 0)):
     APATH="${ARGS[0]}"
     case "$APATH" in /*) ;; *) APATH="/$APATH";; esac
     case "$APATH" in /api/v1/*) URL="${MGMT%/api/v1}$APATH";; *) URL="${MGMT}$APATH";; esac
-    if [ -n "$POST_ARG" ]; then
-      resp="$(curl -s -m 120 -w '\n%{http_code}' -X POST "$URL" -H "Authorization: Bearer $KEY" \
-        -H 'Content-Type: application/json' -d "$POST_ARG" 2>/dev/null || true)"
-    else
-      resp="$(curl -s -m 60 -w '\n%{http_code}' "$URL" -H "Authorization: Bearer $KEY" 2>/dev/null || true)"
-    fi
-    code="${resp##*$'\n'}"; body="${resp%$'\n'*}"
-    case "$code" in
-      200|201|202|204) ;;
-      502) lock_hint; exit 1;;
-      401|403) echo "ttt api: device rejected the token (HTTP $code)" >&2; exit 1;;
-      000|"") echo "ttt api: no response from $URL" >&2; exit 1;;
-      *) echo "ttt api: HTTP $code from $URL" >&2;;
-    esac
-    printf '%s' "$body" | "$PY" -c "
-import json,sys
-raw=sys.stdin.read()
-try: print(json.dumps(json.loads(raw), indent=2)[:20000])
-except Exception: print(raw[:4000])"
+    URL="$URL" POST="$POST_ARG" tl - <<'PYEOF'
+import json, os, tiinylib as t
+post=os.environ["POST"]
+
+def go():
+    kw={"headers": {"Content-Type": "application/json"}} if post else {}
+    raw=t.resolve().fetch(os.environ["URL"], post.encode() if post else None,
+                          timeout=120 if post else 60, **kw).decode("utf-8","replace")
+    try: print(json.dumps(json.loads(raw), indent=2)[:20000])
+    except ValueError: print(raw[:4000])
+
+t.run("api", go)
+PYEOF
     ;;
 
   -h|--help|help) usage 0;;

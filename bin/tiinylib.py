@@ -1,0 +1,642 @@
+#!/usr/bin/env python3
+"""tiinylib — the one way TTt reaches a Tiiny device. Stdlib only.
+
+Which device, in order:
+
+1. `--config <path|name>` (TTT_SELECT_CONFIG): a vendor config file, or a name
+   meaning ~/.local/tiiny/<name>.json.
+2. `--device <name>` / TTT_DEVICE: a [[device]] in ttt/devices.toml under
+   $XDG_CONFIG_HOME (default: .config in $HOME), else ~/.local/tiiny/<name>.json.
+3. Neither: the vendor CLI's default ~/.local/tiiny/config.json, with the
+   address from TIINY_IP, else the *.tiiny bridge, else that file.
+
+A selected device supplies the address and the key together. The key comes from
+`tiiny --config <file> auth key`; TIINY_AUTH_KEY overrides it. Two candidates
+and no setting is an error.
+
+Every failure is a DeviceError whose message names the cause: a rejected key (and
+for which device), a locked /data, an unreachable device. Inference requests to
+one device take turns through a lock file; the device serves one at a time.
+
+Shell callers:  tiinylib.py shell-env | key | vendor-config | require-model WHO
+"""
+import contextlib
+import dataclasses
+import fcntl
+import glob
+import http.client
+import json
+import os
+import re
+import shlex
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+VENDOR_DIR = "~/.local/tiiny"
+VENDOR_DEFAULT = "~/.local/tiiny/config.json"
+KEY_LINE = "API Credentials:"
+# Models that sit beside the chat model instead of replacing it.
+SERVICE_RE = re.compile(
+    r"embed|rerank|asr|whisper|parakeet|tts|supertonic|kokoro|voxcpm|vibevoice|omnivoice|"
+    r"songgeneration|ace-step|foundation-1|z-image|qwen-image|flux|hidream|ernie-image|"
+    r"hunyuan3d|trellis", re.IGNORECASE)
+NO_CHAT_MODEL = "no chat model loaded — run 'ttt load fast'"
+
+
+class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl).netloc != urllib.parse.urlsplit(req.full_url).netloc:
+            return None  # urllib then raises HTTPError for the 3xx
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+# No proxy and no cross-host redirect: the key goes to the device and nowhere else.
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _SameHostRedirect)
+
+
+def printable(text):
+    """Replace control characters, so device or model text cannot drive the terminal."""
+    return re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", text)
+
+
+def is_service_model(model):
+    return bool(SERVICE_RE.search(model))
+DEVICES_TOML = "ttt/devices.toml"
+
+
+class DeviceError(RuntimeError):
+    """Anything that stops a request: configuration, key, lock, network, reply."""
+
+    def __init__(self, message, kind="device", status=None):
+        super().__init__(message)
+        self.kind, self.status = kind, status
+
+
+def _expand(path):
+    return os.path.expanduser(path)
+
+
+def _read_json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return {}  # never quote the file: it holds a key
+    return d if isinstance(d, dict) else {}
+
+
+def _vendor_address(path):
+    return _read_json(path).get("deviceAddress") or ""
+
+
+def _env_key():
+    key = os.environ.get("TIINY_AUTH_KEY")
+    return (key, os.environ.get("TTT_KEY_SOURCE") or "TIINY_AUTH_KEY") if key else None
+
+
+def _vendor_key(path):
+    """(key, source) from the vendor CLI. Its output is never echoed: it holds the key."""
+    if _env_key():
+        return _env_key()
+    argv = ["tiiny", "--config", path, "auth", "key"]
+    shown = "`%s`" % " ".join(map(shlex.quote, argv))
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, errors="replace",
+                           stdin=subprocess.DEVNULL, timeout=30)
+    except FileNotFoundError:
+        raise DeviceError("cannot get the device key: the vendor `tiiny` CLI is not on PATH "
+                          "(wanted %s). Or set TIINY_AUTH_KEY." % shown, "config") from None
+    except (OSError, subprocess.SubprocessError) as e:
+        raise DeviceError("cannot get the device key: %s did not finish (%s)"
+                          % (shown, type(e).__name__), "config") from None
+    for line in r.stdout.splitlines():
+        if r.returncode == 0 and line.startswith(KEY_LINE) and line[len(KEY_LINE):].strip():
+            return line[len(KEY_LINE):].strip(), shown
+    why = "exit %d" % r.returncode if r.returncode else "no '%s' line" % KEY_LINE
+    raise DeviceError("cannot get the device key: %s failed (%s)" % (shown, why), "config")
+
+
+def _registry():
+    path = os.path.join(os.environ.get("XDG_CONFIG_HOME") or _expand("~/.config"), DEVICES_TOML)
+    if not os.path.exists(path):
+        return {}
+    try:
+        import tomllib
+        with open(path, "rb") as f:
+            data = tomllib.load(f)
+    except (ImportError, OSError, ValueError) as e:  # tomllib is 3.11+
+        raise DeviceError("cannot read %s: %s" % (path, e), "config") from None
+    return {d["name"]: d for d in data.get("device", []) if d.get("name")}
+
+
+def _vendor_units():
+    """Names that have a per-device vendor config. `config.json` is the default, not a unit."""
+    paths = glob.glob(os.path.join(_expand(VENDOR_DIR), "*.json"))
+    return sorted(n for n in (os.path.basename(p)[:-5] for p in paths) if n != "config")
+
+
+def known_devices():
+    return sorted(set(_registry()) | set(_vendor_units()))
+
+
+def _pcsvr_dir():
+    return os.environ.get("TIINY_AUTH_DIR") or _expand("~/.local/share/tiiny-pcsvr/auth_data")
+
+
+def _pcsvr_key(path):
+    return _read_json(path).get("auth_key") or ""
+
+
+@dataclasses.dataclass
+class Device:
+    addr: str                 # host[:port]; serves /v1, and /api/v1 when direct
+    key: str = dataclasses.field(repr=False)
+    key_source: str = ""      # where the key came from: a path or a variable name
+    name: str = ""
+    direct: bool = True       # False: through the *.tiiny bridge and its vhosts
+    vendor_config: str = ""   # the vendor CLI file for this unit, if one was selected
+    selected: bool = False
+    queue: bool = True        # False for a router, which queues by itself
+
+    @property
+    def label(self):
+        return self.name or self.addr
+
+    @property
+    def base(self):
+        return "http://" + self.addr
+
+    @property
+    def mgmt(self):
+        if self.direct:
+            return self.base + "/api/v1"
+        return os.environ.get("TIINY_MGMT") or "http://p8800.api.tiiny/api/v1"
+
+    @property
+    def auth_base(self):
+        if self.direct:
+            return self.base + "/api/v1"
+        return "http://%s/api/v1" % (os.environ.get("TIINY_AUTH_HOST") or "auth.api.tiiny")
+
+    @property
+    def auth_headers(self):
+        # A direct address needs to be told which vhost the request is for.
+        if self.direct:
+            return {"Host": os.environ.get("TIINY_AUTH_HOST") or "auth.api.tiiny"}
+        return {}
+
+    @property
+    def direct_8800(self):
+        """The model service's own port, for the routes the gateway cuts or 404s."""
+        if self.direct:
+            host = self.addr.rsplit(":", 1)[0] if ":" in self.addr else self.addr
+        else:
+            host = _vendor_address(_expand(VENDOR_DEFAULT))
+        return "http://%s:8800" % host if host else ""
+
+    # --- requests -------------------------------------------------------------
+    def _unreachable(self, url, e):
+        reason = getattr(e, "reason", e)
+        kind = "timeout" if isinstance(reason, TimeoutError) else "unreachable"
+        host = urllib.parse.urlsplit(url).netloc
+        return DeviceError("cannot reach the device at %s (%s)" % (host, reason), kind)
+
+    def _http_error(self, e):
+        if e.code in (401, 403):
+            return DeviceError(
+                "the device rejected the key (HTTP %d) for device '%s'; the key came from %s"
+                % (e.code, self.label, self.key_source), "auth", e.code)
+        if e.code == 502:
+            state = self.data_state()
+            if state == "unlocked":
+                why = "while /data reports unlocked: the backend may still be starting"
+            else:
+                why = "— /data is probably locked. Run:  ttt unlock"
+            return DeviceError("device '%s' returned HTTP 502 %s" % (self.label, why),
+                               "locked", 502)
+        try:
+            detail = printable(e.read(400).decode("utf-8", "replace"))[:160]
+        except (OSError, http.client.HTTPException):
+            detail = ""
+        return DeviceError("device HTTP %d from %s%s" % (e.code, urllib.parse.urlsplit(e.url).path,
+                                                        ": " + detail if detail else ""),
+                           "http", e.code)
+
+    @contextlib.contextmanager
+    def open(self, url, data=None, headers=None, timeout=15, method=None, auth=True):
+        """One request, as a response object. `url` starting with / is on the gateway."""
+        if url.startswith("/"):
+            url = self.base + url
+        h = {"Authorization": "Bearer " + self.key} if auth else {}
+        if isinstance(data, (dict, list)):
+            data = json.dumps(data).encode()
+            h["Content-Type"] = "application/json"
+        h.update(headers or {})
+        req = urllib.request.Request(url, data=data, headers=h,
+                                     method=method or ("GET" if data is None else "POST"))
+        try:
+            resp = OPENER.open(req, timeout=timeout)
+        except urllib.error.HTTPError as e:
+            raise self._http_error(e) from None
+        except (OSError, http.client.HTTPException, ValueError) as e:
+            raise self._unreachable(url, e) from None
+        with resp:
+            yield resp
+
+    def fetch(self, url, data=None, **kw):
+        with self.open(url, data, **kw) as resp:
+            try:
+                return resp.read()
+            except (OSError, http.client.HTTPException) as e:
+                raise self._unreachable(resp.url, e) from None
+
+    def fetch_json(self, url, data=None, **kw):
+        raw = self.fetch(url, data, **kw)
+        try:
+            return json.loads(raw) if raw.strip() else {}
+        except ValueError:
+            raise DeviceError("unparseable response from the device", "reply") from None
+
+    def api(self, path, data=None, **kw):
+        """The management API; `path` is relative to .../api/v1."""
+        return self.fetch_json(self.mgmt + path, data, **kw)
+
+    def data_state(self):
+        """locked / unlocked / ?. Needs no key, so it answers when the key is wrong."""
+        try:
+            req = urllib.request.Request(
+                self.auth_base + "/connect", data=b'{"auth_key":""}', method="POST",
+                headers={"Content-Type": "application/json", **self.auth_headers})
+            with OPENER.open(req, timeout=8) as r:
+                return str(json.loads(r.read()).get("data_state") or "?")
+        except (OSError, http.client.HTTPException, ValueError, AttributeError):
+            return "?"
+
+    @contextlib.contextmanager
+    def lock(self):
+        """Take turns: concurrent inference wedges the device."""
+        if not self.queue:
+            yield
+            return
+        folder = _expand("~/.cache/ttt")
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        with open(os.path.join(folder, re.sub(r"[^\w.-]", "_", self.addr) + ".lock"), "w") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                print("ttt: waiting for another request to %s to finish…" % self.label,
+                      file=sys.stderr, flush=True)
+                fcntl.flock(f, fcntl.LOCK_EX)
+            yield
+
+    def infer(self, path, data, timeout=300, **kw):
+        """A non-chat inference call (embeddings, speech, images…) -> bytes."""
+        with self.lock():
+            return self.fetch(path, data, timeout=timeout, **kw)
+
+    def infer_json(self, path, data, timeout=300, **kw):
+        with self.lock():
+            return self.fetch_json(path, data, timeout=timeout, **kw)
+
+    # --- models ---------------------------------------------------------------
+    def chat_models(self):
+        items = self.fetch_json("/v1/models", timeout=8).get("data") or []
+        chat = [m["id"] for m in items if m.get("supports_chat")]
+        if not chat and not any("supports_chat" in m for m in items):  # older firmware
+            skip = ("text embedding", "text-to-speech", "asr", "text reranking",
+                    "music generation")
+            chat = [m["id"] for m in items if not is_service_model(m["id"])
+                    and not (m.get("type") or "").lower().startswith(skip)]
+        return chat
+
+    def require_chat_model(self):
+        models = self.chat_models()
+        if not models:
+            raise DeviceError(NO_CHAT_MODEL, "no-model")
+        return models[0]
+
+    def running(self):
+        return self.api("/models/running", timeout=10).get("running") or []
+
+    def _verb(self, model, verb, timeout):
+        self.api("/models/%s/%s" % (urllib.parse.quote(model, safe=""), verb), {}, timeout=timeout)
+
+    def stop(self, model):
+        self._verb(model, "stop", 60)
+
+    def _start_and_wait(self, model, is_up):
+        try:
+            self._verb(model, "start", 180)
+        except DeviceError as e:
+            if e.kind != "timeout":  # a slow load is polled for below; a refusal is final
+                raise
+        limit = float(os.environ.get("TTT_LOAD_TIMEOUT") or 180)
+        end = time.monotonic() + limit
+        while True:
+            if is_up():
+                return
+            if time.monotonic() >= end:
+                raise DeviceError("%s did not report loaded within %ds — check 'ttt models'"
+                                  % (model, limit), "load")
+            time.sleep(float(os.environ.get("TTT_LOAD_POLL") or 3))
+
+    def ensure_service_model(self, model):
+        """A non-chat model, loaded beside whatever is resident. Stops nothing."""
+        if model in self.running():
+            return False
+        print("loading %s on the device (does not evict the chat model)…" % model,
+              file=sys.stderr, flush=True)
+        self._start_and_wait(model, lambda: model in self.running())
+        return True
+
+    def ensure_chat_model(self, model):
+        """Make `model` the resident chat model; service models stay."""
+        if model in self.chat_models():
+            return False
+        for other in self.running():
+            if other != model and not is_service_model(other):
+                self.stop(other)
+        self._start_and_wait(model, lambda: model in self.chat_models())
+        return True
+
+    # --- chat -----------------------------------------------------------------
+    def chat(self, messages, model, max_tokens, think=False, timeout=300, **extra):
+        """One non-streamed round trip -> the first choice ({"message":…, "finish_reason":…})."""
+        body = {"model": model, "messages": messages, "max_tokens": max_tokens, **extra}
+        if think is not None:
+            body["chat_template_kwargs"] = {"enable_thinking": think}
+            if not think:
+                body["enable_thinking"] = False  # the device has honoured each spelling
+        d = self.infer_json("/v1/chat/completions", body, timeout=timeout)
+        return (d.get("choices") or [{}])[0]
+
+    def ask(self, prompt, model, max_tokens=1200, **kw):
+        """One prompt -> answer text. An empty answer is an error that says which kind."""
+        ch = self.chat([{"role": "user", "content": prompt}], model, max_tokens, **kw)
+        msg = ch.get("message") or {}
+        out = (msg.get("content") or "").strip()
+        if out:
+            return out
+        fin = ch.get("finish_reason")
+        if (msg.get("reasoning_content") or "").strip():
+            raise DeviceError(
+                "the model reasoned for the whole budget and returned no answer "
+                "(finish_reason=%s). It is a thinking model and ignored thinking-off: raise "
+                "the budget, or load an Instruct model with 'ttt load fast'." % fin, "empty")
+        raise DeviceError("the device returned an empty answer (finish_reason=%s)." % fin, "empty")
+
+    def stream(self, messages, model, max_tokens, think=None, on_piece=None, timeout=600):
+        """A streamed reply -> (text, finish_reason). A cut or failed stream raises.
+
+        Streaming keeps tokens flowing, so the device's idle timeout does not fire.
+        """
+        body = {"model": model, "messages": messages, "max_tokens": max_tokens, "stream": True}
+        if think is not None:
+            body["chat_template_kwargs"] = {"enable_thinking": think}
+        parts, finish, done, event = [], None, False, ""
+        with self.lock(), self.open("/v1/chat/completions", body, timeout=timeout) as resp:
+            try:
+                for raw in resp:
+                    line = raw.decode("utf-8", "replace").strip()
+                    if not line:
+                        event = ""  # a blank line ends an SSE event
+                    if line.startswith("event:"):
+                        event = line[6:].strip()
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        done = True
+                        break
+                    try:
+                        payload = json.loads(data)
+                    except (ValueError, RecursionError):
+                        payload = None
+                    reported = payload.get("error") if isinstance(payload, dict) else None
+                    if reported or event == "error":
+                        if isinstance(reported, dict):
+                            reported = reported.get("message") or reported
+                        raise DeviceError("the device reported: %s"
+                                          % printable(str(reported or data)), "stream")
+                    try:
+                        chunk = payload["choices"][0]
+                        piece = (chunk.get("delta") or {}).get("content")
+                    except (TypeError, KeyError, IndexError, AttributeError):
+                        continue
+                    if piece:
+                        parts.append(piece)
+                        if on_piece:
+                            on_piece(piece)
+                    finish = chunk.get("finish_reason") or finish
+            except (OSError, http.client.HTTPException) as e:
+                raise DeviceError("the stream ended early (%s: %s); retry"
+                                  % (type(e).__name__, e), "stream") from None
+        if not (finish or done):
+            raise DeviceError("the stream ended early (no finish_reason, no [DONE]); retry",
+                              "stream")
+        return "".join(parts), finish
+
+
+def router():
+    """The optional local woollama router, used only with TTT_VIA_WOOLLAMA=1."""
+    url = os.environ.get("TTT_WOOLLAMA_URL") or "http://127.0.0.1:47600"
+    addr = urllib.parse.urlsplit(url).netloc
+    return Device(addr, "local", "woollama's fixed token", "woollama", queue=False)
+
+
+def stream_reply(messages, max_tokens, route="", smart=False):
+    """For `ttt code/review/judge`: print the reply as it arrives -> finish_reason.
+
+    `route` names a woollama route; without one the device is called directly with
+    its resident chat model, thinking off unless --smart.
+    """
+    device = router() if route else resolve()
+    model = route or device.require_chat_model()
+    got = []
+
+    def show(piece):
+        got.append(piece)
+        sys.stdout.write(piece)
+        sys.stdout.flush()
+
+    try:
+        _, finish = device.stream(messages, model, max_tokens, on_piece=show,
+                                  think=None if route or smart else False)
+    except DeviceError:
+        if got:
+            print()  # keep the error off the end of the partial reply
+        raise
+    print()
+    return finish
+
+
+def run(who, fn):
+    """Run a command body; a DeviceError becomes `ttt <who>: <cause>` and exit 1."""
+    try:
+        return fn()
+    except DeviceError as e:
+        sys.stdout.flush()
+        sys.exit("ttt %s: %s" % (who, e))
+    except KeyboardInterrupt:
+        sys.exit(130)
+
+
+def _unknown(name, why):
+    known = ", ".join(known_devices()) or "(none found)"
+    return DeviceError("%s '%s'. Known devices: %s" % (why, name, known), "config")
+
+
+def _from_vendor_file(path, name=""):
+    name = name or os.path.basename(os.path.realpath(path))
+    name = name[:-5] if name.endswith(".json") else name
+    addr = _vendor_address(path)
+    if not addr:
+        raise DeviceError("%s has no deviceAddress (is it a vendor `tiiny` config?)" % path,
+                          "config")
+    key, source = _vendor_key(path)
+    return Device(addr, key, source, name, vendor_config=path, selected=True)
+
+
+def selected_vendor_config():
+    """The vendor config file for the selected device; "" when nothing is selected."""
+    sel, name = os.environ.get("TTT_SELECT_CONFIG"), os.environ.get("TTT_DEVICE")
+    if sel and (os.sep in sel or sel.endswith(".json")):
+        path = os.path.abspath(_expand(sel))
+        if not os.path.isfile(path):
+            raise DeviceError("--config: no such file: %s" % path, "config")
+        return path
+    name = sel or name
+    if not name:
+        return ""
+    path = _expand(_registry().get(name, {}).get("config") or "%s/%s.json" % (VENDOR_DIR, name))
+    if not os.path.isfile(path):
+        raise _unknown(name, "no vendor config %s for device" % path)
+    return path
+
+
+def _named(name):
+    """TTT_DEVICE: devices.toml first, then the vendor per-device config."""
+    entry = _registry().get(name)
+    path = _expand((entry or {}).get("config") or "%s/%s.json" % (VENDOR_DIR, name))
+    has_vendor = os.path.isfile(path)
+    if entry is None and not has_vendor:
+        raise _unknown(name, "unknown device")
+    entry = entry or {}
+    addr = entry.get("ip") or entry.get("address") or (_vendor_address(path) if has_vendor else "")
+    if not addr:
+        raise DeviceError("device '%s' has no address: add `ip` to its devices.toml entry, "
+                          "or create %s" % (name, path), "config")
+    if _env_key() or has_vendor:
+        key, source = _vendor_key(path)
+    else:
+        source = os.path.join(_pcsvr_dir(), "%s.json" % entry.get("serial"))
+        key = _pcsvr_key(source) if entry.get("serial") else ""
+    if not key:
+        raise DeviceError("device '%s' has no key: no vendor config %s, and no pcsvr "
+                          "<serial>.json for it" % (name, path), "config")
+    return Device(addr, key, source, name, vendor_config=path if has_vendor else "", selected=True)
+
+
+def _resolves(host):
+    try:
+        socket.getaddrinfo(host.rsplit(":", 1)[0] if ":" in host else host, None)
+        return True
+    except (OSError, UnicodeError):
+        return False
+
+
+def _ambiguous(names):
+    return DeviceError("more than one device and none selected. Set TTT_DEVICE=<name> "
+                       "(or --device <name>). Devices: %s" % ", ".join(names), "config")
+
+
+def _single_key():
+    """The key when no device is selected. Returns (key, source) or a whole Device."""
+    if _env_key():
+        return _env_key()
+    default = _expand(VENDOR_DEFAULT)
+    if os.path.exists(default):
+        return _vendor_key(default)
+    names = known_devices()
+    if len(names) > 1:
+        raise _ambiguous(names)
+    if names:
+        return _named(names[0])
+    files = sorted(glob.glob(os.path.join(_pcsvr_dir(), "*.json")))
+    if len(files) > 1:
+        raise _ambiguous([os.path.basename(f)[:-5] for f in files])
+    if files and _pcsvr_key(files[0]):
+        return _pcsvr_key(files[0]), files[0]
+    raise DeviceError(
+        "no device token. Easiest fix: the vendor CLI --\n"
+        "       tiiny scan && tiiny connect && tiiny login\n"
+        "       which writes %s.\n"
+        "       Or set TIINY_AUTH_KEY, or describe your units in ttt/devices.toml\n"
+        "       in your config directory." % VENDOR_DEFAULT, "config")
+
+
+def resolve(warn=False):
+    """The device this process should talk to."""
+    sel = os.environ.get("TTT_SELECT_CONFIG")
+    if sel:
+        return _from_vendor_file(selected_vendor_config(),
+                                 "" if os.sep in sel or sel.endswith(".json") else sel)
+    if os.environ.get("TTT_DEVICE"):
+        return _named(os.environ["TTT_DEVICE"])
+
+    found = _single_key()
+    if isinstance(found, Device):
+        return found
+    key, source = found
+    ip = os.environ.get("TIINY_IP")
+    if ip:
+        return Device(ip, key, source)
+    host = os.environ.get("TIINY_HOST") or "api.tiiny"
+    if _resolves(host):
+        return Device(host, key, source, direct=False)
+    # A name that does not resolve is useless whatever set it, so fall back to
+    # the vendor CLI's address -- and say so when overriding something explicit.
+    path = _expand(VENDOR_DEFAULT)
+    addr = _vendor_address(path)
+    if addr:
+        if warn and os.environ.get("TIINY_HOST"):
+            print("ttt: TIINY_HOST=%s does not resolve; using %s from %s"
+                  % (host, addr, path), file=sys.stderr)
+        return Device(addr, key, source)
+    return Device(host, key, source, direct=False)
+
+
+def _cli(argv):
+    what = argv[0] if argv else ""
+    if what == "require-model":
+        who = argv[1] if len(argv) > 1 else "ask"
+        print(run(who, lambda: resolve().require_chat_model()))
+    elif what == "vendor-config":
+        print(selected_vendor_config())
+    elif what == "key":
+        print(resolve().key)
+    elif what == "shell-env":
+        d = resolve(warn=True)
+        for k, v in (("HOST", d.addr), ("MGMT", d.mgmt), ("KEY", d.key), ("NAME", d.name),
+                     ("KEY_SOURCE", d.key_source), ("DIRECT", "1" if d.direct else ""),
+                     ("SELECTED", "1" if d.selected else ""),
+                     ("VENDOR_CONFIG", d.vendor_config), ("PORT8800", d.direct_8800),
+                     ("AUTH_BASE", d.auth_base)):
+            print("TL_%s=%s" % (k, shlex.quote(v)))
+    else:
+        print("usage: tiinylib.py shell-env | key | vendor-config | require-model WHO",
+              file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(_cli(sys.argv[1:]))
+    except DeviceError as e:
+        sys.exit("ttt: %s" % e)

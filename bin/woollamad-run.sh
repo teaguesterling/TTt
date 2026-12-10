@@ -9,20 +9,16 @@
 # So the key is fetched here rather than being left to whoever starts it.
 #
 # Precedence matches the rest of TTt: an explicit TIINY_API_KEY wins, then
-# pcsvr's auth_data. Nothing is written to disk.
+# whatever tiinylib.py resolves (TTT_DEVICE, the vendor CLI, pcsvr). Nothing is
+# written to disk.
 set -euo pipefail
 
+HERE="$(cd "$(dirname "$0")" && pwd)"
 if [ -z "${TIINY_API_KEY:-}" ]; then
-  AUTH_DIR="${TIINY_AUTH_DIR:-$HOME/.local/share/tiiny-pcsvr/auth_data}"
-  KEY_JSON="$(ls -1 "$AUTH_DIR"/*.json 2>/dev/null | head -1 || true)"
-  if [ -z "$KEY_JSON" ]; then
-    echo "woollamad-run: no TIINY_API_KEY and no key file in $AUTH_DIR" >&2
-    echo "  set TIINY_API_KEY, or start pcsvr so it writes auth_data/" >&2
+  TIINY_API_KEY="$(python3 "$HERE/tiinylib.py" key)" || {
+    echo "woollamad-run: no device key. Set TIINY_API_KEY or TTT_DEVICE." >&2
     exit 1
-  fi
-  TIINY_API_KEY="$(python3 -c '
-import json,sys
-print(json.load(open(sys.argv[1]))["auth_key"])' "$KEY_JSON")"
+  }
 fi
 export TIINY_API_KEY
 
@@ -31,11 +27,11 @@ export TIINY_API_KEY
 # management API the pool uses.
 MGMT="${TIINY_MGMT:-http://p8800.api.tiiny/api/v1}"
 code="$(curl -sSL -o /dev/null -w '%{http_code}' -m 10 \
-        -H "Authorization: Bearer $TIINY_API_KEY" "$MGMT/models/running" 2>/dev/null || echo 000)"
+        -H "Authorization: Bearer $TIINY_API_KEY" "$MGMT/models/running" 2>/dev/null || true)"
 case "$code" in
   200) : ;;
   401) echo "woollamad-run: device rejected the key (401). Refusing to start." >&2; exit 1 ;;
-  000) echo "woollamad-run: device unreachable at $MGMT — starting anyway (it may come up)." >&2 ;;
+  000|"") echo "woollamad-run: device unreachable at $MGMT — starting anyway (it may come up)." >&2 ;;
   *)   echo "woollamad-run: device returned $code at $MGMT — starting anyway." >&2 ;;
 esac
 

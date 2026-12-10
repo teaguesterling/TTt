@@ -65,11 +65,16 @@ else
   IP="p8800.api.tiiny"; MGMT="${TIINY_MGMT:-http://p8800.api.tiiny/api/v1}"
 fi
 
-# Bearer: TIINY_AUTH_KEY (portable) > TIINY_KEY (legacy) > pcsvr auth_data (only on the host running pcsvr)
-KEY="${TIINY_AUTH_KEY:-${TIINY_KEY:-$(python3 -c "import json,glob,os
-m=glob.glob(os.path.expanduser('$AUTH_DIR/*.json'))
-print(json.load(open(m[0]))['auth_key'] if m else '')" 2>/dev/null)}}"
-[ -n "$KEY" ] || { echo "no device token: set TIINY_AUTH_KEY, or run ./reauth.sh on the pcsvr host" >&2; exit 1; }
+# A selected device (TTT_DEVICE) supplies address and key together. Otherwise the
+# key: TIINY_AUTH_KEY (portable) > TIINY_KEY (legacy) > tiinylib.py's lookup.
+if [ -n "${TTT_DEVICE:-}${TTT_SELECT_CONFIG:-}" ] && [ -z "${HOST_OVERRIDE:-}" ]; then
+  e="$(python3 "$HERE/tiinylib.py" shell-env)" || exit 1
+  eval "$e"
+  IP="$TL_HOST"; MGMT="$TL_MGMT"; KEY="$TL_KEY"
+else
+  KEY="${TIINY_AUTH_KEY:-${TIINY_KEY:-}}"
+  [ -n "$KEY" ] || KEY="$(python3 "$HERE/tiinylib.py" key)" || exit 1
+fi
 AUTH=(-H "Authorization: Bearer $KEY")
 say(){ printf '%s\n' "$*" >&2; }
 

@@ -331,6 +331,51 @@ A no-match (`-Q`/`-S`/`-s` exit 1) is a result, not a failure — under
 `--answer` the model is told the extract was empty so it can say the selector
 was wrong, rather than the command going silent.
 
+## `tiiny-decide.py` — pick one option, as a checked record
+
+Give a question and 2–10 unique options. The device picks one, scores every
+option from 0 to 10, and gives a reason of at most 600 characters. Run it
+directly: there is no `ttt decide` subcommand yet.
+
+```bash
+bin/tiiny-decide.py "Which store for a one-user CLI?" \
+    --route device-fast/default \
+    --option sqlite --option postgres \
+    --criteria "no daemon to run" --json
+```
+
+| Flag | Effect |
+|---|---|
+| `--option O` | One choice. Repeat it. |
+| `--criteria C` | Something to weigh. Optional, repeatable. |
+| `--route NAME` | The model route to ask. Without it, `$ROUTE`; with neither, exit 2. |
+| `--smart` | Allow 16384 tokens instead of 2048. It does not change the route. |
+| `--json` | Print the whole record. The default is a short summary. |
+| `--response FILE\|-` | Parse this reply instead of calling the device. |
+
+Like `ttt judge`, it posts to `127.0.0.1:47600`, so it needs a local woollama
+router ([woollama.md](woollama.md)). `device-fast/default` is an example name;
+use a route your config defines. A default route arrives when `ttt decide` is
+wired into `bin/ttt`, which sets the route names.
+
+The record has `question`, `options`, `criteria`, `choice`, `scores`, `reason`,
+`route` and `model_raw` (the reply as received, for audit).
+
+The reply is checked, never repaired. A code fence around the JSON is removed.
+Anything else that is wrong is an error: text around the JSON, a choice that is
+not exactly one of the options, a missing or extra score, a score that is not an
+integer from 0 to 10, or an empty or over-long reason.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Valid record on stdout. |
+| 1 | Device error, including a reply cut off at the token limit. |
+| 2 | Bad arguments or a bad reply. Nothing on stdout. |
+
+```bash
+python3 tests/test_decide.py     # no device needed
+```
+
 ## `tiiny-import-model.sh` — HuggingFace import
 
 Imports a model onto the device via the management API, encoding several

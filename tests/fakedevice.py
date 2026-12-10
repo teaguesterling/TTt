@@ -1,0 +1,169 @@
+"""A stand-in Tiiny device on an ephemeral loopback port. Stdlib only.
+
+    dev = FakeDevice(key="key-a", running=[CHAT]).start()
+    ... point ttt at dev.addr ...
+    dev.requests      # every request: method, path, auth, body
+
+Knobs: `locked` (everything but /api/v1/connect answers 502), `cut` (the SSE
+stream closes after the first piece), `delay` (seconds per chat reply).
+"""
+import base64
+import http.server
+import json
+import threading
+import time
+import urllib.parse
+
+CHAT = "Qwen/Qwen3-8B"
+CHAT2 = "Qwen/Qwen3-30B-A3B-Instruct"
+ASR = "Qwen/Qwen3-ASR-1.7B"
+TTS = "Supertone/supertonic-3"
+EMB = "Qwen/Qwen3-Embedding-0.6B"
+IMG = "Tongyi-MAI/Z-Image-Turbo"
+OCR = "Qwen/Qwen3.6-35B-A3B-turbo"
+TYPES = {CHAT: "Text Generation", CHAT2: "Text Generation", OCR: "Image-Text-to-Text",
+         ASR: "ASR", TTS: "Text-to-Speech", EMB: "Text Embedding", IMG: "Text-to-Image"}
+CHAT_TYPES = ("Text Generation", "Image-Text-to-Text")
+
+
+class FakeDevice:
+    def __init__(self, key="key-a", running=(), reply="hello from the fake device",
+                 locked=False, cut=False, delay=0.0):
+        self.key, self.running, self.reply = key, list(running), reply
+        self.locked, self.cut, self.delay = locked, cut, delay
+        self.requests, self.chat_spans = [], []
+        self._srv = None
+
+    def start(self):
+        dev = self
+
+        class Handler(_Handler):
+            device = dev
+
+        self._srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._srv.daemon_threads = True
+        threading.Thread(target=self._srv.serve_forever, daemon=True).start()
+        return self
+
+    @property
+    def addr(self):
+        return "127.0.0.1:%d" % self._srv.server_address[1]
+
+    def stop(self):
+        self._srv.shutdown()
+        self._srv.server_close()
+
+    def paths(self, contains=""):
+        return [r["path"] for r in self.requests if contains in r["path"]]
+
+
+class _Handler(http.server.BaseHTTPRequestHandler):
+    device = None
+
+    def log_message(self, *a):
+        pass
+
+    def send(self, status, body, ctype="application/json"):
+        if not isinstance(body, bytes):
+            body = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        self.handle_any("GET")
+
+    def do_POST(self):
+        self.handle_any("POST")
+
+    def handle_any(self, method):
+        d = self.device
+        raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            body = None
+        path = urllib.parse.urlsplit(self.path).path
+        d.requests.append({"method": method, "path": path,
+                           "auth": self.headers.get("Authorization", ""), "body": body})
+        if path == "/api/v1/connect":  # needs no token
+            return self.send(200, {"data_state": "locked" if d.locked else "unlocked"})
+        if path == "/api/v1/account/unlock_with_auth_key":
+            if (body or {}).get("auth_key") != d.key:
+                return self.send(401, {"error": "bad key"})
+            d.locked = False
+            return self.send(200, {"status": "ok", "data_state": "unlocking"})
+        if self.headers.get("Authorization") != "Bearer " + d.key:
+            return self.send(401, {"error": "unauthorized"})
+        if d.locked:
+            return self.send(502, b"Bad Gateway", "text/plain")
+
+        if path == "/v1/models":
+            return self.send(200, {"data": [
+                {"id": m, "type": TYPES.get(m, ""), "supports_chat": TYPES.get(m) in CHAT_TYPES}
+                for m in d.running]})
+        if path == "/v1/chat/completions":
+            return self.chat(body or {})
+        if path == "/v1/embeddings":
+            inp = body["input"]
+            inp = inp if isinstance(inp, list) else [inp]
+            return self.send(200, {"data": [{"index": i, "embedding": [0.5, 0.25]}
+                                            for i in range(len(inp))],
+                                   "usage": {"total_tokens": 3}})
+        if path == "/v1/asr/recognize":
+            if ASR not in d.running:
+                return self.send(503, {"error": "asr not loaded"})
+            return self.send(200, {"channel": {"alternatives": [{"transcript": "spoken words"}]}})
+        if path == "/v1/audio/speech":
+            return self.send(200, b"RIFFfake", "audio/wav")
+        if path == "/v1/images/generations":
+            return self.send(200, {"data": [{"b64_json": base64.b64encode(b"PNGfake").decode()}]})
+
+        if path == "/api/v1/models/running":
+            return self.send(200, {"running": list(d.running), "instances": {"running": [
+                {"model_id": m, "npu_usage": 10, "active_request_count": 0} for m in d.running]}})
+        if path == "/api/v1/models/":
+            return self.send(200, [{"model_id": m, "type": t, "total_size": 2 ** 30,
+                                    "status": "running" if m in d.running else "downloaded"}
+                                   for m, t in TYPES.items()])
+        if path == "/api/v1/models/npu/status":
+            return self.send(200, {"npu_total": 100, "npu_used": 40, "npu_available": 60})
+        if path == "/api/v1/models/unload_all":
+            d.running.clear()
+            return self.send(200, {})
+        if path.startswith("/api/v1/models/") and method == "POST":
+            model, _, verb = path[len("/api/v1/models/"):].rpartition("/")
+            model = urllib.parse.unquote(model)
+            if verb == "start" and model in TYPES:
+                if model not in d.running:
+                    d.running.append(model)
+                return self.send(200, {})
+            if verb == "stop":
+                if model in d.running:
+                    d.running.remove(model)
+                return self.send(200, {})
+        return self.send(404, {"error": "no such route"})
+
+    def chat(self, body):
+        d = self.device
+        began = time.time()
+        time.sleep(d.delay)
+        d.chat_spans.append((began, time.time()))
+        if not body.get("stream"):
+            return self.send(200, {"choices": [{"message": {"content": d.reply},
+                                                "finish_reason": "stop"}]})
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()  # HTTP/1.0: closing the connection ends the body
+        half = max(1, len(d.reply) // 2)
+        for i, piece in enumerate((d.reply[:half], d.reply[half:])):
+            last = i == 1
+            chunk = {"choices": [{"delta": {"content": piece},
+                                  "finish_reason": "stop" if last else None}]}
+            self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\n")
+            self.wfile.flush()
+            if d.cut:
+                return
+        self.wfile.write(b"data: [DONE]\n\n")
