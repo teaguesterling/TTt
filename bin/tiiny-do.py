@@ -84,6 +84,17 @@ def assigned_name(program):
     return target.id if isinstance(target, ast.Name) else None
 
 
+def second_run(again, name):
+    """The parts of delegate()'s result that describe a run, from `again`."""
+    from lackpy.service import _traced_paths
+
+    return {"output": again.variables[name], "stdout": again.stdout,
+            "trace": [dataclasses.asdict(e) for e in again.trace.entries],
+            "files_read": _traced_paths(again.trace, ("Path.read_text", "Path.read_bytes")),
+            "files_modified": _traced_paths(again.trace,
+                                            ("Path.write_text", "Path.write_bytes"))}
+
+
 def run(workspace, intent):
     from lackpy.config import load_config
     from lackpy.profiles import Profile
@@ -110,13 +121,18 @@ def run(workspace, intent):
         result = await svc.delegate(intent, profile=profile)
         # lackpy returns the value of a final expression only, and models often end
         # in `result = …`. delegate() does not return the variables; run_program()
-        # does, so run it again (it is read-only) and take that one.
+        # does, so run it again (it is read-only). The two runs can differ (clock,
+        # files), so everything shown comes from one of them.
         if result.get("success") and result.get("output") is None:
             name = assigned_name(result.get("program") or "")
             if name:
                 again = await svc.run_program(result["program"], profile=profile)
-                if again.success:
-                    result["output"] = again.variables.get(name)
+                if again.success and name in again.variables:
+                    result.update(second_run(again, name))
+                else:
+                    why = str(again.error or "no value").strip().splitlines()[-1][:200]
+                    result["note"] = ("no value for %r: the second run, made to read it, "
+                                      "failed (%s)" % (name, why))
         return result
 
     def delegate(config, profile):

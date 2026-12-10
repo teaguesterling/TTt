@@ -61,7 +61,7 @@ cargo install woollama-server        # ≥ 0.13.0; current release 0.16.x
 `inferencers.toml` — two chat routes, because `ttt` addresses both by name:
 
 ```toml
-[inferencers.device]                             # the --smart route
+[inferencers.tiiny-chat]                         # the --smart route
 base_url            = "http://api.tiiny/v1"     # or http://<device-ip>:8800/v1
 management_url      = "http://api.tiiny"
 management_protocol = "device"   # /api/v1/models/{running,start,stop}
@@ -79,13 +79,13 @@ models = [
   "default",
 ]
 
-  [inferencers.device.virtual]
+  [inferencers.tiiny-chat.virtual]
   default = "Qwen/Qwen3.6-35B-A3B-turbo"   # what to load on a cold device
 
-[inferencers.device-fast]                   # the default route
+[inferencers.tiiny-fast]                    # the default route
 # every key above repeated verbatim, `models` included; only the default differs
 
-  [inferencers.device-fast.virtual]
+  [inferencers.tiiny-fast.virtual]
   default = "Qwen/Qwen3-30B-A3B-Instruct"  # fast, thinking off
 ```
 
@@ -95,9 +95,10 @@ one under `--smart`. (Without that variable they call the device directly.) A
 config defining only the second leaves plain `ttt code` with nothing to call —
 woollamad answers, but for a route that isn't there.
 
-The names `device` and `device-fast` in the config above are examples.
-`bin/ttt` sets the route names it posts to (the `ROUTE=` lines); match your
-config to those, or change them there.
+`ttt` posts to `tiiny-fast/default`, and under `--smart` to
+`tiiny-chat/default`. If your config names the routes differently, set
+`TTT_WOOLLAMA_ROUTE_FAST` and `TTT_WOOLLAMA_ROUTE` (the `--smart` one) to your
+names, without the `/default`.
 
 Four settings worth understanding, each learned the hard way:
 

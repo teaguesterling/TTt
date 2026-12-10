@@ -105,7 +105,7 @@ isn't paired to one machine.
 **It carries inbound only.** The device's own default route is still `wlan0`:
 
 ```
-default via 10.0.0.1 dev wlan0
+default via 192.0.2.1 dev wlan0
 172.20.19.88/30 dev usb0 proto kernel scope link src 172.20.19.89
 ```
 
@@ -167,7 +167,7 @@ Measured 2026-08-17, same request, same payload (8.5 MB image):
 
 ```
 via p8800.api.tiiny (bridge)   504 after  60.2s
-direct 10.0.0.50:8800          200 after 180.7s   (9095 chars returned)
+direct 192.0.2.50:8800          200 after 180.7s   (9095 chars returned)
 ```
 
 It looks exactly like a device failure, and it is not. It also cannot be

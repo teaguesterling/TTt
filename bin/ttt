@@ -37,7 +37,7 @@ else
   PY="$(command -v python3)"
 fi
 # Nothing runs from the directory you are in, and an old python3 is refused.
-. "$HERE/pysafe.sh" || exit 3
+. "$HERE/pysafe.sh" "$PY" || exit 3
 # Optional config: ~/.config/ttt/config — plain KEY=VALUE lines (no shell exec),
 # defining per-operation defaults like TTT_OCR_ENGINE / TTT_OCR_MODEL. A value
 # already present in the environment WINS (so an exported env var or a --flag
@@ -438,6 +438,7 @@ raw=sys.argv[1]; rc=int(os.environ["RC"]); err=os.environ["ERR"].strip()
 try:
     d=json.loads(raw); ok=bool(d.get("success")) and rc==0
     print(("✓ " if ok else "✗ ")+json.dumps(d.get("output")))
+    if d.get("note"): print("ttt do: "+d["note"], file=sys.stderr)
     why=d.get("error") or err
 except Exception:
     ok=rc==0; why=err
@@ -451,8 +452,8 @@ PYEOF
   code)
     CODE_PROMPT="$(payload_text 'ttt code "<prompt>" | FILE | -   [--smart]')"
     ARGS=("$CODE_PROMPT")
-    ROUTE="pygmy-fast/default"; MAXTOK=4096
-    [ "$SMART" = 1 ] && { ROUTE="pygmy/default"; MAXTOK=16384; }
+    ROUTE="${TTT_WOOLLAMA_ROUTE_FAST:-tiiny-fast}/default"; MAXTOK=4096
+    [ "$SMART" = 1 ] && { ROUTE="${TTT_WOOLLAMA_ROUTE:-tiiny-chat}/default"; MAXTOK=16384; }
     [ "${TTT_VIA_WOOLLAMA:-}" = 1 ] || ROUTE=""    # direct to the device
     PROMPT="${ARGS[0]}" ROUTE="$ROUTE" MAXTOK="$MAXTOK" SMART="$SMART" tl - <<'PYEOF'
 import os, tiinylib as t
@@ -470,12 +471,12 @@ PYEOF
 
   review)
     F="$(payload_file 'ttt review FILE | -   [--smart]')"
-    ROUTE="pygmy-fast/default"; MAXTOK=2048
+    ROUTE="${TTT_WOOLLAMA_ROUTE_FAST:-tiiny-fast}/default"; MAXTOK=2048
     # --smart review is unreliable on this device: too small a budget truncates
     # (thinking eats it), too large and the Thinking model reasons until the
     # gateway times out (500/504). 8192 is the least-bad middle — completes on
     # small files, degrades on large ones. Fast is the reliable default.
-    [ "$SMART" = 1 ] && { ROUTE="pygmy/default"; MAXTOK=8192; }
+    [ "$SMART" = 1 ] && { ROUTE="${TTT_WOOLLAMA_ROUTE:-tiiny-chat}/default"; MAXTOK=8192; }
     [ "${TTT_VIA_WOOLLAMA:-}" = 1 ] || ROUTE=""    # direct to the device
     echo "reviewing $(basename "$F")… (streaming live; --smart can take a few min)" >&2
     FILE="$F" ROUTE="$ROUTE" MAXTOK="$MAXTOK" SMART="$SMART" tl - <<'PYEOF'
@@ -528,8 +529,8 @@ PYEOF
     [ ${#ARGS[@]} -lt 2 ] && { echo "usage: ttt judge <rubric_file> <candidate_file> [--smart]" >&2; exit 1; }
     RUB="${ARGS[0]}"; CAND="${ARGS[1]}"
     { [ -f "$RUB" ] && [ -f "$CAND" ]; } || { echo "need two existing files: <rubric> <candidate>" >&2; exit 1; }
-    ROUTE="pygmy-fast/default"; MAXTOK=2048
-    [ "$SMART" = 1 ] && { ROUTE="pygmy/default"; MAXTOK=16384; }
+    ROUTE="${TTT_WOOLLAMA_ROUTE_FAST:-tiiny-fast}/default"; MAXTOK=2048
+    [ "$SMART" = 1 ] && { ROUTE="${TTT_WOOLLAMA_ROUTE:-tiiny-chat}/default"; MAXTOK=16384; }
     [ "${TTT_VIA_WOOLLAMA:-}" = 1 ] || ROUTE=""    # direct to the device
     RUBRIC="$(cat "$RUB")" CANDIDATE="$(cat "$CAND")" ROUTE="$ROUTE" MAXTOK="$MAXTOK" SMART="$SMART" tl - <<'PYEOF'
 import os, tiinylib as t

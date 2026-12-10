@@ -27,7 +27,7 @@ pick_file(){ for c in "$SELF/$1" "$SELF/../bin/$1" "$HERE/$1"; do [ -f "$c" ] &&
 # python3 imports nothing from cwd. Found through a symlink to this script too.
 _safe="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/pysafe.sh"
 [ -f "$_safe" ] || _safe="$HERE/bin/pysafe.sh"
-. "$_safe" || exit 3
+. "$_safe" python3 || exit 3
 PCSVR_WINEPREFIX="$HOME/.local/share/wineprefixes/tiinyos-new"
 
 # --- device DNS: WiFi/LAN is the DEFAULT; USB bridge is only the fallback ---
@@ -170,7 +170,7 @@ case "${1:-start}" in
     port_up "$AGENT_PROXY_PORT" && log "  agent-proxy: 127.0.0.1:$AGENT_PROXY_PORT up (linux-enable: $AGENT_PROXY_APPS)" || log "  agent-proxy: down"
     # Report the path the app ACTUALLY uses. With the shims retired (the default)
     # that is real DNS, and the hosts file is irrelevant -- reporting it here said
-    # "-> 10.0.0.50 (WiFi)" (the device's DHCP-assigned address) while every one
+    # "-> 192.0.2.50 (WiFi)" (the device's DHCP-assigned address) while every one
     # of the app's sockets was open to the bridge host. Only consult the hosts
     # file when the shim is what's in force.
     if [ "${TIINY_DNS_SHIM:-0}" = "1" ]; then
