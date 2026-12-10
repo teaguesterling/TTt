@@ -642,7 +642,7 @@ PYEOF
   embed)
     { [ ${#ARGS[@]} -gt 0 ] || [ -n "$FILE_ARG" ]; } || { echo "usage: ttt embed \"<text>\" [\"<t2>\" …]  |  ttt embed --file FILE" >&2; exit 1; }
     [ -n "$FILE_ARG" ] && [ ! -f "$FILE_ARG" ] && { echo "no such file: $FILE_ARG" >&2; exit 1; }
-    EMB_MODEL="Qwen/Qwen3-Embedding-0.6B"
+    EMB_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_EMBED_MODEL:-embed}}")" || exit 1
     ensure_service_model "$EMB_MODEL" || exit 1
     # batch inputs: --file (one text per line) OR each positional arg = one input.
     # a single positional arg stays single-string mode (its output is one vector).
@@ -685,7 +685,7 @@ PYEOF
     case "$ENGINE" in
       tiiny)
         need_device
-        OCR_MODEL="${MODEL_ARG:-${TTT_OCR_MODEL:-Qwen/Qwen3.6-35B-A3B-Turbo}}"
+        OCR_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_OCR_MODEL:-ocr}}")" || exit 1
         IMG="$IMG" MODEL="$OCR_MODEL" OUT="$OUT_ARG" tl - <<'PYEOF'
 import os,sys,base64, tiinylib as t
 img=os.environ["IMG"]; out=os.environ.get("OUT",""); model=os.environ["MODEL"]
@@ -778,7 +778,7 @@ PYEOF
     AUD="$(payload_file 'ttt asr AUDIO | -   [--model ID] [--out FILE] [--timestamps]')"
     command -v ffmpeg >/dev/null \
       || missing "ffmpeg (converts audio to the raw PCM16 the device expects)" "sudo apt install ffmpeg"
-    ASR_MODEL="${MODEL_ARG:-${TTT_ASR_MODEL:-Qwen/Qwen3-ASR-1.7B}}"
+    ASR_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_ASR_MODEL:-asr}}")" || exit 1
     # Beside the chat model, never instead of it.
     ensure_service_model "$ASR_MODEL" || exit 1
     AUD="$AUD" OUT="$OUT_ARG" STAMPS="$STAMPS" tl - <<'PYEOF'
@@ -1058,9 +1058,9 @@ PYEOF
     ;;
 
   rerank)
-    # The device has a reranker loaded, but exposes no rerank route — so this
-    # is a prompt against the resident chat model. Good enough for ordering a
-    # handful of candidates; don't use it as a scoring function.
+    # With a reranker installed: the device's /v1/rerank. Without one: a prompt
+    # against the resident chat model, good enough for ordering a handful of
+    # candidates; don't use that as a scoring function. stderr says which ran.
     if [ ${#ARGS[@]} -lt 1 ] || { [ ${#ARGS[@]} -lt 2 ] && [ -z "$FILE_ARG" ]; }; then
       echo "usage: ttt rerank \"<query>\" <candidate> [<candidate> …]" >&2
       echo "       ttt rerank \"<query>\" --file candidates.txt      (one per line)" >&2
@@ -1073,23 +1073,53 @@ PYEOF
     else
       CANDS=("${ARGS[@]:1}")
     fi
-    RQ="$RQ" tl - "${CANDS[@]}" <<'PYEOF'
+    RQ="$RQ" RERANK_MODEL="${MODEL_ARG:-${TTT_RERANK_MODEL:-}}" tl - "${CANDS[@]}" <<'PYEOF'
 import os, sys, tiinylib as t
 cands = [c for c in sys.argv[1:] if c.strip()]
 if not cands:
     sys.exit("ttt rerank: no candidates")
+
+def reranker():
+    d = t.resolve()
+    named = os.environ["RERANK_MODEL"]
+    model = d.resolve_model(named) if named else d.pick("rerank", d.installed())
+    return d, model
+
+d, model = t.run("rerank", reranker)
+if model:
+    def ranked():
+        d.ensure_service_model(model)
+        print("ttt rerank: using %s (the device's rerank endpoint)" % model, file=sys.stderr)
+        reply = d.infer_json("/v1/rerank", {"model": model, "query": os.environ["RQ"],
+                                            "documents": cands}, timeout=120)
+        try:
+            rows = reply.get("results") or reply["data"]
+            scores = {int(r["index"]): float(r.get("relevance_score", r.get("score"))) for r in rows}
+            if not scores or not set(scores) <= set(range(len(cands))):
+                raise ValueError
+        except (AttributeError, KeyError, TypeError, ValueError):
+            raise t.DeviceError("the rerank endpoint's reply was not a list of scores", "reply") from None
+        return sorted(scores, key=lambda i: -scores[i])
+    order = t.run("rerank", ranked)
+    order += [i for i in range(len(cands)) if i not in order]
+    for rank, i in enumerate(order, 1):
+        print("%d. %s" % (rank, cands[i]))
+    sys.exit(0)
+
 listing = "\n".join("%d. %s" % (i + 1, c) for i, c in enumerate(cands))
 prompt = ("Rank these candidates by how well they answer the query.\n"
           "Reply with ONLY the numbers, best first, comma-separated. No words.\n\n"
           "Query: %s\n\nCandidates:\n%s" % (os.environ["RQ"], listing))
 
 def go():
-    d = t.resolve()
+    chat_model = d.require_chat_model()
+    print("ttt rerank: no reranker installed; ranking with a prompt to %s" % chat_model,
+          file=sys.stderr)
     # Thinking off: with 64 tokens a reasoning model spends the lot in
     # reasoning_content and returns content="" — which parses to no digits and
     # silently leaves the candidates in their ORIGINAL order. A rerank that
     # quietly does not rerank is the worst shape of failure here.
-    return d.chat([{"role": "user", "content": prompt}], d.require_chat_model(), 64,
+    return d.chat([{"role": "user", "content": prompt}], chat_model, 64,
                   temperature=0, timeout=120)
 
 _ch = t.run("rerank", go)

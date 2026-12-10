@@ -56,8 +56,10 @@ HELP = {
                                     "TTT_VIA_WOOLLAMA=1."),
                    SMART]),
     "rerank": (["ttt rerank QUERY CANDIDATE..."],
-               "Order the candidates by relevance to QUERY, using the chat model.", [
-                   ("--file FILE", "Read the candidates from FILE, one per line.")]),
+               "Order the candidates by relevance to QUERY. Uses the device's reranker if "
+               "one is installed, else a prompt to the chat model; stderr says which.", [
+                   ("--file FILE", "Read the candidates from FILE, one per line."),
+                   MODEL]),
     "duckeye": (["ttt duckeye REQUEST"],
                 "The device writes a duckeye command for your request, and ttt runs it "
                 "without a shell. Needs duckeye.", [
@@ -79,7 +81,7 @@ HELP = {
         MODEL, OUT]),
     "embed": (["ttt embed TEXT..."],
               "Text to an embedding vector. With several texts, one JSON line each.", [
-                  ("--file FILE", "Embed each line of FILE.")]),
+                  ("--file FILE", "Embed each line of FILE."), MODEL]),
     "say": (["ttt say TEXT"], "Text to speech on the device. Reads stdin when there is no "
                               "argument.", [
         ("--voice NAME", "Voice (default F1)."),

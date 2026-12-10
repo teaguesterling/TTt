@@ -27,6 +27,12 @@ OCR = "Qwen/Qwen3.6-35B-A3B-Turbo"
 TYPES = {CHAT: "Text Generation", CHAT2: "Text Generation", OCR: "Image-Text-to-Text",
          ASR: "ASR", TTS: "Text-to-Speech", EMB: "Text Embedding", IMG: "Text-to-Image"}
 CHAT_TYPES = ("Text Generation", "Image-Text-to-Text")
+INSTALLED = tuple(TYPES)  # what a FakeDevice has unless told otherwise
+# Other models a test can install.
+RERANK = "Qwen/Qwen3-Reranker-0.6B"
+TYPES.update({RERANK: "Text Reranking", "Qwen/Qwen3-Embedding-4b": "Text Embedding",
+              "nvidia/Parakeet-TDT-0.6B-V3": "ASR", "hexgrad/Kokoro-82M": "Text-to-Speech",
+              "google/gemma-4-26B-A4B-it": "Image-Text-to-Text"})
 
 
 class FakeDevice:
@@ -38,7 +44,7 @@ class FakeDevice:
         self.gone = gone  # the model is listed, then unloaded before the chat call
         self.locked, self.cut, self.delay = locked, cut, delay
         self.requests, self.chat_spans = [], []
-        self.installed = list(TYPES) if installed is None else list(installed)
+        self.installed = list(INSTALLED) if installed is None else list(installed)
         self.pending, self.starting = pending, {}  # model -> polls left
         self._srv = None
 
@@ -132,9 +138,16 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                                             for i in range(len(inp))],
                                    "usage": {"total_tokens": 3}})
         if path == "/v1/asr/recognize":
-            if ASR not in d.running:
+            if not any(TYPES.get(m) == "ASR" for m in d.running):
                 return self.send(503, {"error": "asr not loaded"})
             return self.send(200, {"channel": {"alternatives": [{"transcript": "spoken words"}]}})
+        if path == "/v1/rerank":
+            if body["model"] not in d.running:
+                return self.send(404, {"error": {"code": 404, "type": "model_not_found"}})
+            # Longer documents score higher, listed in input order.
+            return self.send(200, {"results": [
+                {"index": i, "relevance_score": len(doc) / 100.0}
+                for i, doc in enumerate(body["documents"])]})
         if path == "/v1/audio/speech":
             return self.send(200, b"RIFFfake", "audio/wav")
         if path == "/v1/images/generations":

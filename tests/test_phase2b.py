@@ -15,7 +15,7 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # `python3 -I` drops the script's directory
 import test_device as td  # noqa: E402
-from fakedevice import ASR, CHAT, CHAT2, EMB, IMG, OCR, TTS, FakeDevice  # noqa: E402
+from fakedevice import ASR, CHAT, CHAT2, EMB, IMG, OCR, RERANK, TTS, FakeDevice  # noqa: E402
 from test_device import Home, check, script  # noqa: E402
 
 
@@ -349,10 +349,57 @@ def d_code():
               and sent[0]["chat_template_kwargs"]["enable_thinking"] is think, (r, sent))
 
 
+def bodies(dev, path):
+    return [q["body"] for q in dev.requests if q["path"] == path]
+
+
+def e_media():
+    print("== E: media commands use the model this unit has ==")
+    h = Home()
+    files(h)
+    emb, asr, tts = "Qwen/Qwen3-Embedding-4b", "nvidia/Parakeet-TDT-0.6B-V3", "hexgrad/Kokoro-82M"
+    dev = FakeDevice(running=[CHAT], installed=[CHAT, emb, asr, tts]).start()
+    env = h.legacy(dev)
+    r = h.ttt("embed", "x", env=env)
+    check("`embed` uses the installed embedding model",
+          r[0] == 0 and [b["model"] for b in bodies(dev, "/v1/embeddings")] == [emb], r)
+    r = h.ttt("asr", "a.wav", env=env)
+    check("`asr` loads the installed speech model beside the chat model",
+          r[0] == 0 and "spoken words" in r[1] and asr in dev.running and CHAT in dev.running,
+          (r, dev.running))
+    r = h.ttt("say", "x", "--out", os.path.join(h.root, "s.wav"), env=env)
+    check("`say` uses the installed voice model",
+          r[0] == 0 and [b["model"] for b in bodies(dev, "/v1/audio/speech")] == [tts], r)
+    dev = FakeDevice(running=[GEMMA], installed=[GEMMA]).start()
+    r = h.ttt("ocr", "pic.png", env=h.legacy(dev))
+    check("`ocr` uses the installed vision model",
+          r[0] == 0 and [b["model"] for b in bodies(dev, "/v1/chat/completions")] == [GEMMA], r)
+
+
+def e_rerank():
+    print("== E: rerank uses a reranker when the unit has one, and says which ==")
+    h = Home()
+    dev = FakeDevice(running=[CHAT], installed=[CHAT, RERANK], reply="2,1").start()
+    r = h.ttt("rerank", "q", "short", "a much longer candidate", env=h.legacy(dev))
+    sent = bodies(dev, "/v1/rerank")
+    check("with a reranker installed it calls the rerank endpoint and orders by score",
+          r[0] == 0 and r[1].startswith("1. a much longer candidate")
+          and sent and sent[0]["model"] == RERANK and sent[0]["query"] == "q"
+          and not bodies(dev, "/v1/chat/completions"), (r, sent))
+    check("…loading it beside the chat model, and saying so",
+          CHAT in dev.running and RERANK in dev.running and RERANK in r[2], (r, dev.running))
+    dev = FakeDevice(running=[CHAT], installed=[CHAT], reply="2,1").start()
+    r = h.ttt("rerank", "q", "x", "y", env=h.legacy(dev))
+    check("without one it prompts the chat model, and says so",
+          r[0] == 0 and r[1].startswith("1. y") and "no reranker" in r[2]
+          and CHAT in r[2] and not bodies(dev, "/v1/rerank"), r)
+
+
 GROUPS = {f.__name__: f for f in (a_pending, a_ocr_default, a_not_installed, a_api, a_host_mgmt,
                                   a_dialog,
                                   a_unreachable, b_aliases, b_load, c_image,
-                                  d_do, d_librarian, d_code)}
+                                  d_do, d_librarian, d_code,
+                                  e_media, e_rerank)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
