@@ -28,8 +28,10 @@ The whole sequence is in
 ## `woollamad.service` — the router
 
 Runs [`../bin/woollamad-run.sh`](../bin/woollamad-run.sh), which fetches the
-device bearer token (explicit `TIINY_API_KEY`, else pcsvr's `auth_data`) and
-**refuses to start on a 401**. That check exists because the failure it prevents
+device bearer token (explicit `TIINY_API_KEY`, else the same lookup `ttt` uses:
+the vendor `tiiny` CLI, then pcsvr's `auth_data`), checks it against that
+device's own address, and **refuses to start on a 401**. The unit sets a `PATH`
+with `~/.local/bin`; if `tiiny` is elsewhere, add that directory. That check exists because the failure it prevents
 is misleading: without a key woollamad starts happily and listens, then 400s
 every request while its residency query 401s — and the fail-open warning then
 tells you to fix a `models` list that is perfectly correct.

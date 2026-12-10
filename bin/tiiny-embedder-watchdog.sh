@@ -83,10 +83,10 @@ if [ -n "$TIINY_TOKEN_FILE" ] && [ -r "$TIINY_TOKEN_FILE" ]; then
   TIINY_TOKEN="$(tr -d '\r\n' <"$TIINY_TOKEN_FILE")"
 fi
 
-# curl helper that never leaks the token into logs
+# curl helper that never leaks the token into logs or the process list
 _curl() {
   if [ -n "$TIINY_TOKEN" ]; then
-    curl -s -H "Authorization: Bearer $TIINY_TOKEN" "$@"
+    curl -s -H @<(printf 'Authorization: Bearer %s\n' "$TIINY_TOKEN") "$@"
   else
     curl -s "$@"
   fi

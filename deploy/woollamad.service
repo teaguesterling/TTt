@@ -3,14 +3,16 @@ Description=woollama router (woollamad) — fronts the Tiiny device on :47600
 Documentation=https://github.com/teaguesterling/TTt/blob/main/docs/architecture.md
 After=network-online.target tiiny-pcsvr.service
 Wants=network-online.target
-# pcsvr owns auth_data/, which the wrapper reads the device key from
-After=tiiny-pcsvr.service
+# The wrapper asks the vendor `tiiny` CLI for the key when it has a config, and
+# reads pcsvr's auth_data/ only when it has none: so after pcsvr, where present.
 StartLimitIntervalSec=300
 StartLimitBurst=5
 
 [Service]
 Type=simple
 Environment=WOOLLAMA_ADDRESS=127.0.0.1:47600
+# `tiiny` must be found here; add its directory if you installed it elsewhere.
+Environment=PATH=%h/.local/bin:%h/.local/tiiny/bin:%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=%h/tiiny-tools/bin/woollamad-run.sh
 Restart=on-failure
 RestartSec=5

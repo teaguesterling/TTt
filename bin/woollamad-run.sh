@@ -9,25 +9,28 @@
 # So the key is fetched here rather than being left to whoever starts it.
 #
 # Precedence matches the rest of TTt: an explicit TIINY_API_KEY wins, then
-# whatever tiinylib.py resolves (TTT_DEVICE, the vendor CLI, pcsvr). Nothing is
-# written to disk.
+# whatever tiinylib.py resolves (TTT_DEVICE, the vendor CLI, pcsvr). The address
+# comes from the same lookup, so the key is checked against its own device.
+# Nothing is written to disk.
 set -euo pipefail
 
 HERE="$(dirname "$(readlink -f "$0")")"
-if [ -z "${TIINY_API_KEY:-}" ]; then
-  TIINY_API_KEY="$(python3 "$HERE/tiinylib.py" key)" || {
-    echo "woollamad-run: no device key. Set TIINY_API_KEY or TTT_DEVICE." >&2
-    exit 1
-  }
+if [ -n "${TIINY_API_KEY:-}" ]; then
+  export TIINY_AUTH_KEY="$TIINY_API_KEY" TTT_KEY_SOURCE=TIINY_API_KEY
 fi
-export TIINY_API_KEY
+e="$(python3 "$HERE/tiinylib.py" shell-env)" || {
+  echo "woollamad-run: no device key. Set TIINY_API_KEY or TTT_DEVICE." >&2
+  exit 1
+}
+eval "$e"
+export TIINY_API_KEY="$TL_KEY"
 
 # Fail loudly if the key does not actually work, rather than starting a daemon
 # that will answer every request with a 400. One cheap call against the
 # management API the pool uses.
-MGMT="${TIINY_MGMT:-http://p8800.api.tiiny/api/v1}"
+MGMT="$TL_MGMT"
 code="$(curl -sSL -o /dev/null -w '%{http_code}' -m 10 \
-        -H "Authorization: Bearer $TIINY_API_KEY" "$MGMT/models/running" 2>/dev/null || true)"
+        -H @<(printf 'Authorization: Bearer %s\n' "$TIINY_API_KEY") "$MGMT/models/running" 2>/dev/null || true)"
 case "$code" in
   200) : ;;
   401) echo "woollamad-run: device rejected the key (401). Refusing to start." >&2; exit 1 ;;

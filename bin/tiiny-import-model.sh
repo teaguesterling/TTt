@@ -24,7 +24,7 @@
 #   --inspect-only      inspect and print support, then exit (no download)
 #   --launch            launch (load onto NPU) after a successful import
 #   --test "PROMPT"     after --launch, run one chat completion with PROMPT
-#   --host IP           device IP (default: auto from pcsvr hosts file)
+#   --host IP           device IP (default: the device `ttt` would use)
 #
 # Env: TIINY_KEY overrides the auth key; TIINY_MAXTOK sets test max_tokens (default 2000).
 set -uo pipefail
@@ -54,28 +54,26 @@ done
 
 # ---- device + auth ----------------------------------------------------------
 HERE="$(dirname "$(readlink -f "$0")")"
-AUTH_DIR="$HOME/.local/share/tiiny-pcsvr/auth_data"
-# Management API. Default is the NAME p8800.api.tiiny on :80 — the device's own
-# nginx maps that vhost to its internal 8800, so it rides the bridge host's Caddy proxy.
-# A literal <ip>:8800 does NOT: the bridge proxies :80 only.
-# --host / HOST_OVERRIDE still forces a direct connection (off-LAN, the bridge host down).
-if [ -n "${HOST_OVERRIDE:-}" ]; then
-  IP="$HOST_OVERRIDE"; MGMT="http://$IP:8800/api/v1"
-else
-  IP="p8800.api.tiiny"; MGMT="${TIINY_MGMT:-http://p8800.api.tiiny/api/v1}"
+# Address and key come from one lookup, the one `ttt` uses. --host forces a
+# direct connection to :8800 (like TIINY_IP); it cannot be combined with a
+# selected device, whose key belongs to that device's address.
+# Key: TIINY_AUTH_KEY (portable) > TIINY_KEY (legacy) > tiinylib.py's lookup.
+if [ -n "$HOST_OVERRIDE" ]; then
+  if [ -n "${TTT_DEVICE:-}${TTT_SELECT_CONFIG:-}" ]; then
+    echo "tiiny-import-model: --host and a selected device (TTT_DEVICE) conflict; use one." >&2
+    exit 2
+  fi
+  export TIINY_IP="$HOST_OVERRIDE"
 fi
-
-# A selected device (TTT_DEVICE) supplies address and key together. Otherwise the
-# key: TIINY_AUTH_KEY (portable) > TIINY_KEY (legacy) > tiinylib.py's lookup.
-if [ -n "${TTT_DEVICE:-}${TTT_SELECT_CONFIG:-}" ] && [ -z "${HOST_OVERRIDE:-}" ]; then
-  e="$(python3 "$HERE/tiinylib.py" shell-env)" || exit 1
-  eval "$e"
-  IP="$TL_HOST"; MGMT="$TL_MGMT"; KEY="$TL_KEY"
-else
-  KEY="${TIINY_AUTH_KEY:-${TIINY_KEY:-}}"
-  [ -n "$KEY" ] || KEY="$(python3 "$HERE/tiinylib.py" key)" || exit 1
+if [ -z "${TTT_DEVICE:-}${TTT_SELECT_CONFIG:-}" ] && [ -z "${TIINY_AUTH_KEY:-}" ] && [ -n "${TIINY_KEY:-}" ]; then
+  export TIINY_AUTH_KEY="$TIINY_KEY" TTT_KEY_SOURCE=TIINY_KEY
 fi
-AUTH=(-H "Authorization: Bearer $KEY")
+e="$(python3 "$HERE/tiinylib.py" shell-env)" || exit 1
+eval "$e"
+URL_BASE="$TL_BASE"; MGMT="$TL_MGMT"; KEY="$TL_KEY"
+[ -z "$HOST_OVERRIDE" ] || MGMT="http://$HOST_OVERRIDE:8800/api/v1"
+# `-H @<(bearer)`: the key stays out of curl's argv, which `ps` shows.
+bearer() { printf 'Authorization: Bearer %s\n' "$KEY"; }
 say(){ printf '%s\n' "$*" >&2; }
 
 # ---- build the JSON body (reused by inspect + import) -----------------------
@@ -95,7 +93,7 @@ PY
 
 # ---- inspect ----------------------------------------------------------------
 say "==> inspecting $HF_URL"
-INSP=$(timeout 90 curl -s -X POST "$MGMT/models/import/inspect" "${AUTH[@]}" \
+INSP=$(timeout 90 curl -s -X POST "$MGMT/models/import/inspect" -H @<(bearer) \
   -H 'Content-Type: application/json' -d "$(body inspect)")
 echo "$INSP" | python3 -c "
 import json,sys
@@ -123,7 +121,7 @@ while :; do
   attempt=$((attempt+1))
   say "==> import attempt $attempt/$RETRIES  (name='$NAME', reasoning=$REASONING)"
   : > "$LOG"
-  curl -sN -X POST "$MGMT/models/import" "${AUTH[@]}" \
+  curl -sN -X POST "$MGMT/models/import" -H @<(bearer) \
     -H 'Content-Type: application/json' -d "$(body import)" >> "$LOG" 2>&1 &
   cpid=$!
   # stream the log until a terminal event
@@ -158,7 +156,7 @@ done
 rm -f "$LOG"
 
 # ---- resolve the actual imported id (re-import may add a -N suffix) ---------
-MID=$(timeout 10 curl -s "${AUTH[@]}" "$MGMT/models/" | python3 -c "
+MID=$(timeout 10 curl -s -H @<(bearer) "$MGMT/models/" | python3 -c "
 import json,sys
 d=json.load(sys.stdin); ms=d if isinstance(d,list) else d.get('models',d.get('data',[]))
 cands=[m['model_id'] for m in ms if isinstance(m,dict) and '$NAME'.split('/')[-1] in m.get('model_id','')]
@@ -169,9 +167,9 @@ say "==> imported model_id: $MID"
 # ---- launch (load onto NPU) -------------------------------------------------
 ENC=$(python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$MID")
 say "==> launching $MID"
-timeout 30 curl -s -X POST "$MGMT/models/$ENC/launch" "${AUTH[@]}" -H 'Content-Type: application/json' -d '{}' >/dev/null
+timeout 30 curl -s -X POST "$MGMT/models/$ENC/launch" -H @<(bearer) -H 'Content-Type: application/json' -d '{}' >/dev/null
 for _ in $(seq 1 120); do
-  serving=$(timeout 6 curl -s "${AUTH[@]}" "http://$IP/v1/models" | python3 -c "import json,sys;print(any('$MID'==m.get('id') for m in json.load(sys.stdin).get('data',[])))" 2>/dev/null)
+  serving=$(timeout 6 curl -s -H @<(bearer) "$URL_BASE/v1/models" |python3 -c "import json,sys;print(any('$MID'==m.get('id') for m in json.load(sys.stdin).get('data',[])))" 2>/dev/null)
   [ "$serving" = "True" ] && { say "==> serving."; break; }
   sleep 3
 done
@@ -179,7 +177,7 @@ done
 # ---- optional test (generous max_tokens — Qwen3.5 thinks a lot) -------------
 [ -n "$TEST_PROMPT" ] || { echo "$MID"; exit 0; }
 say "==> test: $TEST_PROMPT"
-timeout 180 curl -s -X POST "http://$IP/v1/chat/completions" "${AUTH[@]}" -H 'Content-Type: application/json' \
+timeout 180 curl -s -X POST "$URL_BASE/v1/chat/completions" -H @<(bearer) -H 'Content-Type: application/json' \
   -d "$(python3 -c "import json,sys;print(json.dumps({'model':sys.argv[1],'messages':[{'role':'user','content':sys.argv[2]}],'max_tokens':int('${TIINY_MAXTOK:-2000}'),'temperature':0.3}))" "$MID" "$TEST_PROMPT")" \
   | python3 -c "
 import json,sys

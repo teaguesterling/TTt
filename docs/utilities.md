@@ -167,10 +167,10 @@ summary → speech — as five pipes and nothing else.
 **`logs` finds its own route.** The log API answers only on the device's own
 `:8800` and 404s through the gateway, unlike the rest of the model API — so
 `ttt logs` probes for a direct route instead of asking you for one: it tries
-`TIINY_LOGS_BASE`, then `TIINY_IP`, then the address the vendor CLI recorded in
-`~/.tiiny/config.json` (`tiiny scan` refreshes it), then the proxy, then the
-fixed USB `/30`, and uses the first that actually answers.
-Set `TIINY_IP` or `TIINY_LOGS_BASE` to skip the probing. If none answer it says
+`TIINY_LOGS_BASE`, then the `:8800` of the device it resolved (`TIINY_IP`, or
+the address in the vendor CLI's config), then the proxy, and uses the first that
+actually answers. It tries no fixed address, because the request carries your
+key; for the USB link, set `TIINY_LOGS_BASE`. If none answer it says
 so rather than returning an empty log, which is the failure this whole command
 exists to avoid.
 
@@ -388,7 +388,8 @@ downloading tens of GB — see [`model-import-api.md`](model-import-api.md).
 Check the repo's `config.json` `num_hidden_layers` / `hidden_size` against the
 toolkit's golden values first.
 
-`--host <addr>` forces a direct connection instead of the bridge.
+It uses the same device and key as `ttt`. `--host <addr>` forces a direct
+connection instead; it cannot be combined with a selected device.
 
 ## `tiiny-unlock.sh` — unlock `/data` after a reboot
 
@@ -401,8 +402,8 @@ no decryption password.
 **`ttt unlock` is the portable path** and does the same thing: `/api/v1/connect`
 reports `data_state` without a token, and the unlock itself needs only the auth
 key, so neither requires the serial or pcsvr's `auth_data`. This script stays
-for hosts where pcsvr holds the key and for scripting the unlock without the
-CLI; it reads `TIINY_AUTH_KEY` first and falls back to `auth_data`.
+for scripting the unlock without the CLI; it picks the device and key the same
+way `ttt` does.
 
 Both wait for the **model API to answer**, not just for the flag to flip:
 `data_state` reports `unlocked` before the backend finishes starting, and a
