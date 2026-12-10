@@ -88,7 +88,7 @@ async def ask(question, path, quiet):
                                        "cwd": path,
                                        # quiet the MCP subprocess so its banner/INFO
                                        # logs don't pollute the companion's output
-                                       "env": {"PWD": path,
+                                       "env": {"PWD": path, "PYTHONSAFEPATH": "1",
                                                "FASTMCP_SHOW_SERVER_BANNER": "false",
                                                "FASTMCP_LOG_LEVEL": "ERROR"}}}}
     def log(m):

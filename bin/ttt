@@ -36,6 +36,20 @@ elif [ -x "$HERE/../.venv/bin/python" ]; then
 else
   PY="$(command -v python3)"
 fi
+# Nothing runs from the directory you are in. `python -c` and `python -` would
+# import from it first, and what ttt runs gets the device key. PYTHONSAFEPATH
+# stops that from Python 3.11; an older one ignores it, so it is refused.
+export PYTHONSAFEPATH=1
+if [ -n "${PYTHONPATH:-}" ]; then  # an empty or relative entry means that directory too
+  IFS=: read -r -a _entries <<<"$PYTHONPATH"
+  PYTHONPATH=""
+  for _e in ${_entries[@]+"${_entries[@]}"}; do
+    case "$_e" in /*) PYTHONPATH="${PYTHONPATH:+$PYTHONPATH:}$_e";; esac
+  done
+  export PYTHONPATH
+fi
+"$PY" -c 'import sys; sys.exit(sys.version_info < (3, 11))' ||
+  { echo "ttt: needs Python 3.11 or newer; $PY is older" >&2; exit 3; }
 # Optional config: ~/.config/ttt/config — plain KEY=VALUE lines (no shell exec),
 # defining per-operation defaults like TTT_OCR_ENGINE / TTT_OCR_MODEL. A value
 # already present in the environment WINS (so an exported env var or a --flag
@@ -196,14 +210,16 @@ PYEOF
 # "none found", so the caller can tell you which.
 librarian_py() {
   local c
+  # Older than 3.11 ignores PYTHONSAFEPATH, so it is turned away before an import.
+  local probe='import sys; sys.version_info >= (3, 11) or sys.exit(1); import duckdb'
   if [ -n "${TIIBRARIAN_PY:-}" ]; then
-    "$TIIBRARIAN_PY" -c 'import duckdb' >/dev/null 2>&1 || return 2
+    "$TIIBRARIAN_PY" -c "$probe" >/dev/null 2>&1 || return 2
     printf '%s' "$TIIBRARIAN_PY"; return 0
   fi
   for c in "$PY" "$HOME/.local/share/venv/bin/python" python3; do
     [ -n "$c" ] || continue
     command -v "$c" >/dev/null 2>&1 || [ -x "$c" ] || continue
-    if "$c" -c 'import duckdb' >/dev/null 2>&1; then printf '%s' "$c"; return 0; fi
+    if "$c" -c "$probe" >/dev/null 2>&1; then printf '%s' "$c"; return 0; fi
   done
   return 1
 }
@@ -378,7 +394,7 @@ case "$cmd" in
     if [ "$LIBRARIAN" = 1 ]; then
       LPY="$(librarian_py)" || {
         case $? in
-          2) echo "ttt ask --librarian: TIIBRARIAN_PY=$TIIBRARIAN_PY cannot import duckdb" >&2;;
+          2) echo "ttt ask --librarian: TIIBRARIAN_PY=$TIIBRARIAN_PY cannot import duckdb on Python 3.11+" >&2;;
           *) echo "ttt ask --librarian: needs duckdb — pip install duckdb, or set TIIBRARIAN_PY" >&2;;
         esac
         exit 3; }
