@@ -7,8 +7,9 @@ Which device, in order:
    meaning ~/.local/tiiny/<name>.json.
 2. `--device <name>` / TTT_DEVICE: a [[device]] in ttt/devices.toml under
    $XDG_CONFIG_HOME (default: .config in $HOME), else ~/.local/tiiny/<name>.json.
-3. Neither: the vendor CLI's default ~/.local/tiiny/config.json, with the
-   address from TIINY_IP, else the *.tiiny bridge, else that file.
+3. Neither: the vendor CLI's default ~/.local/tiiny/config.json, for the key AND
+   the address. An explicit TIINY_IP or TIINY_HOST overrides the address; the
+   *.tiiny bridge is only used when that file has none.
 
 A selected device supplies the address and the key together. The key comes from
 `tiiny --config <file> auth key`; TIINY_AUTH_KEY overrides it. Two candidates
@@ -18,7 +19,9 @@ Every failure is a DeviceError whose message names the cause: a rejected key (an
 for which device), a locked /data, an unreachable device. Inference requests to
 one device take turns through a lock file; the device serves one at a time.
 
-Shell callers:  tiinylib.py shell-env | key | vendor-config | require-model WHO
+Shell callers:  tiinylib.py shell-env | key | require-model WHO
+                tiinylib.py tiiny ARGS…    the vendor CLI, for a selected device
+                tiinylib.py manage ARGS…   the same, for ttt status/models/load…
 """
 import contextlib
 import dataclasses
@@ -29,6 +32,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -94,6 +98,29 @@ def _vendor_address(path):
     return _read_json(path).get("deviceAddress") or ""
 
 
+def tiiny_bin():
+    """The vendor CLI: on PATH, else where its installer puts it (a bare shell)."""
+    found = shutil.which("tiiny")
+    if found:
+        return found
+    local = _expand("~/.local/tiiny/bin/tiiny")
+    return local if os.access(local, os.X_OK) else ""
+
+
+def url_host(addr):
+    """`addr` as it goes in a URL: a bare IPv6 address needs brackets, a zone %25."""
+    if addr.count(":") > 1 and not addr.startswith("["):
+        addr = "[%s]" % addr
+    return re.sub(r"%(?!25)", "%25", addr)
+
+
+def host_only(addr):
+    """`addr` without its port or brackets."""
+    if addr.startswith("["):
+        return addr[1:].split("]")[0]
+    return addr if addr.count(":") > 1 else addr.split(":")[0]
+
+
 def _env_key():
     key = os.environ.get("TIINY_AUTH_KEY")
     return (key, os.environ.get("TTT_KEY_SOURCE") or "TIINY_AUTH_KEY") if key else None
@@ -105,12 +132,14 @@ def _vendor_key(path):
         return _env_key()
     argv = ["tiiny", "--config", path, "auth", "key"]
     shown = "`%s`" % " ".join(map(shlex.quote, argv))
-    try:
-        r = subprocess.run(argv, capture_output=True, text=True, errors="replace",
-                           stdin=subprocess.DEVNULL, timeout=30)
-    except FileNotFoundError:
+    binary = tiiny_bin()
+    if not binary:
         raise DeviceError("cannot get the device key: the vendor `tiiny` CLI is not on PATH "
-                          "(wanted %s). Or set TIINY_AUTH_KEY." % shown, "config") from None
+                          "or in ~/.local/tiiny/bin (wanted %s). Or set TIINY_AUTH_KEY."
+                          % shown, "config")
+    try:
+        r = subprocess.run([binary] + argv[1:], capture_output=True, text=True, errors="replace",
+                           stdin=subprocess.DEVNULL, timeout=30)
     except (OSError, subprocess.SubprocessError) as e:
         raise DeviceError("cannot get the device key: %s did not finish (%s)"
                           % (shown, type(e).__name__), "config") from None
@@ -169,7 +198,7 @@ class Device:
 
     @property
     def base(self):
-        return "http://" + self.addr
+        return "http://" + url_host(self.addr)
 
     @property
     def mgmt(self):
@@ -193,11 +222,8 @@ class Device:
     @property
     def direct_8800(self):
         """The model service's own port, for the routes the gateway cuts or 404s."""
-        if self.direct:
-            host = self.addr.rsplit(":", 1)[0] if ":" in self.addr else self.addr
-        else:
-            host = _vendor_address(_expand(VENDOR_DEFAULT))
-        return "http://%s:8800" % host if host else ""
+        host = host_only(self.addr) if self.direct else _vendor_address(_expand(VENDOR_DEFAULT))
+        return "http://%s:8800" % url_host(host) if host else ""
 
     # --- requests -------------------------------------------------------------
     def _unreachable(self, url, e):
@@ -237,6 +263,8 @@ class Device:
             data = json.dumps(data).encode()
             h["Content-Type"] = "application/json"
         h.update(headers or {})
+        if "%" in self.addr and "Host" not in h:  # a zone is ours, not the server's
+            h["Host"] = re.sub(r"%[^\]]*", "", url_host(self.addr))
         req = urllib.request.Request(url, data=data, headers=h,
                                      method=method or ("GET" if data is None else "POST"))
         try:
@@ -544,15 +572,15 @@ def _named(name):
 
 def _resolves(host):
     try:
-        socket.getaddrinfo(host.rsplit(":", 1)[0] if ":" in host else host, None)
+        socket.getaddrinfo(host_only(host), None)
         return True
     except (OSError, UnicodeError):
         return False
 
 
 def _ambiguous(names):
-    return DeviceError("more than one device and none selected. Set TTT_DEVICE=<name> "
-                       "(or --device <name>). Devices: %s" % ", ".join(names), "config")
+    return DeviceError("more than one device and none selected. Pass --config <name> (-C), "
+                       "or set TTT_DEVICE=<name>. Devices: %s" % ", ".join(names), "config")
 
 
 def _single_key():
@@ -596,19 +624,58 @@ def resolve(warn=False):
     ip = os.environ.get("TIINY_IP")
     if ip:
         return Device(ip, key, source)
-    host = os.environ.get("TIINY_HOST") or "api.tiiny"
-    if _resolves(host):
-        return Device(host, key, source, direct=False)
-    # A name that does not resolve is useless whatever set it, so fall back to
-    # the vendor CLI's address -- and say so when overriding something explicit.
     path = _expand(VENDOR_DEFAULT)
     addr = _vendor_address(path)
-    if addr:
-        if warn and os.environ.get("TIINY_HOST"):
+    host = os.environ.get("TIINY_HOST")
+    if host:
+        if _resolves(host):
+            return Device(host, key, source, direct=False)
+        if not addr:
+            return Device(host, key, source, direct=False)
+        # Say so: silently ignoring a typo'd TIINY_HOST would be worse than failing.
+        if warn:
             print("ttt: TIINY_HOST=%s does not resolve; using %s from %s"
                   % (host, addr, path), file=sys.stderr)
+    # The address from the same file as the key, so they name the same unit.
+    if addr:
         return Device(addr, key, source)
-    return Device(host, key, source, direct=False)
+    return Device("api.tiiny", key, source, direct=False)
+
+
+def vendor_flags():
+    """Global flags that point the vendor CLI at the unit `ttt` would talk to."""
+    path = selected_vendor_config()
+    name = os.environ.get("TTT_DEVICE")
+    flags = []
+    if not path:
+        if os.path.exists(_expand(VENDOR_DEFAULT)):
+            path = _expand(VENDOR_DEFAULT)
+        else:
+            units = _vendor_units()
+            if len(known_devices()) > 1:
+                raise _ambiguous(known_devices())
+            if units:
+                path = _expand("%s/%s.json" % (VENDOR_DIR, units[0]))
+    if path:
+        flags += ["--config", path]
+    entry = {} if os.environ.get("TTT_SELECT_CONFIG") else _registry().get(name, {})
+    addr = entry.get("ip") or entry.get("address")
+    if not (name or os.environ.get("TTT_SELECT_CONFIG")):
+        addr = os.environ.get("TIINY_IP")
+    if addr:
+        flags += ["--device-address", addr]
+    return flags
+
+
+def exec_vendor(flags, args):
+    binary = tiiny_bin()
+    if not binary:
+        print("ttt: this needs the vendor `tiiny` CLI: not on PATH or in ~/.local/tiiny/bin.\n"
+              "     Install it from the vendor, then `tiiny scan && tiiny login`.",
+              file=sys.stderr)
+        sys.exit(3)
+    sys.stdout.flush()
+    os.execv(binary, [binary] + flags + args)
 
 
 def _cli(argv):
@@ -616,8 +683,11 @@ def _cli(argv):
     if what == "require-model":
         who = argv[1] if len(argv) > 1 else "ask"
         print(run(who, lambda: resolve().require_chat_model()))
-    elif what == "vendor-config":
-        print(selected_vendor_config())
+    elif what == "tiiny":  # `ttt tiiny …`: only a selection adds --config
+        path = selected_vendor_config()
+        exec_vendor(["--config", path] if path else [], argv[1:])
+    elif what == "manage":
+        exec_vendor(vendor_flags(), argv[1:])
     elif what == "key":
         print(resolve().key)
     elif what == "shell-env":
@@ -629,7 +699,7 @@ def _cli(argv):
                      ("AUTH_BASE", d.auth_base)):
             print("TL_%s=%s" % (k, shlex.quote(v)))
     else:
-        print("usage: tiinylib.py shell-env | key | vendor-config | require-model WHO",
+        print("usage: tiinylib.py shell-env | key | require-model WHO | tiiny … | manage …",
               file=sys.stderr)
         return 2
     return 0

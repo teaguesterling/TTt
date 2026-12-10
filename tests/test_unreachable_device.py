@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`ttt status` when the device cannot be reached — the first thing a new user hits.
+"""`ttt doctor` when the device cannot be reached — the first thing a new user hits.
 
     python3 tests/test_unreachable_device.py
 
@@ -16,10 +16,10 @@ Two things it pins, both found 2026-10-05:
    already printed `?` — and the `|| printf '?'` fired as well. The caller
    interpolates that into a sentence, so the status output broke across two
    lines and the second was a bare `? — run 'ttt unlock'` with no context.
-2. `ttt status` exited 0 while printing UNREACHABLE, so nothing scripted could
-   tell success from a device that is simply not there. `ttt doctor` already
-   gets this right ("at least one check failed"), which is what made the
-   inconsistency visible.
+2. An unreachable device must exit non-zero, so a script can tell success from
+   a device that is simply not there.
+
+(`ttt status` is the vendor CLI now; these live on in `ttt doctor`.)
 """
 import os
 import shlex
@@ -44,7 +44,8 @@ env.update({
     "TIINY_MGMT": "http://no-bridge.invalid/api/v1",
     "TIINY_AUTH_KEY": "dummy-not-a-real-token",
 })
-env.pop("TIINY_IP", None)
+for k in ("TIINY_IP", "TTT_DEVICE", "XDG_CONFIG_HOME"):
+    env.pop(k, None)
 
 # `ttt` also probes the local woollama router with curl. A test must not touch
 # that port on the machine running it, so a stub curl fails those URLs (as curl
@@ -56,7 +57,7 @@ with open(stub, "w") as f:
 os.chmod(stub, 0o755)
 env["PATH"] = home.name + os.pathsep + env["PATH"]
 
-p = subprocess.run([TTT, "status"], capture_output=True, text=True, env=env, timeout=180)
+p = subprocess.run([TTT, "doctor"], capture_output=True, text=True, env=env, timeout=180)
 out = p.stdout
 print(out, end="")
 print("--- exit %d ---\n" % p.returncode)
@@ -64,7 +65,9 @@ print("--- exit %d ---\n" % p.returncode)
 fails = 0
 
 # 1. every line of the report is a report line, not the tail of a broken one.
-stray = [ln for ln in out.splitlines() if ln and not ln.startswith((" ", "device ", "woollama"))]
+LABELS = ("name ", "reachable ", "/data ", "management API", "NPU", "models loaded", "woollama")
+stray = [ln for ln in out.splitlines() if ln and not ln.startswith(LABELS)
+         and ln != "see above: at least one check failed."]
 if stray:
     print("FAIL: output has line(s) that are not part of the report: %r" % stray)
     print("      (device_state leaking a newline splits its caller's sentence)")
@@ -80,11 +83,11 @@ else:
     print("ok: unknown lock state reported once")
 
 # 3. an unreachable device is a failure, not a success.
-if "UNREACHABLE" in out and p.returncode == 0:
-    print("FAIL: printed UNREACHABLE but exited 0 — a caller cannot detect this")
+if "no response" not in out:
+    print("FAIL: expected 'no response' against an unresolvable host; got:\n%s" % out)
     fails += 1
-elif "UNREACHABLE" not in out:
-    print("FAIL: expected UNREACHABLE against an unresolvable host; got:\n%s" % out)
+elif p.returncode == 0:
+    print("FAIL: the device did not answer but the exit code is 0")
     fails += 1
 else:
     print("ok: unreachable device exits non-zero (%d)" % p.returncode)

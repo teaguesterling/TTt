@@ -57,7 +57,8 @@ class Home:
                '#!/bin/sh\nfor a in "$@"; do case "$a" in *127.0.0.1:47600*) exit 7;; esac; done\n'
                'exec %s "$@"\n' % shlex.quote(shutil.which("curl")))
         # The real vendor CLI would reach a real device. `auth key` prints the
-        # file's "stubKey"; anything else records its argv.
+        # file's "stubKey"; anything else records its argv and exits with the
+        # number in $HOME/tiiny.exit, if there is one.
         self.tiiny_log = os.path.join(self.root, "tiiny.argv")
         script(os.path.join(self.bin, "tiiny"),
                '#!/bin/sh\n'
@@ -66,7 +67,10 @@ class Home:
                '  [ -n "$k" ] || { echo "not logged in" >&2; exit 1; }\n'
                '  echo "Provider: tiiny"; echo "API Credentials: $k"; exit 0\n'
                'fi\n'
-               'printf "%%s\\n" "$@" > %s\necho stub-tiiny\n' % shlex.quote(self.tiiny_log))
+               'printf "%%s\\n" "$@" > %s\necho stub-tiiny\n'
+               'if [ -f %s ]; then exit $(cat %s); fi\n'
+               % tuple(map(shlex.quote, (self.tiiny_log, self.root + "/tiiny.exit",
+                                         self.root + "/tiiny.exit"))))
         # 2 s of silence as raw PCM16, whatever the input.
         script(os.path.join(self.bin, "ffmpeg"), "#!/bin/sh\nhead -c 64000 /dev/zero\n")
         guard = os.path.join(self.root, "guard")
@@ -95,6 +99,13 @@ class Home:
     def unit(self, name, dev, key=None):
         """A vendor per-device config, as `~/.local/tiiny/<name>.json`."""
         return self.vendor(".local/tiiny/%s.json" % name, dev.addr, key or dev.key)
+
+    def vendor_argv(self):
+        """What the stub vendor CLI was last run with."""
+        if not os.path.exists(self.tiiny_log):
+            return []
+        with open(self.tiiny_log) as f:
+            return f.read().split()
 
     def env(self, **extra):
         env = {k: v for k, v in os.environ.items()
@@ -145,14 +156,15 @@ def selection():
           and all(q["auth"] == "Bearer fake-key-b" for q in b.requests if q["auth"]), r)
     r = h.ttt("ask", "hi", "--device", "unit-a", env=h.env(TTT_DEVICE="unit-b"))
     check("--device wins over TTT_DEVICE", r[0] == 0 and "from unit a" in r[1], r)
-    r = h.ttt("models", env=h.env(TTT_DEVICE="unit-b"))
+    r = h.ttt("api", "/models/running", env=h.env(TTT_DEVICE="unit-b"))
     check("B2: the management API is on the same address, port 80 style",
           r[0] == 0 and CHAT2 in r[1], r)
-    r = h.ttt("models", env=h.env(TTT_DEVICE="unit-a", TIINY_AUTH_KEY="some-other-key"))
+    r = h.ttt("api", "/models/running",
+              env=h.env(TTT_DEVICE="unit-a", TIINY_AUTH_KEY="some-other-key"))
     check("TIINY_AUTH_KEY overrides the vendor key, and the 401 says that is where it came from",
           r[0] != 0 and "401" in r[2] and "TIINY_AUTH_KEY" in r[2]
           and "some-other-key" not in r[1] + r[2], r)
-    r = h.ttt("models", env=h.env(TIINY_IP=a.addr, TIINY_AUTH_KEY=a.key))
+    r = h.ttt("api", "/models/running", env=h.env(TIINY_IP=a.addr, TIINY_AUTH_KEY=a.key))
     check("B1/C11: TIINY_IP reaches the management API without a forced :8800",
           r[0] == 0 and CHAT in r[1], r)
 
@@ -161,6 +173,25 @@ def selection():
     check("B4/C14: two units and no setting stops, naming both",
           r[0] != 0 and "unit-a" in r[2] and "unit-b" in r[2] and "TTT_DEVICE" in r[2]
           and len(a.requests) + len(b.requests) == before, r)
+    r = h.ttt("ask", "hi", env=h.env())
+    check("the message offers --config/-C first, then TTT_DEVICE",
+          -1 < r[2].find("--config") < r[2].find("TTT_DEVICE") and "-C" in r[2], r)
+
+    # The *.tiiny bridge resolves, and it leads to the OTHER unit.
+    h5 = Home()
+    h5.vendor(".local/tiiny/config.json", b.addr, b.key)
+    with open(os.path.join(h5.guard, "sitecustomize.py"), "a") as f:
+        f.write("_g = socket.getaddrinfo\n"
+                "def gai(host, port, *a, **k):\n"
+                "    if str(host).endswith('api.tiiny'):\n"
+                "        host, port = '127.0.0.1', %s\n"
+                "    return _g(host, port, *a, **k)\n"
+                "socket.getaddrinfo = gai\n" % a.addr.split(":")[1])
+    n = len(a.requests)
+    r = h5.ttt("ask", "hi", env=h5.env(TIINY_HOST=None, TIINY_MGMT=None, TIINY_AUTH_HOST=None))
+    check("with no setting, the address comes from the same file as the key, not the bridge",
+          r[0] == 0 and "from unit b" in r[1] and len(a.requests) == n, r)
+
     r = h.ttt("ask", "hi", env=h.env(TTT_DEVICE="unit-z"))
     check("an unknown device name lists the known ones",
           r[0] != 0 and "unit-z" in r[2] and "unit-a" in r[2] and "unit-b" in r[2], r)
@@ -169,7 +200,7 @@ def selection():
     for serial in ("SERIAL-ONE", "SERIAL-TWO"):
         h2.write(".local/share/tiiny-pcsvr/auth_data/%s.json" % serial,
                  json.dumps({"auth_key": "fake-" + serial}))
-    r = h2.ttt("models", env=h2.env(TIINY_HOST=a.addr, TIINY_MGMT="http://%s/api/v1" % a.addr))
+    r = h2.ttt("api", "/models/running", env=h2.env(TIINY_HOST=a.addr, TIINY_MGMT="http://%s/api/v1" % a.addr))
     check("C14: two pcsvr key files are never resolved by taking the first",
           r[0] != 0 and "TTT_DEVICE" in r[2] and "SERIAL-ONE" in r[2] and "SERIAL-TWO" in r[2]
           and "fake-SERIAL" not in r[1] + r[2], r)
@@ -208,7 +239,7 @@ def config_flag():
           r[0] != 0 and "unit-a" in r[2] and "unit-b" in r[2], r)
 
     r = h.ttt("-C", "unit-b", "tiiny", "ls", "--json", "-C", "kept")
-    argv = open(h.tiiny_log).read().split() if os.path.exists(h.tiiny_log) else []
+    argv = h.vendor_argv()
     check("`ttt -C x tiiny …` runs the vendor CLI with that unit's config, args untouched",
           r[0] == 0 and argv == ["--config", path_b, "ls", "--json", "-C", "kept"], (r, argv))
 
@@ -249,12 +280,12 @@ def errors():
     h.write("pic.png", "x")
     h.write("a.wav", "x")
     wrong = ("(none)", "no chat model loaded", "no models loaded", "did not load", "failed to load")
-    for bug, argv in (("C1", ["status"]), ("C2", ["top"]), ("C3", ["ask", "hi"]),
+    # status, top, models, load and unload are the vendor CLI's: see `vendor`.
+    for bug, argv in (("C3", ["ask", "hi"]),
                       ("C3", ["prompt", "hi"]), ("C3", ["rerank", "q", "x", "y"]),
                       ("C3", ["duckeye", "find x"]), ("C4", ["embed", "x"]),
                       ("C4", ["say", "x"]), ("C4", ["asr", "a.wav"]), ("C4", ["ocr", "pic.png"]),
-                      ("C4", ["image", "a cat"]), ("-", ["load", "fast"]),
-                      ("-", ["unload", "fast"]), ("-", ["unload", "--all"])):
+                      ("C4", ["image", "a cat"]), ("-", ["api", "/models/running"])):
         r = h.ttt(*argv, env=bad, timeout=20)
         text = r[1] + r[2]
         check("%s: `ttt %s` with a bad key exits non-zero and says 401" % (bug, " ".join(argv)),
@@ -278,7 +309,7 @@ def errors():
           r[0] != 0 and "cannot reach" in r[2] and "Traceback" not in r[2], r)
 
     dev.locked = True
-    for argv in (["ask", "hi"], ["models"], ["top"], ["status"], ["embed", "x"]):
+    for argv in (["ask", "hi"], ["doctor"], ["api", "/models/running"], ["embed", "x"]):
         r = h.ttt(*argv, env=h.legacy(dev))
         check("502: `ttt %s` on a locked device says `ttt unlock`" % argv[0],
               r[0] not in (0, 124) and "ttt unlock" in r[1] + r[2], r)
@@ -291,8 +322,7 @@ def working():
     env = h.legacy(dev)
     h.write("pic.png", "x")
     for argv, want in ((["ask", "hi"], dev.reply), (["prompt", "hi"], dev.reply),
-                       (["status"], CHAT), (["top"], CHAT), (["models"], CHAT),
-                       (["models", "--all"], EMB), (["embed", "x"], "[0.5, 0.25]"),
+                       (["embed", "x"], "[0.5, 0.25]"),
                        (["api", "/models/running"], CHAT), (["doctor"], "all checks passed")):
         r = h.ttt(*argv, env=env)
         check("`ttt %s` succeeds" % " ".join(argv), r[0] == 0 and want in r[1], r)
@@ -326,7 +356,7 @@ def working():
 
 
 def models():
-    print("== loading a non-chat model leaves the chat model alone (C5, C6) ==")
+    print("== loading a model leaves the others alone (C5) ==")
     h = Home()
     h.write("a.wav", "x")
     dev = FakeDevice(running=[CHAT]).start()
@@ -334,18 +364,95 @@ def models():
     check("C5: `ttt asr` transcribes and the chat model stays resident",
           r[0] == 0 and "spoken words" in r[1] and CHAT in dev.running and ASR in dev.running
           and not dev.paths("/stop"), (r, dev.running, dev.paths("/stop")))
-    for alias, model in (("tts", TTS), ("asr", ASR), ("embed", EMB)):
-        dev = FakeDevice(running=[CHAT]).start()
-        r = h.ttt("load", alias, env=h.legacy(dev))
-        check("C6: `ttt load %s` succeeds and stops nothing" % alias,
-              r[0] == 0 and sorted(dev.running) == sorted([CHAT, model]), (r, dev.running))
     dev = FakeDevice(running=[CHAT, TTS, EMB]).start()
-    r = h.ttt("load", CHAT2, env=h.legacy(dev))
-    check("loading a chat model replaces only the chat model",
+    h.write("pic.png", "x")
+    r = h.ttt("ocr", "pic.png", "--model", CHAT2, env=h.legacy(dev))
+    check("loading a chat model (for ocr) replaces only the chat model",
           r[0] == 0 and sorted(dev.running) == sorted([CHAT2, TTS, EMB]), (r, dev.running))
-    r = h.ttt("unload", CHAT2, env=h.legacy(dev))
-    check("`ttt unload` stops the named model",
-          r[0] == 0 and sorted(dev.running) == sorted([TTS, EMB]), (r, dev.running))
+
+
+def vendor():
+    print("== device management is the vendor CLI (C1, C2, C6) ==")
+    h, a, b = two_units()
+    path = os.path.join(h.root, ".local/tiiny/unit-b.json")
+    for argv, want in ((["status"], ["status"]), (["top"], ["top"]), (["models"], ["ls", "-l"]),
+                       (["models", "--all"], ["ls", "-d"]),
+                       (["models", "--json"], ["ls", "-l", "--json"]),
+                       (["status", "--json"], ["status", "--json"]),
+                       (["load", "tts"], ["load", "-y", TTS]),
+                       (["load", ASR], ["load", "-y", ASR]),
+                       (["unload", "embed"], ["unload", "-y", EMB]),
+                       (["unload", "--all"], ["unload", "--all", "-y"])):
+        if os.path.exists(h.tiiny_log):
+            os.remove(h.tiiny_log)
+        r = h.ttt("-C", "unit-b", *argv)
+        check("`ttt %s` runs `tiiny %s` for that unit and sends nothing itself"
+              % (" ".join(argv), " ".join(want)),
+              r[0] == 0 and h.vendor_argv() == ["--config", path] + want
+              and not a.requests and not b.requests, (r, h.vendor_argv()))
+    h.write("tiiny.exit", "7")
+    for argv in (["status"], ["top"], ["load", "tts"]):
+        r = h.ttt("-C", "unit-b", *argv)
+        check("`ttt %s` exits with the vendor CLI's code when it fails" % argv[0], r[0] == 7, r)
+    os.remove(os.path.join(h.root, "tiiny.exit"))
+    r = h.ttt("status")
+    check("with two units and no setting, status stops and names them",
+          r[0] != 0 and "unit-a" in r[2] and "unit-b" in r[2], r)
+    h.write(".config/ttt/devices.toml", '[[device]]\nname = "unit-b"\nip = "192.0.2.9"\n')
+    r = h.ttt("status", env=h.env(TTT_DEVICE="unit-b"))
+    check("an address set in devices.toml reaches the vendor CLI too",
+          r[0] == 0 and h.vendor_argv() == ["--config", path, "--device-address", "192.0.2.9",
+                                            "status"], (r, h.vendor_argv()))
+
+
+def bare():
+    print("== a bare shell: env -i, HOME and PATH only ==")
+    h = Home()
+    dev = FakeDevice(running=[CHAT]).start()
+    h.vendor(".local/tiiny/config.json", dev.addr, dev.key)
+    # Not on PATH: ttt has to find it where the vendor installs it.
+    os.makedirs(os.path.join(h.root, ".local/tiiny/bin"))
+    shutil.copy(os.path.join(h.bin, "tiiny"), os.path.join(h.root, ".local/tiiny/bin/tiiny"))
+
+    def run(*argv):
+        p = subprocess.run(["env", "-i", "HOME=" + h.root, "PATH=/usr/bin:/bin", TTT, *argv],
+                           capture_output=True, text=True, timeout=25, cwd=h.root,
+                           stdin=subprocess.DEVNULL)
+        return p.returncode, p.stdout, p.stderr
+
+    for argv, want in ((["ask", "hi"], dev.reply), (["code", "x"], dev.reply),
+                       (["prompt", "hi"], dev.reply), (["embed", "x"], "[0.5"),
+                       (["api", "/models/running"], CHAT), (["models"], "stub-tiiny")):
+        r = run(*argv)
+        check("env -i ttt %s" % " ".join(argv), r[0] == 0 and want in r[1], r)
+
+    v6 = FakeDevice(running=[CHAT], ipv6=True, reply="over ipv6").start()
+    h.vendor(".local/tiiny/config.json", v6.addr, v6.key)
+    r = run("ask", "hi")
+    check("an IPv6 deviceAddress with a zone works", r[0] == 0 and "over ipv6" in r[1], r)
+    p = subprocess.run([sys.executable, "-c",
+                        "import sys; sys.path.insert(0, sys.argv[1]); import tiinylib as t; "
+                        "print(t.Device('fe80::1%eno1', 'k').base)", os.path.join(REPO, "bin")],
+                       capture_output=True, text=True)
+    check("a bare link-local address with a zone becomes a valid URL",
+          p.stdout.strip() == "http://[fe80::1%25eno1]", (p.stdout, p.stderr[-200:]))
+
+
+def extras():
+    print("== a missing optional piece exits 3 and says how to get it ==")
+    h = Home()
+    dev = FakeDevice(running=[CHAT]).start()
+    for mod in ("PIL", "fastmcp"):  # shadow them, installed or not
+        with open(os.path.join(h.guard, mod + ".py"), "w") as f:
+            f.write("raise ImportError('not installed')\n")
+    env = h.legacy(dev, TIIBRARIAN_PY="/nonexistent/python")
+    for argv, piece in ((["image", "a cat", "--transparent"], "Pillow"),
+                        (["image", "a cat", "--px", "16"], "Pillow"),
+                        (["ask", "--code", "hi"], "fastmcp"),
+                        (["ask", "--librarian", "hi"], "duckdb")):
+        r = h.ttt(*argv, env=env)
+        check("`ttt %s` without %s" % (" ".join(argv), piece),
+              r[0] == 3 and piece in r[2] and "Traceback" not in r[2], r)
 
 
 def direct():
@@ -402,7 +509,8 @@ def decide():
     check("-C selects the unit for decide too", r[0] == 0 and b.requests and not a.requests, r)
 
 
-GROUPS = {f.__name__: f for f in (selection, config_flag, errors, working, models, direct, decide)}
+GROUPS = {f.__name__: f for f in (selection, config_flag, errors, working, models, vendor, bare,
+                                  extras, direct, decide)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:

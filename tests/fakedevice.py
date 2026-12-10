@@ -10,6 +10,7 @@ stream closes after the first piece), `delay` (seconds per chat reply).
 import base64
 import http.server
 import json
+import socket
 import threading
 import time
 import urllib.parse
@@ -28,8 +29,9 @@ CHAT_TYPES = ("Text Generation", "Image-Text-to-Text")
 
 class FakeDevice:
     def __init__(self, key="key-a", running=(), reply="hello from the fake device",
-                 locked=False, cut=False, delay=0.0):
+                 locked=False, cut=False, delay=0.0, ipv6=False):
         self.key, self.running, self.reply = key, list(running), reply
+        self.ipv6 = ipv6
         self.locked, self.cut, self.delay = locked, cut, delay
         self.requests, self.chat_spans = [], []
         self._srv = None
@@ -40,14 +42,20 @@ class FakeDevice:
         class Handler(_Handler):
             device = dev
 
-        self._srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        class Server(http.server.ThreadingHTTPServer):
+            address_family = socket.AF_INET6 if dev.ipv6 else socket.AF_INET
+
+        self._srv = Server(("::1" if self.ipv6 else "127.0.0.1", 0), Handler)
         self._srv.daemon_threads = True
         threading.Thread(target=self._srv.serve_forever, daemon=True).start()
         return self
 
     @property
     def addr(self):
-        return "127.0.0.1:%d" % self._srv.server_address[1]
+        # IPv6 with a zone, the shape a link-local `deviceAddress` takes. (Loopback
+        # only accepts a numeric zone; interface names are for link-local.)
+        host = "[::1%1]" if self.ipv6 else "127.0.0.1"
+        return "%s:%d" % (host, self._srv.server_address[1])
 
     def stop(self):
         self._srv.shutdown()
