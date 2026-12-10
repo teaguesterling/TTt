@@ -28,6 +28,7 @@ import dataclasses
 import fcntl
 import glob
 import http.client
+import ipaddress
 import json
 import os
 import re
@@ -95,6 +96,40 @@ def _read_json(path):
 
 def _vendor_address(path):
     return _read_json(path).get("deviceAddress") or ""
+
+
+_ADDRESS = re.compile(r"(?:\[(?P<v6>[^\[\]]*)\]|(?P<host>[A-Za-z0-9_.-]+))(?::(?P<port>[0-9]{1,5}))?")
+
+
+def check_address(addr):
+    """`addr` if it is a host, IPv4 or [IPv6%zone] with an optional :port; else an error.
+
+    The key is sent to this, so a scheme, path, query or fragment is refused rather
+    than pasted into a URL. A bare IPv6 address (no port) is accepted too.
+    """
+    m = _ADDRESS.fullmatch("[%s]" % addr if addr.count(":") > 1 and "[" not in addr else addr)
+    ok = bool(m) and 0 < int(m.group("port") or 80) < 65536
+    if ok and m.group("v6") is not None:
+        ip, percent, zone = m.group("v6").partition("%")
+        try:
+            ipaddress.IPv6Address(ip)
+        except ValueError:
+            ok = False
+        ok = ok and (not percent or bool(re.fullmatch(r"[A-Za-z0-9_.-]+", zone)))
+    if not ok:
+        raise DeviceError("invalid device address '%s': give a host name, IPv4 or [IPv6%%zone], "
+                          "with an optional :port, and no http://, path, ? or #"
+                          % printable(addr)[:80], "config")
+    return addr
+
+
+def check_key(key, source):
+    """The key without surrounding whitespace. The error never quotes it."""
+    key = key.strip()
+    if not all(" " <= c <= "~" for c in key):
+        raise DeviceError("the key from %s holds a control character or non-ASCII text; "
+                          "set it again" % (source or "the caller"), "config")
+    return key
 
 
 def url_host(addr):
@@ -180,6 +215,10 @@ class Device:
     selected: bool = False
     queue: bool = True        # False for a router, which queues by itself
 
+    def __post_init__(self):  # every route to a Device passes here
+        self.addr = check_address(self.addr)
+        self.key = check_key(self.key, self.key_source)
+
     @property
     def label(self):
         return self.name or self.addr
@@ -211,7 +250,7 @@ class Device:
     def direct_8800(self):
         """The model service's own port, for the routes the gateway cuts or 404s."""
         host = host_only(self.addr) if self.direct else _vendor_address(_expand(VENDOR_DEFAULT))
-        return "http://%s:8800" % url_host(host) if host else ""
+        return "http://%s:8800" % url_host(check_address(host_only(host))) if host else ""
 
     # --- requests -------------------------------------------------------------
     def _unreachable(self, url, e):
@@ -263,8 +302,15 @@ class Device:
             resp = OPENER.open(req, timeout=timeout)
         except urllib.error.HTTPError as e:
             raise self._http_error(e, model) from None
-        except (OSError, http.client.HTTPException, ValueError) as e:
+        except OSError as e:
             raise self._unreachable(url, e) from None
+        except http.client.HTTPException as e:
+            raise self._unreachable(url, type(e).__name__) from None
+        except ValueError:
+            # Never format this one: http.client quotes the header it refuses,
+            # and that header holds the key.
+            raise DeviceError("could not build the request for the device at %s: a header "
+                              "or the URL is not valid" % self.addr, "config") from None
         with resp:
             yield resp
 
@@ -378,10 +424,13 @@ class Device:
         """Make `model` the resident chat model; service models stay."""
         if model in self.chat_models():
             return False
-        for other in self.running():
-            if other != model and not is_service_model(other):
-                self.stop(other)
-        self._start_and_wait(model, lambda: model in self.chat_models())
+        with self.lock():  # never evict a model under another process's request
+            if model in self.chat_models():
+                return False
+            for other in self.running():
+                if other != model and not is_service_model(other):
+                    self.stop(other)
+            self._start_and_wait(model, lambda: model in self.chat_models())
         return True
 
     # --- chat -----------------------------------------------------------------
@@ -547,7 +596,7 @@ def _named(name):
     if entry is None and not has_vendor:
         raise _unknown(name, "unknown device")
     entry = entry or {}
-    addr = entry.get("ip") or entry.get("address") or (_vendor_address(path) if has_vendor else "")
+    addr = _entry_address(entry) or (_vendor_address(path) if has_vendor else "")
     if not addr:
         raise DeviceError("device '%s' has no address: add `ip` to its devices.toml entry, "
                           "or create %s" % (name, path), "config")
@@ -568,6 +617,28 @@ def _resolves(host):
         return True
     except (OSError, UnicodeError):
         return False
+
+
+def _entry_address(entry):
+    return entry.get("ip") or entry.get("address") or ""
+
+
+def _env_address(file_addr, warn=False):
+    """With no device selected: (address, direct) that TIINY_IP or TIINY_HOST puts
+    in place of the default file's `file_addr`, else None. Requests and the
+    vendor CLI's flags both come from here, so they name the same unit."""
+    ip = os.environ.get("TIINY_IP")
+    if ip:
+        return ip, True
+    host = os.environ.get("TIINY_HOST")
+    if host:
+        if _resolves(host) or not file_addr:
+            return host, False
+        # Say so: silently ignoring a typo'd TIINY_HOST would be worse than failing.
+        if warn:
+            print("ttt: TIINY_HOST=%s does not resolve; using %s from %s"
+                  % (host, file_addr, _expand(VENDOR_DEFAULT)), file=sys.stderr)
+    return None
 
 
 def _ambiguous(names):
@@ -613,49 +684,46 @@ def resolve(warn=False):
     if isinstance(found, Device):
         return found
     key, source = found
-    ip = os.environ.get("TIINY_IP")
-    if ip:
-        return Device(ip, key, source)
-    path = _expand(VENDOR_DEFAULT)
-    addr = _vendor_address(path)
-    host = os.environ.get("TIINY_HOST")
-    if host:
-        if _resolves(host):
-            return Device(host, key, source, direct=False)
-        if not addr:
-            return Device(host, key, source, direct=False)
-        # Say so: silently ignoring a typo'd TIINY_HOST would be worse than failing.
-        if warn:
-            print("ttt: TIINY_HOST=%s does not resolve; using %s from %s"
-                  % (host, addr, path), file=sys.stderr)
+    addr = _vendor_address(_expand(VENDOR_DEFAULT))
+    override = _env_address(addr, warn)
+    if override:
+        return Device(override[0], key, source, direct=override[1])
     # The address from the same file as the key, so they name the same unit.
     if addr:
         return Device(addr, key, source)
     return Device("api.tiiny", key, source, direct=False)
 
 
-def vendor_flags():
-    """Global flags that point the vendor CLI at the unit `ttt` would talk to."""
-    path = selected_vendor_config()
-    name = os.environ.get("TTT_DEVICE")
-    flags = []
-    if not path:
-        if os.path.exists(_expand(VENDOR_DEFAULT)):
-            path = _expand(VENDOR_DEFAULT)
-        else:
-            units = _vendor_units()
-            if len(known_devices()) > 1:
-                raise _ambiguous(known_devices())
-            if units:
-                path = _expand("%s/%s.json" % (VENDOR_DIR, units[0]))
+def vendor_flags(passthrough=False):
+    """Global flags that point the vendor CLI at the unit `ttt` would talk to.
+
+    Needs no key, so `ttt tiiny login` works. `passthrough` (`ttt tiiny …`) adds
+    --config only for a selected device, and never stops on an ambiguous setup.
+    """
+    path, addr = selected_vendor_config(), ""
     if path:
-        flags += ["--config", path]
-    entry = {} if os.environ.get("TTT_SELECT_CONFIG") else _registry().get(name, {})
-    addr = entry.get("ip") or entry.get("address")
-    if not (name or os.environ.get("TTT_SELECT_CONFIG")):
-        addr = os.environ.get("TIINY_IP")
+        if not os.environ.get("TTT_SELECT_CONFIG"):
+            addr = _entry_address(_registry().get(os.environ["TTT_DEVICE"], {}))
+    else:
+        default = _expand(VENDOR_DEFAULT)
+        has_default = os.path.exists(default)
+        names = known_devices()
+        if not passthrough:
+            if has_default:
+                path = default
+            elif len(names) > 1:
+                raise _ambiguous(names)
+            elif _vendor_units():
+                path = _expand("%s/%s.json" % (VENDOR_DIR, _vendor_units()[0]))
+        if not (has_default or _env_key()) and len(names) == 1:
+            # resolve() takes the only unit there is, with that unit's address.
+            addr = _entry_address(_registry().get(names[0], {}))
+        else:
+            override = _env_address(_vendor_address(default))
+            addr = override[0] if override else ""
+    flags = ["--config", path] if path else []
     if addr:
-        flags += ["--device-address", addr]
+        flags += ["--device-address", check_address(addr)]
     return flags
 
 
@@ -673,16 +741,16 @@ def _cli(argv):
     if what == "require-model":
         who = argv[1] if len(argv) > 1 else "ask"
         print(run(who, lambda: resolve().require_chat_model()))
-    elif what == "tiiny":  # `ttt tiiny …`: only a selection adds --config
-        path = selected_vendor_config()
-        exec_vendor(["--config", path] if path else [], argv[1:])
+    elif what == "tiiny":
+        exec_vendor(vendor_flags(passthrough=True), argv[1:])
     elif what == "manage":
         exec_vendor(vendor_flags(), argv[1:])
     elif what == "key":
         print(resolve().key)
     elif what == "shell-env":
         d = resolve(warn=True)
-        for k, v in (("HOST", d.addr), ("MGMT", d.mgmt), ("KEY", d.key), ("NAME", d.name),
+        for k, v in (("HOST", d.addr), ("BASE", d.base), ("MGMT", d.mgmt), ("KEY", d.key),
+                     ("NAME", d.name),
                      ("KEY_SOURCE", d.key_source), ("DIRECT", "1" if d.direct else ""),
                      ("SELECTED", "1" if d.selected else ""),
                      ("VENDOR_CONFIG", d.vendor_config), ("PORT8800", d.direct_8800),
