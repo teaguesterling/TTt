@@ -16,7 +16,7 @@ Design notes baked in from evaluation:
   the libraries under it, read config from whatever folder they start in. The
   copy is only ever in memory, so it goes when the run goes, `kill -9` included.
 """
-import argparse, asyncio, glob, io, json, os, re, shutil, stat, subprocess, sys, tarfile, tempfile
+import argparse, asyncio, errno, glob, io, json, os, re, shutil, stat, subprocess, sys, tarfile, tempfile
 
 # fastmcp reads `.env` in the current directory, which may be the analysed folder.
 os.environ["FASTMCP_ENV_FILE"] = "/dev/null"
@@ -166,12 +166,27 @@ def pack(src):
     /dev/shm is memory. With no name to remove, the kernel frees the file when
     this process ends, however it ends.
     """
-    shm = "/dev/shm" if os.access("/dev/shm", os.W_OK) else None
-    f = tempfile.TemporaryFile(dir=shm)
-    with tarfile.open(fileobj=f, mode="w", format=tarfile.GNU_FORMAT) as tar:
-        copy_tree(src, tar)
-    f.flush()
-    return f
+    places = (["/dev/shm"] if os.access("/dev/shm", os.W_OK) else []) + [None]  # None: $TMPDIR
+    for where in places:
+        f = None
+        try:
+            f = tempfile.TemporaryFile(dir=where)
+            with tarfile.open(fileobj=f, mode="w", format=tarfile.GNU_FORMAT) as tar:
+                copy_tree(src, tar)
+            f.flush()
+            return f
+        except OSError as e:
+            if f:
+                try:
+                    f.close()  # may raise again: the data it still held does not fit
+                except OSError:
+                    pass
+            if e.errno not in (errno.ENOSPC, errno.EDQUOT) and where is not None:
+                raise
+            if where is None:
+                refuse(f"cannot write the copy of {src} to {tempfile.gettempdir()}: "
+                       f"{e.strerror or e}; free space there, or set TMPDIR")
+    raise AssertionError("unreachable")
 
 
 def with_copy(jail, fd):
