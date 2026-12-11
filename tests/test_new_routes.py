@@ -15,6 +15,14 @@ from fakedevice import CHAT, CHAT2, D3, D3_BIG, EMB, FakeDevice  # noqa: E402
 from test_device import Home, check  # noqa: E402
 
 
+EVIL = "x\x1b[2J\x1b]0;pwned\x07"
+
+
+def raw(text):
+    """True if `text` holds a control character other than a newline."""
+    return any(c != "\n" and (c < " " or "\x7f" <= c <= "\x9f") for c in text)
+
+
 def sent(dev):
     """The body of the last /v1/systemone request."""
     got = [r["body"] for r in dev.requests if r["path"] == "/v1/systemone"]
@@ -85,6 +93,55 @@ def classify():
           r[0] == 1 and D3 in r[2] and "Traceback" not in r[2], r)
     dev.stop()
 
+    # F4: input the device cannot use is refused before anything loads.
+    dev = FakeDevice(running=[CHAT], installed=[CHAT, D3]).start()
+    env = h.legacy(dev)
+    for why, args in (("an empty question", ["", text]),
+                      ("a blank question", ["  ", text]),
+                      ("the same --option twice", ["Q?", text, "--option", "a", "--option", "a"]),
+                      ("the same label with another meaning",
+                       ["Q?", text, "--option", "a=x", "--option", "a=y"])):
+        r = h.ttt("classify", *args, env=env)
+        check("%s is bad usage (2) in one line, and nothing is sent or loaded" % why,
+              r[0] == 2 and len(r[2].strip().splitlines()) == 1 and not dev.requests
+              and dev.running == [CHAT], (why, r, dev.running))
+    dev.stop()
+
+    # F1: text from the device cannot drive the terminal.
+    evil = {"type": "choice", "choice": EVIL, "probabilities": {EVIL: 0.9, "b": 0.1}}
+    dev = FakeDevice(running=[CHAT], installed=[CHAT, D3],
+                     replies={"/v1/systemone": {"answers": {"q": evil}}}).start()
+    r = h.ttt("classify", "Q?", text, "--option", "a", "--option", "b", env=h.legacy(dev))
+    check("a choice and its label from the device print without control characters",
+          r[0] == 0 and "x" in r[1] and not raw(r[1]), r)
+    dev.stop()
+    score = {"type": "score", "score": 1.0, "legend": {"0": EVIL, "1\x1f": "hi"},
+             "probabilities": {"0": 0.5, "1\x1f": 0.5}}
+    dev = FakeDevice(running=[CHAT], installed=[CHAT, D3],
+                     replies={"/v1/systemone": {"answers": {"q": score}}}).start()
+    r = h.ttt("classify", "Q?", text, "--level", "a", "--level", "b", env=h.legacy(dev))
+    check("a score legend, text and keys, prints without control characters",
+          r[0] == 0 and "hi" in r[1] and not raw(r[1]), r)
+    dev.stop()
+
+    # F6: the notice of what the device will unload, in stderr.
+    full = {"unload_required": True, "npu_required": EVIL, "candidate": {"model_id": EVIL},
+            "target_model": {"model_id": D3, "npu_usage": EVIL}}
+    dev = FakeDevice(running=[CHAT], installed=[CHAT, D3], npu={CHAT: 95, D3: 10},
+                     replies={"/unload_candidate": full}).start()
+    r = h.ttt("classify", "Is it?", text, env=h.legacy(dev))
+    check("the no-room notice prints the device's model name and figures without control "
+          "characters", "no room" in r[2] and not raw(r[2]), r)
+    dev.stop()
+
+    # F3: when the NPU is full, the device evicts the chat model, and classify gives the room back.
+    dev = FakeDevice(running=[CHAT], installed=[CHAT, D3], npu={CHAT: 95, D3: 10}).start()
+    r = h.ttt("classify", "Is it?", text, env=h.legacy(dev))
+    check("with a full NPU the answer comes, d3-lite is unloaded after, and the chat model is "
+          "back", r[0] == 0 and sent(dev)["model"] == D3 and dev.running == [CHAT]
+          and "unloaded %s; loading %s again" % (D3, CHAT) in r[2], (r, dev.running))
+    dev.stop()
+
 
 def fits():
     print("== fits: would this model load without unloading another? ==")
@@ -114,6 +171,31 @@ def fits():
     check("no model is bad usage (2)", r[0] == 2, r)
     dev.stop()
 
+    # F2: `model_id` is a list or a string; both name what would go, whole.
+    for why, reply in (("a list", {"model_id": ["vllm-sr/d3", "other/m"]}),
+                       ("a string", {"model_id": "vllm-sr/d3"}),
+                       ("a candidate", {"candidate": {"model_id": "vllm-sr/d3"}})):
+        gone = dict(reply, unload_required=True, npu_required=60, npu_available=40)
+        d2 = FakeDevice(running=[CHAT], installed=[CHAT, EMB],
+                        replies={"/unload_candidate": gone}).start()
+        r = h.ttt("fits", EMB, env=h.legacy(d2))
+        lines = [x.strip() for x in r[1].splitlines()]
+        check("`model_id` as %s is listed by name, one line a model" % why,
+              r[0] == 1 and "vllm-sr/d3" in lines and not any(len(x) == 1 for x in lines),
+              (r, lines))
+        d2.stop()
+
+    # F1: text from the device cannot drive the terminal.
+    evil = dict(model_id=[EVIL], unload_required=True, npu_required=EVIL, npu_available=EVIL)
+    odd = "Odd/m\x1b[2J"
+    d2 = FakeDevice(running=[CHAT], installed=[CHAT, odd],
+                    replies={"/unload_candidate": evil}).start()
+    for why, args in (("the figures and the victim", [EMB]), ("the model name", [odd])):
+        r = h.ttt("fits", *args, env=h.legacy(d2))
+        check("%s print without control characters" % why,
+              "does not fit" in r[1] and not raw(r[1]), r)
+    d2.stop()
+
 
 def disk():
     print("== disk: what the models take ==")
@@ -127,6 +209,14 @@ def disk():
     r = h.ttt("disk", "--json", env=env)
     check("--json gives both replies", r[0] == 0
           and set(json.loads(r[1] or "{}")) == {"disk", "models"}, r)
+    dev.stop()
+
+    bad = {"data": {"total_size_bytes": 1, "model_count": 1,
+                    "models": [{"model_id": EVIL, "size_bytes": 1}]}}
+    dev = FakeDevice(replies={"/models/storage": bad}).start()
+    r = h.ttt("disk", env=h.legacy(dev))
+    check("a model name from the device prints without control characters",
+          r[0] == 0 and "x" in r[1] and not raw(r[1]), r)
     dev.stop()
 
 
@@ -144,6 +234,13 @@ def usage():
           and r[1].index(CHAT) < r[1].index(EMB), r)
     r = h.ttt("usage", "--json", env=env)
     check("--json gives the device's days", r[0] == 0 and "2026-01-01" in json.loads(r[1] or "{}"), r)
+    dev.stop()
+
+    one = {"request_count": 1, "prompt_tokens": 1, "completion_tokens": 1}
+    dev = FakeDevice(replies={"/week_usage": {"2026-01-01": {EVIL: one}}}).start()
+    r = h.ttt("usage", env=h.legacy(dev))
+    check("a model name from the device prints without control characters",
+          r[0] == 0 and "x" in r[1] and not raw(r[1]), r)
     dev.stop()
 
 

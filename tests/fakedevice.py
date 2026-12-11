@@ -10,7 +10,8 @@ stream closes after the first piece), `delay` (seconds per chat reply),
 /models/running polls a started model spends in `pending` first), `npu` ({model:
 percent of the NPU}; unlisted models take 10), `refuse` (models whose start gets
 an error), `music` (False: the music routes 404; "fail": they report an error),
-`logs` (serve the model-log API), `mgmt` (False: /api/v1/models/* 404), `port` (default ephemeral). With `npu` set, a start that does
+`logs` (serve the model-log API), `mgmt` (False: /api/v1/models/* 404), `port` (default ephemeral),
+`replies` ({path suffix: body}: that reply, 200, in place of the built-in one). With `npu` set, a start that does
 not fit unloads the largest loaded models until it does, as the real device does.
 """
 import base64
@@ -46,8 +47,9 @@ TYPES.update({RERANK: "Text Reranking", "Qwen/Qwen3-Embedding-4b": "Text Embeddi
 class FakeDevice:
     def __init__(self, key="key-a", running=(), reply="hello from the fake device",
                  locked=False, cut=False, delay=0.0, ipv6=False, gone=False, installed=None,
-                 pending=0, npu=None, refuse=(), music=True, logs=False, port=0, mgmt=True):
-        self.mgmt = mgmt
+                 pending=0, npu=None, refuse=(), music=True, logs=False, port=0, mgmt=True,
+                 replies=None):
+        self.mgmt, self.replies = mgmt, dict(replies or {})
         self.music, self.logs, self.port = music, logs, port
         self.npu, self.refuse = npu, refuse  # refuse: models whose start fails
         self.key, self.running, self.reply = key, list(running), reply
@@ -137,6 +139,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             return self.send(401, {"error": "unauthorized"})
         if d.locked:
             return self.send(502, b"Bad Gateway", "text/plain")
+        for suffix, reply in d.replies.items():
+            if path.endswith(suffix):
+                return self.send(200, reply)
 
         if path == "/v1/models":
             return self.send(200, {"data": [
