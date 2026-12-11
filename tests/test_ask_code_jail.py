@@ -20,6 +20,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # `python3 -I` drops the script's directory
+import fakedevice  # noqa: E402
 import test_ask_code_sandbox as sb  # noqa: E402
 import test_device as td  # noqa: E402
 from fakedevice import CHAT, FakeDevice  # noqa: E402
@@ -216,7 +217,7 @@ def no_jail():
 
 
 # Run under squackit's interpreter, which has the fastmcp that tiiny-ask imports.
-LOAD = """import importlib.util, json, os, subprocess, sys, tempfile
+LOAD = """import importlib.util, json, os, subprocess, sys, tarfile
 spec = importlib.util.spec_from_file_location("ask", sys.argv[1])
 ask = importlib.util.module_from_spec(spec); spec.loader.exec_module(ask)
 """
@@ -235,22 +236,18 @@ print(json.dumps({
   "home": os.path.exists(%r), "folder": os.path.exists(%r),
   "env": sorted(os.environ), "cwd": os.getcwd()}))
 ''' % (port, os.path.expanduser("~/outside/conf.json"), src)
-with tempfile.TemporaryDirectory() as work:
-    cmd = ask.jail_command(ask.squackit_bin(), work)
-    py = ask.squackit_interpreter(ask.squackit_bin())
-    p = subprocess.run(cmd + [py, "-c", probe], capture_output=True, text=True)
-    print(p.stdout or p.stderr)
+cmd = ask.jail_command(ask.squackit_bin())
+py = ask.squackit_interpreter(ask.squackit_bin())
+p = subprocess.run(cmd + [py, "-c", probe], capture_output=True, text=True)
+print(p.stdout or p.stderr)
 """
 
 COPY = LOAD + """
-with tempfile.TemporaryDirectory() as work:
-    ask.copy_tree(sys.argv[2], work)
-    got = {}
-    for d, _, files in os.walk(work):
-        for f in files:
-            p = os.path.join(d, f)
-            got[os.path.relpath(p, work)] = open(p, errors="replace").read()
-    print(json.dumps(got))
+with ask.pack(sys.argv[2]) as f:
+    f.seek(0)
+    with tarfile.open(fileobj=f) as tar:
+        print(json.dumps({m.name: tar.extractfile(m).read().decode(errors="replace")
+                          for m in tar}))
 """
 
 
@@ -329,8 +326,53 @@ def copy_rules():
           r[0] == 3 and "200 MB" in r[2] and sent == "[]", r)
 
 
+def copies(root, marker):
+    """Files under `root` whose content holds `marker`."""
+    found = []
+    for d, _, files in os.walk(root):
+        for f in files:
+            try:
+                with open(os.path.join(d, f), "rb") as fh:
+                    if marker in fh.read():
+                        found.append(os.path.relpath(os.path.join(d, f), root))
+            except OSError:
+                pass
+    return found
+
+
+def killed():
+    print("== kill -9 mid-run leaves no copy of the folder behind ==")
+    h, proj, outside = setup()
+    tmp = os.path.join(h.root, "tmp")
+    os.makedirs(tmp)
+    # A slow device: when it gets the question, the copy is made and squackit is up.
+    dev = FakeDevice(running=[CHAT], reply="done", delay=60).start()
+    asked = threading.Event()
+    real = fakedevice._Handler.chat
+
+    def chat(handler, body):
+        asked.set()
+        return real(handler, body)
+
+    fakedevice._Handler.chat = chat
+    try:
+        p = subprocess.Popen([td.TTT, "ask", "--code", proj, "where is main"], cwd=h.root,
+                             env=h.legacy(dev, SQUACKIT=SQUACKIT, TMPDIR=tmp),
+                             start_new_session=True, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        reached = asked.wait(90)
+        # ttt itself only, as the OOM killer would; the jail must follow it down.
+        os.kill(p.pid, 9)
+        p.wait(timeout=20)
+    finally:
+        fakedevice._Handler.chat = real
+    check("kill -9: the run got as far as asking the device", reached)
+    left = copies(tmp, b"INSIDE-VALUE-71")
+    check("kill -9: no copy of the folder is left under TMPDIR", not left, left)
+
+
 GROUPS = {g.__name__: g for g in (dotenv, planted_db, linked_db, init_sql, absolute_find,
-                                  no_jail, walls, copy_rules)}
+                                  no_jail, walls, copy_rules, killed)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:

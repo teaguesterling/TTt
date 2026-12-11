@@ -13,9 +13,10 @@ Design notes baked in from evaluation:
 - find_names returns NAMES; find returns FILE PATHS + ranges. Guidance included.
 - device serves one model at a time; ensure the target is loaded before use.
 - squackit runs in a bubblewrap jail on a throwaway copy of the folder: it, and
-  the libraries under it, read config from whatever folder they start in.
+  the libraries under it, read config from whatever folder they start in. The
+  copy is only ever in memory, so it goes when the run goes, `kill -9` included.
 """
-import argparse, asyncio, glob, json, os, re, shutil, stat, subprocess, sys, tempfile
+import argparse, asyncio, glob, io, json, os, re, shutil, stat, subprocess, sys, tarfile, tempfile
 
 # fastmcp reads `.env` in the current directory, which may be the analysed folder.
 os.environ["FASTMCP_ENV_FILE"] = "/dev/null"
@@ -107,8 +108,8 @@ def wanted(rel):
         p == ".git" or p.startswith((".env", ".pluckit.duckdb", ".fledgling")) for p in parts)
 
 
-def listed(src, skip):
-    """The files to consider: what git lists, else everything under `src` but `skip`."""
+def listed(src):
+    """The files to consider: what git lists, else everything under `src`."""
     # core.fsmonitor names a command, and `ls-files` would run it.
     git = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", src,
            "ls-files", "-z"]
@@ -125,20 +126,19 @@ def listed(src, skip):
     for d, dirs, files in os.walk(src):  # does not descend into symlinked folders
         rel = os.path.relpath(d, src)
         rel = "" if rel == "." else rel
-        dirs[:] = [n for n in dirs
-                   if wanted(os.path.join(rel, n)) and os.path.join(d, n) != skip]
+        dirs[:] = [n for n in dirs if wanted(os.path.join(rel, n))]
         yield from (os.path.join(rel, n) for n in files)
 
 
-def copy_tree(src, dst):
-    """Copy the folder's own regular files into `dst`.
+def copy_tree(src, tar):
+    """Add the folder's own regular files to the archive `tar`.
 
     A symlink is copied as the file it leads to, and only if that file is inside
     the folder and would be copied under its own name.
     """
     src = os.path.realpath(src)
     left = COPY_LIMIT_MB * 1024 * 1024
-    for rel in listed(src, os.path.realpath(dst)):
+    for rel in listed(src):
         real = os.path.realpath(os.path.join(src, rel))
         if not (wanted(rel) and inside(src, real) and wanted(os.path.relpath(real, src))):
             continue
@@ -154,10 +154,34 @@ def copy_tree(src, dst):
             if left < 0:
                 refuse(f"{src} holds more than {COPY_LIMIT_MB} MB of files to copy; "
                        "point `ask --code` at a smaller folder")
-            to = os.path.join(dst, rel)
-            os.makedirs(os.path.dirname(to), exist_ok=True)
-            with open(to, "wb") as out:
-                shutil.copyfileobj(f, out)
+            data = f.read(os.fstat(f.fileno()).st_size)
+        info = tarfile.TarInfo(rel)
+        info.size, info.mode = len(data), 0o644
+        tar.addfile(info, io.BytesIO(data))
+
+
+def pack(src):
+    """The copy of `src`, as a tar in an open file that has no name.
+
+    /dev/shm is memory. With no name to remove, the kernel frees the file when
+    this process ends, however it ends.
+    """
+    shm = "/dev/shm" if os.access("/dev/shm", os.W_OK) else None
+    f = tempfile.TemporaryFile(dir=shm)
+    with tarfile.open(fileobj=f, mode="w", format=tarfile.GNU_FORMAT) as tar:
+        copy_tree(src, tar)
+    f.flush()
+    return f
+
+
+def with_copy(jail, fd):
+    """`jail`, extended to unpack the archive at `fd` into the jail before the command.
+
+    The MCP client closes inherited fds, so a shell reopens this process's one as
+    fd 3, which bwrap passes through.
+    """
+    return (["/bin/sh", "-c", 'exec "$@" 3<"$0"', f"/proc/{os.getpid()}/fd/{fd}"] + jail
+            + ["/bin/sh", "-c", 'tar -xmf - <&3 && exec 3<&- && exec "$@"', "sh"])
 
 
 def squackit_interpreter(squackit):
@@ -204,8 +228,8 @@ def runtime_paths(squackit):
             and not inside(os.path.realpath(n), home) and not inside("/usr", n)]
 
 
-def jail_command(squackit, work):
-    """The bwrap argv, up to and including `--`: no network, no home, only `work`."""
+def jail_command(squackit):
+    """The bwrap argv, up to and including `--`: no network, no home, an empty /work."""
     bwrap = shutil.which("bwrap")
     if not bwrap or not os.path.isabs(bwrap):
         refuse("`ask --code` needs bwrap (package bubblewrap) to jail squackit; it is not on PATH")
@@ -224,7 +248,7 @@ def jail_command(squackit, work):
     # squackit's DuckDB extensions are installed here, and it cannot fetch them.
     extensions = os.path.join(home, ".duckdb", "extensions")
     cmd += ["--ro-bind-try", os.path.realpath(extensions), extensions,
-            "--bind", work, WORK, "--chdir", WORK, "--clearenv"]
+            "--tmpfs", WORK, "--chdir", WORK, "--clearenv"]
     for key, value in (("HOME", home), ("PATH", "/usr/bin:/bin"), ("PWD", WORK),
                        ("LANG", "C.UTF-8"), ("PYTHONSAFEPATH", "1"),
                        ("FASTMCP_ENV_FILE", "/dev/null"), ("FASTMCP_TRANSPORT", "stdio"),
@@ -295,11 +319,11 @@ async def ask(question, path, quiet):
     squackit = squackit_bin()
     if not os.path.isdir(path):
         refuse(f"{path} is not a folder")
-    with tempfile.TemporaryDirectory(prefix="ttt-code-") as work:
-        jail = jail_command(squackit, work)  # before the copy: no jail, no work
-        copy_tree(path, work)
+    jail = jail_command(squackit)  # before the copy: no jail, no work
+    with pack(path) as copy:
         # The real path: a link such as ~/.local/bin/squackit is not in the jail.
-        await converse(question, path, quiet, jail + [os.path.realpath(squackit)])
+        await converse(question, path, quiet,
+                       with_copy(jail, copy.fileno()) + [os.path.realpath(squackit)])
 
 async def converse(question, path, quiet, command):
     # --init false: a .fledgling-init.sql runs as SQL before squackit's own sandbox
