@@ -17,7 +17,8 @@ Design notes baked in from evaluation:
   copy is in RAM when /dev/shm is writable (tmpfs pages can swap), else in a file
   under $TMPDIR. Either way the file has no name, so it goes when the run goes,
   `kill -9` included. The unpacked copy sits in a tmpfs of its own, which is
-  capped at the copy's size plus WORK_MARGIN_MB.
+  capped at the copy's size plus WORK_MARGIN_MB (not capped on a bwrap
+  without `--size`, and a run whose /work fills up exits 3).
 """
 import argparse, asyncio, errno, glob, io, json, os, re, shutil, stat, subprocess, sys, tarfile, tempfile
 
@@ -162,7 +163,9 @@ def copy_tree(src, tar):
             info.size, info.mode = size, 0o644
             # What the archive grows by: its header(s), and the data padded to blocks.
             grows = len(info.tobuf(tar.format, tar.encoding, tar.errors)) + -(-size // 512) * 512
-            if tar.offset + grows > limit:
+            # Close now, and the end blocks follow, then padding to a whole record.
+            end = tar.offset + grows + 2 * tarfile.BLOCKSIZE
+            if -(-end // tarfile.RECORDSIZE) * tarfile.RECORDSIZE > limit:
                 refuse(f"{src} holds more than {COPY_LIMIT_MB} MB to copy; "
                        "point `ask --code` at a smaller folder")
             data = f.read(size)
@@ -191,29 +194,39 @@ def pack(src):
                     f.close()  # may raise again: the data it still held does not fit
                 except OSError:
                     pass
-            if e.errno not in (errno.ENOSPC, errno.EDQUOT) and where is not None:
-                raise
-            if where is None:
-                refuse(f"cannot write the copy of {src} to {tempfile.gettempdir()}: "
-                       f"{e.strerror or e}; free space there, or set TMPDIR")
+            full = e.errno in (errno.ENOSPC, errno.EDQUOT)
+            if full and where is not None:
+                continue  # /dev/shm is too small: try $TMPDIR
+            place = where or tempfile.gettempdir()
+            refuse(f"cannot write the copy of {src} to {place}: {e.strerror or e}"
+                   + ("; free space there, or set TMPDIR" if full else ""))
     raise AssertionError("unreachable")
 
 
-def with_copy(jail, fd):
+def with_copy(jail, fd, full_fd=None):
     """`jail`, extended to unpack the archive at `fd` into the jail before the command.
 
     The MCP client closes inherited fds, so a shell reopens this process's one as
     fd 3, which bwrap passes through. /work is sized to the unpacked copy (a page
-    per file, at least) plus WORK_MARGIN_MB.
+    per file, at least) plus WORK_MARGIN_MB, if bwrap can size it. With `full_fd`
+    (a file of ours), a watcher in the jail writes to it when /work has no space left.
     """
     with open(f"/proc/self/fd/{fd}", "rb") as f, tarfile.open(fileobj=f) as tar:
         page = os.sysconf("SC_PAGE_SIZE")
         room = sum(-(-m.size // page) * page for m in tar)
     size = max(room, os.fstat(fd).st_size) + WORK_MARGIN_MB * 1024 * 1024
-    at = jail.index("--size")
-    jail = jail[:at + 1] + [str(size)] + jail[at + 2:]
-    return (["/bin/sh", "-c", 'exec "$@" 3<"$0"', f"/proc/{os.getpid()}/fd/{fd}"] + jail
-            + ["/bin/sh", "-c", 'tar -xmf - <&3 && exec 3<&- && exec "$@"', "sh"])
+    if "--size" in jail:
+        at = jail.index("--size")
+        jail = jail[:at + 1] + [str(size)] + jail[at + 2:]
+    me = f"/proc/{os.getpid()}/fd/"
+    if full_fd is None:
+        return (["/bin/sh", "-c", 'exec "$@" 3<"$0"', me + str(fd)] + jail
+                + ["/bin/sh", "-c", 'tar -xmf - <&3 && exec 3<&- && exec "$@"', "sh"])
+    watch = ('{ while sleep 0.1; do [ "$(stat -f -c %a /work)" = 0 ] && '
+             '{ echo full >&4; break; }; done; } &')
+    return (["/bin/sh", "-c", 'f=$1; shift; exec "$@" 3<"$0" 4>>"$f"', me + str(fd), me + str(full_fd)]
+            + jail + ["/bin/sh", "-c",
+                      f'tar -xmf - <&3 || exit; exec 3<&-; {watch} exec "$@" 4>&-', "sh"])
 
 
 def squackit_interpreter(squackit):
@@ -260,6 +273,15 @@ def runtime_paths(squackit):
             and not inside(os.path.realpath(n), home) and not inside("/usr", n)]
 
 
+def has_size(bwrap):
+    """Whether this bwrap can size a tmpfs (`--size`, added after the first releases)."""
+    try:
+        p = subprocess.run([bwrap, "--help"], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return "--size" in p.stdout + p.stderr
+
+
 def jail_command(squackit):
     """The bwrap argv, up to and including `--`: no network, no home, an empty /work."""
     bwrap = shutil.which("bwrap")
@@ -280,9 +302,11 @@ def jail_command(squackit):
     # squackit's DuckDB extensions are installed here, and it cannot fetch them.
     extensions = os.path.join(home, ".duckdb", "extensions")
     cmd += ["--ro-bind-try", os.path.realpath(extensions), extensions,
-            # `with_copy` puts the real size here; an older bwrap fails the probe below.
-            "--size", str(WORK_MARGIN_MB * 1024 * 1024), "--tmpfs", WORK,
-            "--chdir", WORK, "--clearenv"]
+            "--tmpfs", WORK, "--chdir", WORK, "--clearenv"]
+    sized = has_size(bwrap)
+    if sized:  # `with_copy` puts the real size here
+        at = cmd.index(WORK) - 1
+        cmd[at:at] = ["--size", str(WORK_MARGIN_MB * 1024 * 1024)]
     for key, value in (("HOME", home), ("PATH", "/usr/bin:/bin"), ("PWD", WORK),
                        ("LANG", "C.UTF-8"), ("PYTHONSAFEPATH", "1"),
                        ("FASTMCP_ENV_FILE", "/dev/null"), ("FASTMCP_TRANSPORT", "stdio"),
@@ -297,8 +321,12 @@ def jail_command(squackit):
     except (OSError, subprocess.TimeoutExpired) as e:
         error = str(e)
     if error is not None:
-        refuse("`ask --code` could not start the bwrap jail (are user namespaces allowed?): "
+        # An option it does not know is not a user-namespace problem.
+        hint = "" if "nknown option" in error else " (are user namespaces allowed?)"
+        refuse(f"`ask --code` could not start the bwrap jail{hint}: "
                + " ".join(error.split())[:200])
+    if not sized:
+        print("tiiny-ask: this bwrap has no --size, so /work is not capped", file=sys.stderr)
     return cmd
 
 
@@ -354,10 +382,23 @@ async def ask(question, path, quiet):
     if not os.path.isdir(path):
         refuse(f"{path} is not a folder")
     jail = jail_command(squackit)  # before the copy: no jail, no work
-    with pack(path) as copy:
-        # The real path: a link such as ~/.local/bin/squackit is not in the jail.
-        await converse(question, path, quiet,
-                       with_copy(jail, copy.fileno()) + [os.path.realpath(squackit)])
+    with tempfile.TemporaryFile() as flag:  # no name; the jail's watcher writes here
+        full = flag.fileno()
+        with pack(path) as copy:
+            # The real path: a link such as ~/.local/bin/squackit is not in the jail.
+            command = with_copy(jail, copy.fileno(), full) + [os.path.realpath(squackit)]
+            try:
+                answer = await converse(question, path, quiet, command)
+            except Exception:
+                if not os.pread(full, 4, 0):
+                    raise
+                answer = None  # said below: /work was full, and that broke the run
+            if os.pread(full, 4, 0):
+                refuse("the copy ran out of space in the jail's /work (the copy plus "
+                       f"{WORK_MARGIN_MB} MB), so squackit's answers cannot be trusted; "
+                       "point `ask --code` at a smaller folder")
+            if answer is not None:
+                print(answer)
 
 async def converse(question, path, quiet, command):
     # --init false: a .fledgling-init.sql runs as SQL before squackit's own sandbox
@@ -389,8 +430,7 @@ async def converse(question, path, quiet, command):
             msg = ch["message"]; messages.append(msg)
             calls = msg.get("tool_calls") or []
             if not calls:
-                print((msg.get("content") or "").strip())
-                return
+                return (msg.get("content") or "").strip()
             for c in calls:
                 name = c["function"]["name"]
                 try: args = json.loads(c["function"]["arguments"] or "{}")
