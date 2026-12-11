@@ -317,6 +317,8 @@ $ ttt -C mytiiny do "return the number of lines in troubleshooting.md that menti
 
 `ask --code` answers questions about a source tree. The device's chat model reads the code through `squackit`'s tools. It needs `squackit`, and a Python with `fastmcp`. `ttt` takes the first that has it: `TTT_CODE_PY` if you set it, then `squackit`'s own interpreter, then `python3`.
 
+The model can read only files under that folder. `squackit` can write a cache file, `.pluckit.duckdb`, in it.
+
 ````text
 $ ttt -C mytiiny ask --code bin "Where is the function resolve_model defined?"
 [tiiny-ask] repo=…/TTt/bin model=default tools=['project_overview', 'explore', 'find', 'find_names', 'search', 'investigate', 'call_graph', 'read_source']

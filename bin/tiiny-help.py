@@ -23,7 +23,8 @@ HELP = {
             "Ask the loaded chat model a question. " + STDIN, [
                 ("--code [DIR]", "Ask about the code in DIR (default: this directory). "
                                  "Needs squackit, and a python with fastmcp "
-                                 "(squackit's, or TTT_CODE_PY)."),
+                                 "(squackit's, or TTT_CODE_PY). Can write a cache file, "
+                                 ".pluckit.duckdb, in DIR."),
                 ("--librarian", "Ask a tiibrarian document corpus. Needs duckdb. The "
                                 "passages are real; claims about them are not checked."),
                 ("--topk N", "With --librarian: passages to retrieve."),

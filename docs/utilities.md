@@ -276,6 +276,13 @@ reads every Claude Code log under `~/.claude/projects` into memory before the
 server answers: measured, 300 s and 7 GB on one workstation, against 5 s and
 0.3 GB without it.
 
+The model's tool calls are limited to the directory. It gets only the tools it
+is offered, and a path argument that is absolute, starts with `~`, has `..`, or
+resolves outside the directory (through a symlink too) is refused before
+squackit sees it. squackit is started with `--init false`, so a
+`.fledgling-init.sql` in the directory is not run. `find` writes its parse cache,
+`.pluckit.duckdb`, into the directory; squackit has no setting to move it.
+
 ## `tiiny-librarian.py` — answer from a corpus (loose)
 
 Invoked by `ttt ask --librarian`; usable directly. Retrieves passages from a

@@ -216,6 +216,15 @@ librarian_py() {
   return 1
 }
 
+# The squackit `ask --code` runs: its interpreter is looked up from it, and the
+# helper is handed it. $SQUACKIT, else a venv beside this script, else PATH.
+squackit_path() {
+  if [ -n "${SQUACKIT:-}" ]; then printf '%s' "$SQUACKIT"
+  elif [ -x "$HERE/.venv/bin/squackit" ]; then printf '%s' "$HERE/.venv/bin/squackit"
+  else command -v squackit 2>/dev/null || true
+  fi
+}
+
 # `ttt ask --code` needs fastmcp, which $PY often lacks, while the interpreter
 # squackit is installed in has it. Same rules as librarian_py: an explicit
 # TTT_CODE_PY is used or refused (2); otherwise the first that can (1: none can).
@@ -226,7 +235,7 @@ code_py() {
     "$TTT_CODE_PY" -c "$probe" >/dev/null 2>&1 || return 2
     printf '%s' "$TTT_CODE_PY"; return 0
   fi
-  s="${SQUACKIT:-$(command -v squackit 2>/dev/null || true)}"
+  s="$(squackit_path)"
   if [ -f "$s" ]; then IFS= read -r first 2>/dev/null < "$s" || true; fi
   case "$first" in '#!/'*python*) behind="${first#\#!}"; behind="${behind%% *}";; esac
   for c in "$behind" "$PY" python3; do
@@ -439,6 +448,7 @@ case "$cmd" in
       # Pass the RESOLVED key and address, as the librarian launch above does,
       # so the helper talks to the same unit with the same key as `ttt status`.
       # `default`: the helper uses the loaded model. --smart turns its reasoning on.
+      SQUACKIT="$(squackit_path)" \
       TIINY_ROUTE=default TIINY_THINK="$SMART" TIINY_IP="$IP" TIINY_AUTH_KEY="$KEY" \
         TTT_KEY_SOURCE="$TL_KEY_SOURCE" "$CPY" "$HERE/tiiny-ask.py" "$ASK_Q" --path "$PATH_ARG"
       exit $?

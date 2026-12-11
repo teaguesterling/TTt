@@ -13,7 +13,7 @@ Design notes baked in from evaluation:
 - find_names returns NAMES; find returns FILE PATHS + ranges. Guidance included.
 - device serves one model at a time; ensure the target is loaded before use.
 """
-import argparse, asyncio, json, os, shutil, sys
+import argparse, asyncio, glob, json, os, re, shutil, sys
 
 try:
     from fastmcp import Client
@@ -72,10 +72,46 @@ TOOLSET = {
     "read_source":      "read specific lines of a file (file_path, lines?, ctx?).",
 }
 
+# Every argument of the tools above that squackit takes as a path or a file glob.
+PATH_ARGS = ("source", "file_pattern", "file_path", "path", "root")
+
+
+def refusal(name, args, root):
+    """Why this tool call must not reach squackit, or None.
+
+    squackit reads whatever an absolute `source` names, wherever it is, and what
+    it returns goes to the device. So the model gets only the tools it was
+    offered, and only paths whose real location is under `root`.
+    """
+    if name not in TOOLSET:
+        return f"there is no tool named {name!r}"
+    if not isinstance(args, dict):
+        return "the arguments are not an object"
+    root = os.path.realpath(root)
+    for key in PATH_ARGS:
+        value = args.get(key)
+        if value is None:
+            continue
+        bad = f"`{key}` must be a relative path inside the project, with no `..`"
+        # `file:/x` and other URL forms are absolute paths in disguise.
+        if (not isinstance(value, str) or value.startswith(("/", "~"))
+                or re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", value) or ".." in value.split("/")):
+            return bad
+        # The path itself, then whatever it matches as a glob: a symlink can
+        # lead out. Lazily, so a link to `/` stops at its first match.
+        matches = glob.iglob(value, root_dir=root, recursive=True, include_hidden=True)
+        for found in (f for it in ([value], matches) for f in it):
+            real = os.path.realpath(os.path.join(root, found))
+            if os.path.commonpath([root, real]) != root:
+                return bad
+    return None
+
+
 SELECTOR_GUIDE = (
     "squackit AST selectors are CSS-like (NOT XPath, NOT `function[name=...]`):\n"
     "  .fn = any function   .cls = any class   .fn#NAME = function named NAME   .cls#NAME = class named NAME\n"
     "  .fn:has(.call#X) = functions that call X\n"
+    "Every path and glob is relative to the repo root; absolute paths and `..` are refused.\n"
     "The `source` arg is a file glob, e.g. **/*.py . Example: find(source='**/*.py', selector='.fn#ensure').\n"
     "To LOCATE definitions use `find` (returns paths); `find_names` returns only names.\n"
     "To understand ONE symbol (definition, callers, callees) use `investigate(name)`."
@@ -90,7 +126,9 @@ def chat(messages, tools, max_tokens):
 async def ask(question, path, quiet):
     # cwd (not env PWD) is what scopes squackit to the target repo — the stdio
     # transport otherwise spawns it in the parent's cwd and analyzes the wrong tree.
-    cfg = {"mcpServers": {"squackit": {"command": squackit_bin(), "args": ["mcp", "serve"]
+    cfg = {"mcpServers": {"squackit": {"command": squackit_bin(), # --init false: otherwise a .fledgling-init.sql in the analysed
+                                       # folder runs as SQL before the sandbox closes.
+                                       "args": ["mcp", "serve", "--init", "false"]
                                                + [a for m in MODULES for a in ("-m", m)],
                                        "cwd": path,
                                        # quiet the MCP subprocess so its banner/INFO
@@ -131,9 +169,13 @@ async def ask(question, path, quiet):
                 except Exception: args = {}
                 log(f"  · {name}({json.dumps(args)[:100]})")
                 try:
-                    res = await sq.call_tool(name, args)
-                    out = "".join(getattr(b, "text", "") for b in (res.content or []))[:2000]
-                    if not out.strip(): out = "(no results)"
+                    why = refusal(name, args, path)
+                    if why:
+                        out = f"refused: {why}"
+                    else:
+                        res = await sq.call_tool(name, args)
+                        out = "".join(getattr(b, "text", "") for b in (res.content or []))[:2000]
+                        if not out.strip(): out = "(no results)"
                 except Exception as e:
                     out = f"tool error: {e}"
                 messages.append({"role": "tool", "tool_call_id": c["id"], "content": out})
