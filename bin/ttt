@@ -74,6 +74,13 @@ tl() {
   fi
 }
 
+# tl, but python takes this shell's place, so a signal sent to `ttt` reaches it.
+# Only where nothing is left for the shell to do.
+tlx() {
+  if [ -n "$KEY" ]; then export TIINY_AUTH_KEY="$KEY" TTT_KEY_SOURCE="$TL_KEY_SOURCE"; fi
+  PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" exec "$PY" "$@"
+}
+
 # Resolve the device once; sets KEY, IP (host[:port]) and MGMT.
 need_device() {
   [ -n "$KEY" ] && return 0
@@ -168,8 +175,7 @@ full_id() { tl "$HERE/tiinylib.py" full-id "$cmd" "$1"; }
 manage() {
   local j=()
   if [ "$JSON" = 1 ]; then j=(--json); fi
-  tl "$HERE/tiinylib.py" manage "$@" ${j[@]+"${j[@]}"}
-  exit $?
+  tlx "$HERE/tiinylib.py" manage "$@" ${j[@]+"${j[@]}"}
 }
 
 # A command that needs something optional says what, and exits 3.
@@ -178,7 +184,7 @@ missing() { echo "ttt $cmd: needs $1 — $2" >&2; exit 3; }
 # One chat round trip: device_chat "<text>" [<caller>] [<max_tokens>] -> answer.
 # Thinking is off, and an empty reply is an error rather than an empty answer.
 device_chat() {
-  FULL="$1" WHO="${2:-prompt}" MAXTOK="${3:-1200}" tl - <<'PYEOF'
+  FULL="$1" WHO="${2:-prompt}" MAXTOK="${3:-1200}" tlx - <<'PYEOF'
 import os, tiinylib as t
 
 def go():
@@ -324,7 +330,7 @@ else
 fi
 
 # These two take their own flags, so they leave before ttt's flag parser.
-if [ "$cmd" = tiiny ]; then tl "$HERE/tiinylib.py" tiiny "$@"; exit $?; fi
+if [ "$cmd" = tiiny ]; then tlx "$HERE/tiinylib.py" tiiny "$@"; fi
 if [ "$cmd" = decide ]; then exec "$PY" "$HERE/tiiny-decide.py" "$@"; fi
 
 # collect optional flags
@@ -438,8 +444,7 @@ case "$cmd" in
     # squackit's MCP tools over a directory. Without either, `ask` is a plain
     # question to the device: the general case, and now the default.
     #
-    # `exit $?` rather than `exec`: nothing needs to follow it, and falling
-    # through to the general path would answer the same question twice.
+    # `exec`: a kill of `ttt` must reach the python that holds the copy.
     if [ "$CODE" = 1 ] || [ "$PATH_SET" = 1 ]; then
       CPY="$(code_py)" || {
         case $? in
@@ -452,8 +457,7 @@ case "$cmd" in
       # `default`: the helper uses the loaded model. --smart turns its reasoning on.
       SQUACKIT="$(squackit_path)" \
       TIINY_ROUTE=default TIINY_THINK="$SMART" TIINY_IP="$IP" TIINY_AUTH_KEY="$KEY" \
-        TTT_KEY_SOURCE="$TL_KEY_SOURCE" "$CPY" "$HERE/tiiny-ask.py" "$ASK_Q" --path "$PATH_ARG"
-      exit $?
+        TTT_KEY_SOURCE="$TL_KEY_SOURCE" exec "$CPY" "$HERE/tiiny-ask.py" "$ASK_Q" --path "$PATH_ARG"
     fi
     device_chat "$ASK_Q" "ask"
     ;;
@@ -497,7 +501,7 @@ PYEOF
     ROUTE="${TTT_WOOLLAMA_ROUTE_FAST:-tiiny-fast}/default"; MAXTOK=4096
     [ "$SMART" = 1 ] && { ROUTE="${TTT_WOOLLAMA_ROUTE:-tiiny-chat}/default"; MAXTOK=16384; }
     [ "${TTT_VIA_WOOLLAMA:-}" = 1 ] || ROUTE=""    # direct to the device
-    PROMPT="${ARGS[0]}" ROUTE="$ROUTE" MAXTOK="$MAXTOK" SMART="$SMART" tl - <<'PYEOF'
+    PROMPT="${ARGS[0]}" ROUTE="$ROUTE" MAXTOK="$MAXTOK" SMART="$SMART" tlx - <<'PYEOF'
 import os, tiinylib as t
 prompt=os.environ["PROMPT"]
 mt=max(2048, min(int(os.environ["MAXTOK"]), 31000-len(prompt)//4))  # fit 32K context
@@ -521,7 +525,7 @@ PYEOF
     [ "$SMART" = 1 ] && { ROUTE="${TTT_WOOLLAMA_ROUTE:-tiiny-chat}/default"; MAXTOK=8192; }
     [ "${TTT_VIA_WOOLLAMA:-}" = 1 ] || ROUTE=""    # direct to the device
     echo "reviewing $(basename "$F")… (streaming live; --smart can take a few min)" >&2
-    FILE="$F" ROUTE="$ROUTE" MAXTOK="$MAXTOK" SMART="$SMART" tl - <<'PYEOF'
+    FILE="$F" ROUTE="$ROUTE" MAXTOK="$MAXTOK" SMART="$SMART" tlx - <<'PYEOF'
 import os, tiinylib as t
 path=os.environ["FILE"]
 src=open(path,encoding="utf-8",errors="replace").read().splitlines()
@@ -574,7 +578,7 @@ PYEOF
     ROUTE="${TTT_WOOLLAMA_ROUTE_FAST:-tiiny-fast}/default"; MAXTOK=2048
     [ "$SMART" = 1 ] && { ROUTE="${TTT_WOOLLAMA_ROUTE:-tiiny-chat}/default"; MAXTOK=16384; }
     [ "${TTT_VIA_WOOLLAMA:-}" = 1 ] || ROUTE=""    # direct to the device
-    RUBRIC="$(cat "$RUB")" CANDIDATE="$(cat "$CAND")" ROUTE="$ROUTE" MAXTOK="$MAXTOK" SMART="$SMART" tl - <<'PYEOF'
+    RUBRIC="$(cat "$RUB")" CANDIDATE="$(cat "$CAND")" ROUTE="$ROUTE" MAXTOK="$MAXTOK" SMART="$SMART" tlx - <<'PYEOF'
 import os, tiinylib as t
 sysmsg=("You are a STRICT grader. You get a numbered rubric of expected items and "
   "a candidate text. For EACH rubric item, output exactly one line: "
@@ -606,7 +610,7 @@ PYEOF
     # Checked before loading: the load may unload your chat model.
     command -v tiiny >/dev/null || missing "the vendor tiiny CLI" "it renders the picture; put it on PATH"
     PROMPT="${ARGS[0]}" TRANSPARENT="$TRANSPARENT" PX="$PX_ARG" OUT="$OUT" MODEL="$IMG_MODEL" KEEP="$KEEP" \
-      tl - <<'PYEOF'
+      tlx - <<'PYEOF'
 import os,shutil,subprocess,sys,tempfile, tiinylib as t
 prompt=os.environ["PROMPT"]; transparent=os.environ.get("TRANSPARENT")=="1"; out=os.environ["OUT"]
 model=os.environ["MODEL"]
@@ -719,7 +723,7 @@ PYEOF
     INFILE=""
     if [ -n "$FILE_ARG" ]; then INFILE="$FILE_ARG"
     elif [ ${#ARGS[@]} -gt 1 ]; then INFILE="$(mktemp)"; printf '%s\n' "${ARGS[@]}" > "$INFILE"; fi
-    INFILE="$INFILE" SINGLE="${ARGS[0]:-}" EMB_MODEL="$EMB_MODEL" tl - <<'PYEOF'
+    INFILE="$INFILE" SINGLE="${ARGS[0]:-}" EMB_MODEL="$EMB_MODEL" tlx - <<'PYEOF'
 import json,os,sys, tiinylib as t
 infile=os.environ["INFILE"]
 if infile:
@@ -756,7 +760,7 @@ PYEOF
       tiiny)
         need_device
         OCR_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_OCR_MODEL:-ocr}}")" || exit 1
-        IMG="$IMG" MODEL="$OCR_MODEL" OUT="$OUT_ARG" tl - <<'PYEOF'
+        IMG="$IMG" MODEL="$OCR_MODEL" OUT="$OUT_ARG" tlx - <<'PYEOF'
 import os,sys,base64, tiinylib as t
 img=os.environ["IMG"]; out=os.environ.get("OUT",""); model=os.environ["MODEL"]
 ext=os.path.splitext(img)[1].lower().lstrip(".")
@@ -797,7 +801,7 @@ if finish=="length": sys.stderr.write("ttt ocr: hit the token cap — image may 
 PYEOF
         ;;
       rapidocr)
-        IMG="$IMG" OUT="$OUT_ARG" "$PY" - <<'PYEOF'
+        IMG="$IMG" OUT="$OUT_ARG" exec "$PY" - <<'PYEOF'
 import os,sys
 img=os.environ["IMG"]; out=os.environ.get("OUT","")
 try:
@@ -851,7 +855,7 @@ PYEOF
     ASR_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_ASR_MODEL:-asr}}")" || exit 1
     # Beside the chat model, never instead of it.
     ensure_service_model "$ASR_MODEL" || exit 1
-    AUD="$AUD" OUT="$OUT_ARG" STAMPS="$STAMPS" tl - <<'PYEOF'
+    AUD="$AUD" OUT="$OUT_ARG" STAMPS="$STAMPS" tlx - <<'PYEOF'
 import os, subprocess, sys, tiinylib as t_lib
 
 RATE, SEG = 16000, 120          # 120s per request: ~20s of work, well inside the 60s cap
@@ -926,7 +930,7 @@ PYEOF
     j=(); if [ "$JSON" = 1 ]; then j=(--json); fi
     rc=0; said="$(tl "$HERE/tiinylib.py" manage load -y "$MODEL" ${j[@]+"${j[@]}"} 2>&1)" || rc=$?
     case "$said" in
-      *"could not open a new TTY"*) tl "$HERE/tiinylib.py" start load "$MODEL"; exit $?;;
+      *"could not open a new TTY"*) tlx "$HERE/tiinylib.py" start load "$MODEL";;
     esac
     printf '%s\n' "$said"; exit "$rc"
     ;;
@@ -944,7 +948,7 @@ PYEOF
     # password. Then wait for the model API to actually answer — data_state
     # flips to "unlocked" before the backend finishes coming up, and a caller
     # who stops at the flag gets a 502 a second later.
-    tl - <<'PYEOF'
+    tlx - <<'PYEOF'
 import os, sys, time, tiinylib as t
 
 def go():
@@ -1164,7 +1168,7 @@ PYEOF
     else
       CANDS=("${ARGS[@]:1}")
     fi
-    RQ="$RQ" RERANK_MODEL="${MODEL_ARG:-${TTT_RERANK_MODEL:-}}" tl - "${CANDS[@]}" <<'PYEOF'
+    RQ="$RQ" RERANK_MODEL="${MODEL_ARG:-${TTT_RERANK_MODEL:-}}" tlx - "${CANDS[@]}" <<'PYEOF'
 import os, sys, tiinylib as t
 cands = [c for c in sys.argv[1:] if c.strip()]
 if not cands:
@@ -1261,7 +1265,7 @@ PYEOF
     if [ "$ALLOWWHERE" = 1 ]; then DARGS+=(--allow-where); fi
     # Hand over the resolved key and address, as the ask --code launch above does.
     TIINY_ROUTE="$DMODEL" TIINY_IP="$IP" TIINY_AUTH_KEY="$KEY" TTT_KEY_SOURCE="$TL_KEY_SOURCE" \
-      "$PY" "$HERE/tiiny-duckeye.py" "$DQ" "${DARGS[@]}"
+      exec "$PY" "$HERE/tiiny-duckeye.py" "$DQ" "${DARGS[@]}"
     ;;
 
   prompt|dialog)
@@ -1474,7 +1478,7 @@ PYEOF
     APATH="${ARGS[0]}"
     case "$APATH" in /*) ;; *) APATH="/$APATH";; esac
     case "$APATH" in /api/v1/*) URL="${MGMT%/api/v1}$APATH";; *) URL="${MGMT}$APATH";; esac
-    URL="$URL" POST="$POST_ARG" tl - <<'PYEOF'
+    URL="$URL" POST="$POST_ARG" tlx - <<'PYEOF'
 import json, os, tiinylib as t
 post=os.environ["POST"]
 
