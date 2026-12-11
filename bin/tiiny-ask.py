@@ -18,7 +18,8 @@ Design notes baked in from evaluation:
   under $TMPDIR. Either way the file has no name, so it goes when the run goes,
   `kill -9` included. The unpacked copy sits in a tmpfs of its own, which is
   capped at the copy's size plus WORK_MARGIN_MB (not capped on a bwrap
-  without `--size`, and a run whose /work fills up exits 3).
+  without `--size`, and a run whose /work fills up exits 3; a fill that is
+  freed within 0.1 s is not seen).
 """
 import argparse, asyncio, errno, glob, io, json, os, re, shutil, stat, subprocess, sys, tarfile, tempfile
 
@@ -168,9 +169,21 @@ def copy_tree(src, tar):
             if -(-end // tarfile.RECORDSIZE) * tarfile.RECORDSIZE > limit:
                 refuse(f"{src} holds more than {COPY_LIMIT_MB} MB to copy; "
                        "point `ask --code` at a smaller folder")
-            data = f.read(size)
+            try:
+                data = f.read(size)
+            except OSError as e:
+                refuse(f"cannot read {real}: {e.strerror or e}")
         info.size = len(data)
         tar.addfile(info, io.BytesIO(data))
+
+
+def flag_file():
+    """A 4-byte file with no name, that needs no temp dir: memory, else /dev/shm, else $TMPDIR."""
+    try:
+        return os.fdopen(os.memfd_create("tiiny-ask-flag"), "r+b")
+    except (AttributeError, OSError):  # not Linux, or a sandbox that refuses memfd
+        shm = "/dev/shm" if os.access("/dev/shm", os.W_OK) else None
+        return tempfile.TemporaryFile(dir=shm)
 
 
 def pack(src):
@@ -301,12 +314,11 @@ def jail_command(squackit):
         cmd += ["--ro-bind", os.path.realpath(path), path]
     # squackit's DuckDB extensions are installed here, and it cannot fetch them.
     extensions = os.path.join(home, ".duckdb", "extensions")
-    cmd += ["--ro-bind-try", os.path.realpath(extensions), extensions,
-            "--tmpfs", WORK, "--chdir", WORK, "--clearenv"]
+    cmd += ["--ro-bind-try", os.path.realpath(extensions), extensions]
     sized = has_size(bwrap)
-    if sized:  # `with_copy` puts the real size here
-        at = cmd.index(WORK) - 1
-        cmd[at:at] = ["--size", str(WORK_MARGIN_MB * 1024 * 1024)]
+    if sized:  # `with_copy` puts the real size here; --size applies to the next --tmpfs
+        cmd += ["--size", str(WORK_MARGIN_MB * 1024 * 1024)]
+    cmd += ["--tmpfs", WORK, "--chdir", WORK, "--clearenv"]
     for key, value in (("HOME", home), ("PATH", "/usr/bin:/bin"), ("PWD", WORK),
                        ("LANG", "C.UTF-8"), ("PYTHONSAFEPATH", "1"),
                        ("FASTMCP_ENV_FILE", "/dev/null"), ("FASTMCP_TRANSPORT", "stdio"),
@@ -382,7 +394,7 @@ async def ask(question, path, quiet):
     if not os.path.isdir(path):
         refuse(f"{path} is not a folder")
     jail = jail_command(squackit)  # before the copy: no jail, no work
-    with tempfile.TemporaryFile() as flag:  # no name; the jail's watcher writes here
+    with flag_file() as flag:  # no name; the jail's watcher writes here
         full = flag.fileno()
         with pack(path) as copy:
             # The real path: a link such as ~/.local/bin/squackit is not in the jail.
@@ -400,6 +412,11 @@ async def ask(question, path, quiet):
             if answer is not None:
                 print(answer)
 
+def schema_of(tool):
+    # fastmcp warns on `inputSchema` since MCP SDK v2; older fastmcp has only that.
+    return tool.input_schema if hasattr(tool, "input_schema") else tool.inputSchema
+
+
 async def converse(question, path, quiet, command):
     # --init false: a .fledgling-init.sql runs as SQL before squackit's own sandbox
     # closes. It is not in the copy either.
@@ -411,7 +428,7 @@ async def converse(question, path, quiet, command):
         avail = {t.name: t for t in await sq.list_tools()}
         oai = [{"type": "function", "function": {
                     "name": n, "description": TOOLSET[n],
-                    "parameters": avail[n].inputSchema or {"type": "object", "properties": {}}}}
+                    "parameters": schema_of(avail[n]) or {"type": "object", "properties": {}}}}
                for n in TOOLSET if n in avail]
         log(f"[tiiny-ask] repo={path} model={ROUTE} tools={[t['function']['name'] for t in oai]}")
         messages = [
