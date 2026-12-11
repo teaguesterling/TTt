@@ -22,7 +22,8 @@ HELP = {
     "ask": (["ttt ask TEXT"],
             "Ask the loaded chat model a question. " + STDIN, [
                 ("--code [DIR]", "Ask about the code in DIR (default: this directory). "
-                                 "Needs fastmcp and squackit."),
+                                 "Needs squackit, and a python with fastmcp "
+                                 "(squackit's, or TTT_CODE_PY)."),
                 ("--librarian", "Ask a tiibrarian document corpus. Needs duckdb. The "
                                 "passages are real; claims about them are not checked."),
                 ("--topk N", "With --librarian: passages to retrieve."),
@@ -118,9 +119,11 @@ HELP = {
     "load": (["ttt load NAME"],
              "Load a model. NAME is a model ID or a role: fast smart coder embed rerank "
              "ocr image tts asr music. A role means the best such model on the device "
-             "(see ttt models --aliases). Set your own aliases in ttt/models, in your "
+             "(see ttt models --aliases). The part of an ID after the / works too, if only "
+             "one model has it. Set your own aliases in ttt/models, in your "
              "config directory. " + VENDOR, [JSON]),
-    "unload": (["ttt unload NAME"], "Unload a model. NAME is a model ID or an alias. "
+    "unload": (["ttt unload NAME"], "Unload a model. NAME is a model ID, an alias, or the part of an ID "
+               "after the / if only one model has it. "
                + VENDOR, [("--all", "Unload every model."), JSON]),
     "unlock": (["ttt unlock"],
                "Unlock the device's storage after a reboot. Until then, requests fail "

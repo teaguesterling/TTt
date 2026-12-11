@@ -2,7 +2,7 @@
 
 **Date:** 2026-08-14
 **Source:** reverse-engineered from the device management API (`:8800`) OpenAPI spec + live calls
-**Base:** `http://<device>:8800/api/v1/models/import` (device = `<device-ip>` on WiFi, DHCP-assigned, or `172.20.19.89` over USB)
+**Base:** `http://<device>/api/v1/models/import` (device = `<device-ip>` on WiFi, DHCP-assigned, or `172.20.19.89` over USB). Some firmware answers only on `:8800`; `tiiny-import-model.sh --host` tries the main port, then `:8800` after a 404. The calls below were first made on `:8800`; import over the main port has not been tried on a device.
 **Auth:** `Authorization: Bearer <pcsvr auth_key>` (from `~/.local/share/tiiny-pcsvr/auth_data/<serial>.json`)
 
 ## The endpoints
@@ -96,7 +96,7 @@ cache..."). That is a **network** error, not a missing file.
 Reproducible inspect:
 ```bash
 KEY=$(python3 -c "import json,glob,os;print(json.load(open(glob.glob(os.path.expanduser('~/.local/share/tiiny-pcsvr/auth_data/*.json'))[0]))['auth_key'])")
-curl -s -X POST http://<device-ip>:8800/api/v1/models/import/inspect \
+curl -s -X POST http://<device-ip>/api/v1/models/import/inspect   # after a 404, try :8800 \
   -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
   -d '{"hf_url":"https://huggingface.co/<owner>/<repo>"}' | python3 -m json.tool
 ```

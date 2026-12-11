@@ -223,7 +223,7 @@ venv-beside-script → venv-one-level-up → system `python3`.
 
 | command | also needs |
 |---|---|
-| `ask --code` | `squackit` from a venv beside the script, plus the `fastmcp` package (`tiiny-ask.py` imports it at the top) |
+| `ask --code` | `squackit` (on `PATH`, in a venv beside the script, or named by `SQUACKIT`), and a Python 3.11+ with `fastmcp`: `TTT_CODE_PY`, else `squackit`'s own interpreter, else `python3` |
 | `do` | `lackpy`, from a venv beside the script or on `PATH` |
 | `ask --librarian` | a `python3` with `duckdb`, and a `tiibrarian` checkout (`TIIBRARIAN_HOME`) |
 | `code`, `review`, `judge` | nothing more; with `TTT_VIA_WOOLLAMA=1`, a woollama router on `127.0.0.1:47600` (see [`woollama.md`](woollama.md)) |
@@ -270,6 +270,11 @@ one, and a following argument is consumed only when it is an existing
 directory, so `ttt ask --code "where do we parse flags"` still reads as a
 question. An explicit `--path DIR` also selects code mode, since in `ask` it
 never meant anything else.
+
+squackit is started without its `conversations` module (and `fts`). That module
+reads every Claude Code log under `~/.claude/projects` into memory before the
+server answers: measured, 300 s and 7 GB on one workstation, against 5 s and
+0.3 GB without it.
 
 ## `tiiny-librarian.py` — answer from a corpus (loose)
 

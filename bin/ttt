@@ -159,6 +159,10 @@ payload_file() {                        # payload_file "<usage line>" -> a path 
 # does a model id reason? (Thinking route, or the 35B which always reasons)
 is_thinking() { case "$1" in *Thinking*|*35B*|*35b*) return 0;; *) return 1;; esac; }
 
+# `load` and `unload` also take the part of an id after the `/`, when only one
+# model on the unit has it. Exit 2: several do.
+full_id() { tl "$HERE/tiinylib.py" full-id "$cmd" "$1"; }
+
 # Device management is the vendor CLI's job. Run it on the unit ttt would use,
 # and exit with its code.
 manage() {
@@ -207,6 +211,26 @@ librarian_py() {
   for c in "$PY" "$HOME/.local/share/venv/bin/python" python3; do
     [ -n "$c" ] || continue
     command -v "$c" >/dev/null 2>&1 || [ -x "$c" ] || continue
+    if "$c" -c "$probe" >/dev/null 2>&1; then printf '%s' "$c"; return 0; fi
+  done
+  return 1
+}
+
+# `ttt ask --code` needs fastmcp, which $PY often lacks, while the interpreter
+# squackit is installed in has it. Same rules as librarian_py: an explicit
+# TTT_CODE_PY is used or refused (2); otherwise the first that can (1: none can).
+code_py() {
+  local c s first="" behind=""
+  local probe='import sys; sys.version_info >= (3, 11) or sys.exit(1); from fastmcp import Client'
+  if [ -n "${TTT_CODE_PY:-}" ]; then
+    "$TTT_CODE_PY" -c "$probe" >/dev/null 2>&1 || return 2
+    printf '%s' "$TTT_CODE_PY"; return 0
+  fi
+  s="${SQUACKIT:-$(command -v squackit 2>/dev/null || true)}"
+  if [ -f "$s" ]; then IFS= read -r first 2>/dev/null < "$s" || true; fi
+  case "$first" in '#!/'*python*) behind="${first#\#!}"; behind="${behind%% *}";; esac
+  for c in "$behind" "$PY" python3; do
+    [ -n "$c" ] || continue
     if "$c" -c "$probe" >/dev/null 2>&1; then printf '%s' "$c"; return 0; fi
   done
   return 1
@@ -406,11 +430,17 @@ case "$cmd" in
     # `exit $?` rather than `exec`: nothing needs to follow it, and falling
     # through to the general path would answer the same question twice.
     if [ "$CODE" = 1 ] || [ "$PATH_SET" = 1 ]; then
+      CPY="$(code_py)" || {
+        case $? in
+          2) echo "ttt ask --code: TTT_CODE_PY=$TTT_CODE_PY cannot import fastmcp on Python 3.11+" >&2;;
+          *) echo "ttt ask --code: needs fastmcp — install squackit (it brings fastmcp), or set TTT_CODE_PY" >&2;;
+        esac
+        exit 3; }
       # Pass the RESOLVED key and address, as the librarian launch above does,
       # so the helper talks to the same unit with the same key as `ttt status`.
       # `default`: the helper uses the loaded model. --smart turns its reasoning on.
       TIINY_ROUTE=default TIINY_THINK="$SMART" TIINY_IP="$IP" TIINY_AUTH_KEY="$KEY" \
-        TTT_KEY_SOURCE="$TL_KEY_SOURCE" "$PY" "$HERE/tiiny-ask.py" "$ASK_Q" --path "$PATH_ARG"
+        TTT_KEY_SOURCE="$TL_KEY_SOURCE" "$CPY" "$HERE/tiiny-ask.py" "$ASK_Q" --path "$PATH_ARG"
       exit $?
     fi
     device_chat "$ASK_Q" "ask"
@@ -876,6 +906,7 @@ PYEOF
       exit 2
     fi
     MODEL="$(resolve_model "${ARGS[0]}")" || exit 1
+    MODEL="$(full_id "$MODEL")" || exit $?
     tl "$HERE/tiinylib.py" require-installed load "$MODEL" || exit 1
     if (: </dev/tty) 2>/dev/null; then manage load -y "$MODEL"; fi
     # No terminal. The vendor `load` opens one even with -y, so when it says it
@@ -892,6 +923,7 @@ PYEOF
     if [ "${ARGS[0]:-}" = "--all" ] || [ "$ALL" = 1 ]; then manage unload --all -y; fi
     if [ -z "${ARGS[0]:-}" ]; then echo "usage: ttt unload <alias|MODEL_ID> | --all" >&2; exit 2; fi
     MODEL="$(resolve_model "${ARGS[0]}")" || exit 1
+    MODEL="$(full_id "$MODEL")" || exit $?
     manage unload -y "$MODEL"
     ;;
 

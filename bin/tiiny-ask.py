@@ -18,7 +18,8 @@ import argparse, asyncio, json, os, shutil, sys
 try:
     from fastmcp import Client
 except ImportError:
-    print("tiiny-ask: `ttt ask --code` needs fastmcp — pip install fastmcp", file=sys.stderr)
+    print("tiiny-ask: needs fastmcp — run it as `ttt ask --code`, which finds a python that has it",
+          file=sys.stderr)
     sys.exit(3)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -53,6 +54,11 @@ def squackit_bin():
     raise SystemExit(3)
 ROUTE = os.environ.get("TIINY_ROUTE", "default")  # device model id; 'default' = the loaded one
 MAX_STEPS = 12
+# squackit's default modules, minus `conversations`: that one reads every Claude
+# Code log under ~/.claude/projects into memory at startup (measured: 300 s and
+# 7 GB on one workstation, against 5 s and 0.3 GB without), and no tool below uses
+# it. `fts` is left out with it.
+MODULES = "sandbox dr_fledgling source code docs repo structural workflows help".split()
 
 # Curated, high-signal squackit tools with usage hints (the model only sees these).
 TOOLSET = {
@@ -84,7 +90,8 @@ def chat(messages, tools, max_tokens):
 async def ask(question, path, quiet):
     # cwd (not env PWD) is what scopes squackit to the target repo — the stdio
     # transport otherwise spawns it in the parent's cwd and analyzes the wrong tree.
-    cfg = {"mcpServers": {"squackit": {"command": squackit_bin(), "args": ["mcp", "serve"],
+    cfg = {"mcpServers": {"squackit": {"command": squackit_bin(), "args": ["mcp", "serve"]
+                                               + [a for m in MODULES for a in ("-m", m)],
                                        "cwd": path,
                                        # quiet the MCP subprocess so its banner/INFO
                                        # logs don't pollute the companion's output
