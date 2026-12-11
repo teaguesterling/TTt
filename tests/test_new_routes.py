@@ -115,8 +115,8 @@ def classify():
     check("a choice and its label from the device print without control characters",
           r[0] == 0 and "x" in r[1] and not raw(r[1]), r)
     dev.stop()
-    score = {"type": "score", "score": 1.0, "legend": {"0": EVIL, "1\x1f": "hi"},
-             "probabilities": {"0": 0.5, "1\x1f": 0.5}}
+    score = {"type": "score", "score": 1.0, "legend": {"0": EVIL, "1\x0b": "hi"},
+             "probabilities": {"0": 0.5, "1\x0b": 0.5}}
     dev = FakeDevice(running=[CHAT], installed=[CHAT, D3],
                      replies={"/v1/systemone": {"answers": {"q": score}}}).start()
     r = h.ttt("classify", "Q?", text, "--level", "a", "--level", "b", env=h.legacy(dev))
