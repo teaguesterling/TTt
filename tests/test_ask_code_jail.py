@@ -416,8 +416,14 @@ def killed():
     kill_mid_run("kill -9 tiiny-ask", lambda ttt, pids: holder(pids))
 
 
+def killed_wrapper():
+    print("== kill -9 of `ttt` itself ends the run ==")
+    kill_mid_run("kill -9 ttt", lambda ttt, pids: ttt)
+
+
 GROUPS = {g.__name__: g for g in (dotenv, planted_db, linked_db, init_sql, absolute_find,
-                                  no_jail, walls, copy_rules, killed)}
+                                  no_jail, walls, copy_rules, killed,
+                                  killed_wrapper)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
