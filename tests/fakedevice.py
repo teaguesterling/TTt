@@ -36,6 +36,8 @@ INSTALLED = tuple(TYPES)  # what a FakeDevice has unless told otherwise
 RERANK = "Qwen/Qwen3-Reranker-0.6B"
 MUSIC = "tencent/SongGeneration-v2-large"
 TYPES[MUSIC] = "Music Generation"  # not in INSTALLED unless a test says so
+D3, D3_BIG = "vllm-sr/d3-lite", "vllm-sr/d3"  # decision models, for /v1/systemone
+TYPES.update({D3: "Text Classification", D3_BIG: "Text Classification"})
 TYPES.update({RERANK: "Text Reranking", "Qwen/Qwen3-Embedding-4b": "Text Embedding",
               "nvidia/Parakeet-TDT-0.6B-V3": "ASR", "hexgrad/Kokoro-82M": "Text-to-Speech",
               "google/gemma-4-26B-A4B-it": "Image-Text-to-Text"})
@@ -179,11 +181,40 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/v1/model-logs/sessions/s1/entries" and d.logs:
             return self.send(200, {"items": [{"ts": "2026-01-01T00:00:00", "level": "info",
                                               "message": "a log line"}]})
+        if path == "/v1/systemone" and method == "POST":
+            body = body or {}
+            if body.get("model") not in d.running:
+                return self.send(404, {"error": {"code": 404, "type": "model_not_found"}})
+            if not body.get("state") or not body.get("questions"):
+                return self.send(400, {"error": {"message": '"state" must be provided'}})
+            return self.send(200, {"model": body["model"], "answers": {
+                name: self.answer(q) for name, q in body["questions"].items()}})
+        if path == "/api/v1/sys/storage":
+            return self.send(200, {"data": {"total_bytes": 800 * 2 ** 30,
+                                            "used_bytes": 300 * 2 ** 30,
+                                            "remaining_bytes": 500 * 2 ** 30}})
+        if path == "/api/v1/statistics/week_usage":
+            if "start_date=" not in self.path:
+                return self.send(422, {"error": {"message": "start_date: Field required"}})
+            one = {"prompt_tokens": 1000, "completion_tokens": 20, "total_tokens": 1020,
+                   "request_count": 2}
+            return self.send(200, {"2026-01-01": {CHAT: one}, "2026-01-02": {},
+                                   "2026-01-03": {CHAT: one, EMB: dict(one, request_count=1)}})
+        if path == "/api/services":
+            return self.send(200, [
+                {"id": "a", "name": "openwebui", "status": "stopped",
+                 "ports": [{"host_port": 9891}], "compose_file": "SECRET-COMPOSE"},
+                {"id": "b", "name": "evil\x1b[2J", "status": "running", "ports": []}])
         if path == "/v1/images/generations":
             return self.send(200, {"data": [{"b64_json": base64.b64encode(b"PNGfake").decode()}]})
 
         if path.startswith("/api/v1/models/") and not d.mgmt:
             return self.send(404, {"error": "no such route"})
+        if path == "/api/v1/models/storage":
+            return self.send(200, {"success": True, "data": {
+                "total_size_bytes": 3 * 2 ** 30, "model_count": 2, "models": [
+                    {"model_id": EMB, "size_bytes": 2 ** 30},
+                    {"model_id": CHAT, "size_bytes": 2 * 2 ** 30}]}})
         if path == "/api/v1/models/running":
             for m in list(d.starting):
                 d.starting[m] -= 1
@@ -205,7 +236,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                                    "npu_available": 100 - used})
         if path.endswith("/unload_candidate") and method == "GET":
             model = urllib.parse.unquote(path[len("/api/v1/models/"):-len("/unload_candidate")])
+            if model not in d.installed:
+                return self.send(404, {"error": {"message": "Model %s not found." % model}})
+            used = sum(map(d.share, d.running))
             reply = {"unload_required": d.npu is not None and not d.fits(model),
+                     "npu_required": d.share(model), "npu_available": 100 - used,
                      "target_model": {"model_id": model, "npu_usage": d.share(model)}}
             if reply["unload_required"]:
                 reply["candidate"] = {"model_id": max(d.running, key=d.share)}
@@ -235,6 +270,20 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/v1/boom":
             return self.send(500, b"Internal Server Error", "text/plain")
         return self.send(404, {"error": "no such route"})
+
+    @staticmethod
+    def answer(q):
+        """Like the real device, the question is read from `instructions` only."""
+        if q["type"] == "choice":
+            names = list(q["criteria"])
+            probs = {n: (0.9 if i == len(names) - 1 else 0.1 / (len(names) - 1))
+                     for i, n in enumerate(names)}
+            return {"type": "choice", "choice": names[-1], "probabilities": probs}
+        if q["type"] == "score":
+            levels = {str(i): t for i, t in enumerate(q["criteria"])}
+            return {"type": "score", "score": 1.25, "legend": levels,
+                    "probabilities": {i: 1 / len(levels) for i in levels}}
+        return {"type": "noul", "noul": 0.2 if "praise" in q.get("instructions", "") else 0.9}
 
     def chat(self, body):
         d = self.device
