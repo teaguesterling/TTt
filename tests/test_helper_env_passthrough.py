@@ -31,6 +31,7 @@ KEY = "vendor-config-key-not-real"
 ADDR = "203.0.113.17"            # TEST-NET-3, never a real host
 
 SHIM = """#!/usr/bin/env bash
+case "$*" in *"from fastmcp"*) exit 0;; esac  # ttt asking: can this one run it?
 for a in "$@"; do
   case "$a" in
     *tiiny-ask.py|*tiiny-duckeye.py)
@@ -61,7 +62,9 @@ with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as bin
 
     env = dict(os.environ)
     env.update({"HOME": home, "PATH": binz + os.pathsep + env["PATH"],
-                "TIINY_HOST": "no-bridge.invalid", "TIINY_AUTH_HOST": "no-bridge.invalid"})
+                "TIINY_HOST": "no-bridge.invalid", "TIINY_AUTH_HOST": "no-bridge.invalid",
+                # or ttt picks the interpreter of an installed squackit over the shim
+                "TTT_CODE_PY": shim})
     for k in ("TIINY_IP", "TIINY_AUTH_KEY", "TIINY_MGMT", "TTT_DEVICE", "XDG_CONFIG_HOME"):
         env.pop(k, None)
 

@@ -905,6 +905,21 @@ def _cli(argv):
             print(user_alias(name) or name)
         else:
             print(run(who, lambda: resolve().resolve_model(name)))
+    elif what == "full-id":
+        who, name = argv[1], argv[2]
+        if "/" in name:  # already an id: no need to ask the device
+            print(name)
+            return
+        have = run(who, lambda: resolve().installed())
+        found = [m for m in have if m.split("/", 1)[-1] == name]
+        if name in have or not found:
+            print(name)
+        elif len(found) == 1:
+            print(found[0])
+        else:
+            print("ttt %s: %s matches more than one model; use the full id:\n  %s"
+                  % (who, name, "\n  ".join(found)), file=sys.stderr)
+            sys.exit(2)
     elif what == "aliases":
         d = resolve()
         have = run("models", d.installed)

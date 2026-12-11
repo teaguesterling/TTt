@@ -315,14 +315,48 @@ $ ttt -C mytiiny do "return the number of lines in troubleshooting.md that menti
 
 *exit 0 · 7.1 s*
 
-`ask --code` answers questions about a source tree. It needs the `fastmcp` and `squackit` Python packages. This computer lacks `fastmcp`.
+`ask --code` answers questions about a source tree. The device's chat model reads the code through `squackit`'s tools. It needs `squackit`, and a Python with `fastmcp`. `ttt` takes the first that has it: `TTT_CODE_PY` if you set it, then `squackit`'s own interpreter, then `python3`.
+
+The model can read only files under that folder. `squackit` can write a cache file, `.pluckit.duckdb`, in it.
 
 ````text
-$ ttt -C mytiiny ask --code . "Which function finds the device address?"
-tiiny-ask: `ttt ask --code` needs fastmcp — pip install fastmcp
+$ ttt -C mytiiny ask --code bin "Where is the function resolve_model defined?"
+[tiiny-ask] repo=…/TTt/bin model=default tools=['project_overview', 'explore', 'find', 'find_names', 'search', 'investigate', 'call_graph', 'read_source']
+  · find({"source": "**/*.py", "selector": ".fn#resolve_model"})
+`resolve_model` is defined in `…/TTt/bin/tiinylib.py` at lines 464–474.
 ````
 
-*exit 3 · 2.7 s*
+*exit 0 · 23 s* (a deprecation warning from `fastmcp` is left out)
+
+`ask --librarian` answers from a [tiibrarian](https://github.com/teaguesterling/tiibrarian) document corpus. The passages it retrieves are real. The model's claims about them are not checked.
+
+````text
+$ ttt -C mytiiny ask --librarian --topk 4 "how do you purify water with bleach"
+[librarian] 4 passages, best score 0.715
+[librarian] loose mode — retrieval is exact, claims are NOT checked against the passages
+The provided passages do not answer the question. While Passage [3] mentions that "Chlorinated lime or bleach is used" for water purification, it does not provide instructions on how to use it. The other passages discuss sewage, UV filters, or general definitions without explaining the specific method of purifying water with bleach.
+
+Sources
+  [1] www.survivorlibrary.com__library__water_purification_and_sewage_disposal_1913.pdf#p.3
+  [2] www.survivorlibrary.com__library__the_bacterial_purification_of_sewage_1901.pdf#p.2
+  [3] www.survivorlibrary.com__library__sanitation_practically_applied_1917.pdf#p.287
+  [4] UV_water_filter/es#p.0
+````
+
+*exit 0 · 19 s*
+
+`--raw` prints the passages and asks no model. To use it you need:
+
+- a `tiibrarian` checkout, in `~/Projects/tiibrarian` or where `TIIBRARIAN_HOME` says, with what its README asks for (`cordexa` among them);
+- a Python with `duckdb` (`TIIBRARIAN_PY` names one);
+- a corpus: a vector index and its text database. Name them in tiibrarian's paths file, `paths.env` (its README says where it goes), or in a file you pass with `--corpus`:
+
+````text
+TIIBRARIAN_VORTEX_SHARDS=/path/to/vectors.vortex
+TIIBRARIAN_SL_DB=/path/to/text.duckdb
+````
+
+`ttt` loads the embedding model beside the chat model, and it stays loaded.
 
 ## Choosing and ranking
 
@@ -620,18 +654,7 @@ something is missing.
 
 *exit 0 · 0.1 s*
 
-`music` **did not work on this unit.** It loads the model, then connects to the unit's port 8800, which refuses the connection:
-
-````text
-$ ttt -C mytiiny music "slow piano, rainy evening" --seconds 5 --out piano.wav
-loading tencent/SongGeneration-v2-large on the device…
-generating 5s (about 40s of work)…
-ttt music: cannot reach the device at <unit-ip>:8800 ([Errno 111] Connection refused)
-````
-
-*exit 1 · 9.4 s*
-
-The model itself works: the same request, sent by hand to port 80, returned a 5-second, 48 kHz stereo WAV after 41 s. `ttt music` has no option to use that port.
+`music` is shown below, under [Making music](#making-music).
 
 The speech, rerank and music models stay loaded after use. All of them fit beside the chat model, at 95% of the NPU:
 
@@ -659,6 +682,15 @@ Model(s) unloaded successfully.
 
 *exit 0 · 3.5 s*
 
+`load` and `unload` also take the part of an ID after the `/`, if only one model on the unit has it. If several do, `ttt` lists them and exits 2.
+
+````text
+$ ttt -C mytiiny unload Qwen3-Embedding-0.6B
+Model(s) unloaded successfully.
+````
+
+*exit 0 · 5 s*
+
 `say --play` and `music --play` also need an audio player. `--play` was not tested.
 
 ### Making music
@@ -684,6 +716,18 @@ duration=5.000000
 ````
 
 *exit 0 · 0.1 s*
+
+Without `--seconds` the clip is 10 seconds long:
+
+````text
+$ ttt -C mytiiny music "slow piano, rainy evening" --out default.wav
+loading tencent/SongGeneration-v2-large on the device…
+generating 10s (about 80s of work)…
+10.0s, 48000 Hz, 2 channels, 1920044 bytes
+wrote default.wav
+````
+
+*exit 0 · 63 s*
 
 The model fitted beside the chat model, so it stayed loaded; `ttt unload` frees it. When it does not fit, the device unloads other models, and `ttt` loads them again after the render unless you pass `--keep` (not captured here: tested on a fake device only).
 
@@ -823,10 +867,11 @@ Unloading the chat model is not captured, because it stops every text command un
 ````text
 $ COLUMNS=40 ttt unload --help
 ttt unload NAME
-  Unload a model. NAME is a model ID or
-  an alias. Runs the vendor CLI on the
-  selected device and exits with its
-  code.
+  Unload a model. NAME is a model ID, an
+  alias, or the part of an ID after the
+  / if only one model has it. Runs the
+  vendor CLI on the selected device and
+  exits with its code.
 
 --all
   Unload every model.

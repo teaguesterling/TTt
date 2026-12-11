@@ -216,6 +216,9 @@ OCR (`/v1/ocr`), and 3D (`/v1/3d/{upstream_path}`).
 **Model logs** (`/api/v1/model-logs/*`): sessions, entries, raw, timeline,
 cleanup. **Runtime inference sessions only** — no record of downloads or
 imports, so it will not tell you why an install failed.
+Which port serves them depends on the firmware: some units answer on the main
+port, others only on `:8800`. `ttt logs` asks the main port, then `:8800` after
+a 404.
 
 **Statistics** (`/api/v1/statistics/*`): today / week / app totals.
 

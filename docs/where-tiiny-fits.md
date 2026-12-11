@@ -108,8 +108,8 @@ Measured here unless noted. Several of these were unexplored until today.
 | **Reranking** | **works** | **0.29 s**, correctly ordered |
 | ASR | available | offline recognition, forced aligner, interim results |
 | Image generation | 5 models | untested |
-| Music generation | 1 model | untested |
-| TTS | **unavailable** | `/health` → `tts.available: false`; no TTS model in catalogue |
+| Music generation | 1 model | **works**: a 10 s clip in 63 s, model load included (2026-12-10) |
+| TTS | **works** | needs a TTS model installed first (`Supertone/supertonic-3`); see the [manual](manual.md) |
 
 `GET /v1/capabilities` reports, for the currently loaded model: `supports_chat`,
 `supports_vision`, `supports_images`, `supports_video`, `is_ocr`, input/output
