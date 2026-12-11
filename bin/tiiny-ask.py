@@ -82,7 +82,11 @@ TOOLSET = {
 PATH_ARGS = ("source", "file_pattern", "file_path", "path", "root")
 
 
-COPY_LIMIT_MB = 200
+COPY_LIMIT_MB = 200  # of tar: headers and block padding count
+# /work, the tmpfs the copy is unpacked into, is sized to the unpacked copy plus
+# this much, for the parse cache squackit writes there. It is the most RAM that
+# a run adds beyond the copy itself.
+WORK_MARGIN_MB = 1024
 WORK = "/work"  # where the copy appears inside the jail
 
 
@@ -137,7 +141,7 @@ def copy_tree(src, tar):
     the folder and would be copied under its own name.
     """
     src = os.path.realpath(src)
-    left = COPY_LIMIT_MB * 1024 * 1024
+    limit = COPY_LIMIT_MB * 1024 * 1024
     for rel in listed(src):
         real = os.path.realpath(os.path.join(src, rel))
         if not (wanted(rel) and inside(src, real) and wanted(os.path.relpath(real, src))):
@@ -150,13 +154,16 @@ def copy_tree(src, tar):
         except OSError:
             continue  # deleted since git listed it, or not readable
         with f:
-            left -= os.fstat(f.fileno()).st_size
-            if left < 0:
-                refuse(f"{src} holds more than {COPY_LIMIT_MB} MB of files to copy; "
+            size = os.fstat(f.fileno()).st_size
+            info = tarfile.TarInfo(rel)
+            info.size, info.mode = size, 0o644
+            # What the archive grows by: its header(s), and the data padded to blocks.
+            grows = len(info.tobuf(tar.format, tar.encoding, tar.errors)) + -(-size // 512) * 512
+            if tar.offset + grows > limit:
+                refuse(f"{src} holds more than {COPY_LIMIT_MB} MB to copy; "
                        "point `ask --code` at a smaller folder")
-            data = f.read(os.fstat(f.fileno()).st_size)
-        info = tarfile.TarInfo(rel)
-        info.size, info.mode = len(data), 0o644
+            data = f.read(size)
+        info.size = len(data)
         tar.addfile(info, io.BytesIO(data))
 
 
@@ -193,8 +200,15 @@ def with_copy(jail, fd):
     """`jail`, extended to unpack the archive at `fd` into the jail before the command.
 
     The MCP client closes inherited fds, so a shell reopens this process's one as
-    fd 3, which bwrap passes through.
+    fd 3, which bwrap passes through. /work is sized to the unpacked copy (a page
+    per file, at least) plus WORK_MARGIN_MB.
     """
+    with open(f"/proc/self/fd/{fd}", "rb") as f, tarfile.open(fileobj=f) as tar:
+        page = os.sysconf("SC_PAGE_SIZE")
+        room = sum(-(-m.size // page) * page for m in tar)
+    size = max(room, os.fstat(fd).st_size) + WORK_MARGIN_MB * 1024 * 1024
+    at = jail.index("--size")
+    jail = jail[:at + 1] + [str(size)] + jail[at + 2:]
     return (["/bin/sh", "-c", 'exec "$@" 3<"$0"', f"/proc/{os.getpid()}/fd/{fd}"] + jail
             + ["/bin/sh", "-c", 'tar -xmf - <&3 && exec 3<&- && exec "$@"', "sh"])
 
@@ -263,7 +277,9 @@ def jail_command(squackit):
     # squackit's DuckDB extensions are installed here, and it cannot fetch them.
     extensions = os.path.join(home, ".duckdb", "extensions")
     cmd += ["--ro-bind-try", os.path.realpath(extensions), extensions,
-            "--tmpfs", WORK, "--chdir", WORK, "--clearenv"]
+            # `with_copy` puts the real size here; an older bwrap fails the probe below.
+            "--size", str(WORK_MARGIN_MB * 1024 * 1024), "--tmpfs", WORK,
+            "--chdir", WORK, "--clearenv"]
     for key, value in (("HOME", home), ("PATH", "/usr/bin:/bin"), ("PWD", WORK),
                        ("LANG", "C.UTF-8"), ("PYTHONSAFEPATH", "1"),
                        ("FASTMCP_ENV_FILE", "/dev/null"), ("FASTMCP_TRANSPORT", "stdio"),
