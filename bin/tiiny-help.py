@@ -24,7 +24,10 @@ HELP = {
                 ("--code [DIR]", "Ask about the code in DIR (default: this directory). "
                                  "Needs squackit, a python with fastmcp (squackit's, "
                                  "or TTT_CODE_PY), and bwrap. squackit runs in a jail, "
-                                 "with no network, on a copy of DIR; DIR is only read."),
+                                 "with no network, on a copy of DIR; DIR is only read. "
+                                 "The copy is up to 200 MB of tar, in RAM or under "
+                                 "$TMPDIR; its tmpfs in the jail may grow 1024 MB "
+                                 "past the copy's size."),
                 ("--librarian", "Ask a tiibrarian document corpus. Needs duckdb. The "
                                 "passages are real; claims about them are not checked."),
                 ("--topk N", "With --librarian: passages to retrieve."),

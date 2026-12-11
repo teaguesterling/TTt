@@ -14,7 +14,10 @@ Design notes baked in from evaluation:
 - device serves one model at a time; ensure the target is loaded before use.
 - squackit runs in a bubblewrap jail on a throwaway copy of the folder: it, and
   the libraries under it, read config from whatever folder they start in. The
-  copy is only ever in memory, so it goes when the run goes, `kill -9` included.
+  copy is in RAM when /dev/shm is writable (tmpfs pages can swap), else in a file
+  under $TMPDIR. Either way the file has no name, so it goes when the run goes,
+  `kill -9` included. The unpacked copy sits in a tmpfs of its own, which is
+  capped at the copy's size plus WORK_MARGIN_MB.
 """
 import argparse, asyncio, errno, glob, io, json, os, re, shutil, stat, subprocess, sys, tarfile, tempfile
 

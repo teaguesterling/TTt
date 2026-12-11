@@ -317,7 +317,9 @@ $ ttt -C mytiiny do "return the number of lines in troubleshooting.md that menti
 
 `ask --code` answers questions about a source tree. The device's chat model reads the code through `squackit`'s tools. It needs `squackit`, a Python with `fastmcp`, and `bwrap` (bubblewrap). `ttt` takes the first that has it: `TTT_CODE_PY` if you set it, then `squackit`'s own interpreter, then `python3`.
 
-`squackit` runs in a jail, with no network and no view of your home, on a copy of the folder: your folder is only read. The copy holds what `git ls-files` lists (all files outside a git repo), without top-level dot files or `.env` files, up to 200 MB.
+`squackit` runs in a jail, with no network and no view of your home, on a copy of the folder: your folder is only read. The copy holds what `git ls-files` lists (all files outside a git repo), without top-level dot files or `.env` files, up to 200 MB (counted as tar, so each file also costs a 512-byte header).
+
+The copy is in RAM when `/dev/shm` is writable (tmpfs pages can swap to disk), else in a file under `$TMPDIR`. It has no name, so a killed run leaves nothing behind. If `/dev/shm` is full, `ask --code` uses `$TMPDIR`; if that is full too, it stops with one line. The jail unpacks the copy into a tmpfs that holds at most the copy plus 1024 MB for squackit's cache.
 
 ````text
 $ ttt -C mytiiny ask --code bin "Where is the function resolve_model defined?"
