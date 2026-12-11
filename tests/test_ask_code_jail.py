@@ -84,8 +84,8 @@ def listening(port):
     return False
 
 
-def kill_tree(pid):
-    """`pid` and all its descendants: the MCP server starts its own session."""
+def descendants(pid):
+    """`pid` and all its descendants."""
     kids = {}
     for d in os.listdir("/proc"):
         if d.isdigit():
@@ -98,7 +98,12 @@ def kill_tree(pid):
     while todo:
         found.append(todo.pop())
         todo += kids.get(found[-1], [])
-    for p in found:
+    return found
+
+
+def kill_tree(pid):
+    """`pid` and all its descendants: the MCP server starts its own session."""
+    for p in descendants(pid):
         try:
             os.kill(p, 9)
         except ProcessLookupError:
@@ -326,22 +331,41 @@ def copy_rules():
           r[0] == 3 and "200 MB" in r[2] and sent == "[]", r)
 
 
-def copies(root, marker):
-    """Files under `root` whose content holds `marker`."""
-    found = []
-    for d, _, files in os.walk(root):
-        for f in files:
-            try:
-                with open(os.path.join(d, f), "rb") as fh:
-                    if marker in fh.read():
-                        found.append(os.path.relpath(os.path.join(d, f), root))
-            except OSError:
-                pass
+def alive(pid):
+    try:
+        with open("/proc/%d/stat" % pid) as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return False
+
+
+def holder(pids):
+    """The python running tiiny-ask.py, which holds the copy."""
+    for pid in pids:
+        try:
+            with open("/proc/%d/cmdline" % pid, "rb") as f:
+                argv = f.read().split(b"\0")
+        except OSError:
+            continue
+        if (len(argv) > 1 and b"python" in os.path.basename(argv[0])
+                and argv[1].endswith(b"/tiiny-ask.py")):
+            return pid
+
+
+def names(tmp):
+    """Our entries in /dev/shm, and everything directly in `tmp`."""
+    found = {os.path.join(tmp, n) for n in os.listdir(tmp)}
+    for e in os.scandir("/dev/shm"):
+        try:
+            if e.stat(follow_symlinks=False).st_uid == os.getuid():
+                found.add(e.path)
+        except OSError:
+            pass
     return found
 
 
-def killed():
-    print("== kill -9 mid-run leaves no copy of the folder behind ==")
+def kill_mid_run(label, victim):
+    """Start `ttt ask --code`, SIGKILL `victim(ttt_pid, pids)` mid-run, look for leftovers."""
     h, proj, outside = setup()
     tmp = os.path.join(h.root, "tmp")
     os.makedirs(tmp)
@@ -355,20 +379,41 @@ def killed():
         return real(handler, body)
 
     fakedevice._Handler.chat = chat
+    before, pids, p = names(tmp), [], None
     try:
         p = subprocess.Popen([td.TTT, "ask", "--code", proj, "where is main"], cwd=h.root,
                              env=h.legacy(dev, SQUACKIT=SQUACKIT, TMPDIR=tmp),
                              start_new_session=True, stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         reached = asked.wait(90)
-        # ttt itself only, as the OOM killer would; the jail must follow it down.
-        os.kill(p.pid, 9)
-        p.wait(timeout=20)
+        pids = descendants(p.pid)
+        target = victim(p.pid, pids)
+        check("%s: the run got as far as asking the device" % label, reached and target, pids)
+        if not target:
+            return
+        os.kill(target, 9)
+        deadline = time.time() + 5
+        while any(map(alive, pids)) and time.time() < deadline:
+            p.poll()
+            time.sleep(0.05)
+        left = [x for x in pids if alive(x)]
+        check("%s: no process of the run is left" % label, not left, left)
+        new = sorted(names(tmp) - before)
+        check("%s: no new name in /dev/shm or TMPDIR" % label, not new, new)
     finally:
         fakedevice._Handler.chat = real
-    check("kill -9: the run got as far as asking the device", reached)
-    left = copies(tmp, b"INSIDE-VALUE-71")
-    check("kill -9: no copy of the folder is left under TMPDIR", not left, left)
+        for x in filter(alive, pids):  # whatever a failing case left running
+            try:
+                os.kill(x, 9)
+            except ProcessLookupError:
+                pass
+        if p:
+            p.wait(timeout=20)
+
+
+def killed():
+    print("== kill -9 of the process that holds the copy leaves nothing ==")
+    kill_mid_run("kill -9 tiiny-ask", lambda ttt, pids: holder(pids))
 
 
 GROUPS = {g.__name__: g for g in (dotenv, planted_db, linked_db, init_sql, absolute_find,
