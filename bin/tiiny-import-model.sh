@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tiiny-import-model.sh — import a HuggingFace model onto the Tiiny device via its
-# management API (:8800), with the behaviors learned the hard way:
+# management API, with the behaviors learned the hard way:
 #
 #   * inspect first; a GGUF-only repo (no config.json) fails TOOLKIT_NOT_FOUND —
 #     you need a safetensors/transformers repo the toolkit matcher can identify.
@@ -56,7 +56,7 @@ done
 # ---- device + auth ----------------------------------------------------------
 HERE="$(dirname "$(readlink -f "$0")")"
 # Address and key come from one lookup, the one `ttt` uses. --host forces a
-# direct connection to :8800 (like TIINY_IP); it cannot be combined with a
+# direct connection (like TIINY_IP); it cannot be combined with a
 # selected device, whose key belongs to that device's address.
 # Key: TIINY_AUTH_KEY (portable) > TIINY_KEY (legacy) > tiinylib.py's lookup.
 if [ -n "$HOST_OVERRIDE" ]; then
@@ -72,9 +72,13 @@ fi
 e="$(python3 "$HERE/tiinylib.py" shell-env)" || exit 1
 eval "$e"
 URL_BASE="$TL_BASE"; MGMT="$TL_MGMT"; KEY="$TL_KEY"
-[ -z "$HOST_OVERRIDE" ] || MGMT="http://$HOST_OVERRIDE:8800/api/v1"
 # `-H @<(bearer)`: the key stays out of curl's argv, which `ps` shows.
 bearer() { printf 'Authorization: Bearer %s\n' "$KEY"; }
+# --host talks to the main port; :8800 only if that one answers 404.
+if [ -n "$HOST_OVERRIDE" ] && [ "$(curl -s -m 10 -o /dev/null -w '%{http_code}' "$MGMT/models/running" \
+     -H @<(bearer))" = 404 ]; then
+  MGMT="http://$HOST_OVERRIDE:8800/api/v1"
+fi
 say(){ printf '%s\n' "$*" >&2; }
 
 # ---- build the JSON body (reused by inspect + import) -----------------------

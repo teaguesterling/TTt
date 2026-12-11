@@ -147,6 +147,9 @@ rather than advancing — pause it.
 **whole SSE stream it returns**. The terminal error appears there, not in the
 polled job record.
 
+**`tiiny download` never exits:** without a terminal it can install the model and
+then hang; run it in a terminal, or as `script -qefc "tiiny download <model>" /dev/null`.
+
 **Reclaiming space after a failure:** `POST /import/{id}/cancel` releases the
 failed import's cache.
 

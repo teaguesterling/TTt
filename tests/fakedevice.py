@@ -9,7 +9,8 @@ stream closes after the first piece), `delay` (seconds per chat reply),
 `installed` (model ids on the device; default all of TYPES), `pending` (how many
 /models/running polls a started model spends in `pending` first), `npu` ({model:
 percent of the NPU}; unlisted models take 10), `refuse` (models whose start gets
-an error). With `npu` set, a start that does
+an error), `music` (False: the music routes 404; "fail": they report an error),
+`logs` (serve the model-log API), `mgmt` (False: /api/v1/models/* 404), `port` (default ephemeral). With `npu` set, a start that does
 not fit unloads the largest loaded models until it does, as the real device does.
 """
 import base64
@@ -33,6 +34,8 @@ CHAT_TYPES = ("Text Generation", "Image-Text-to-Text")
 INSTALLED = tuple(TYPES)  # what a FakeDevice has unless told otherwise
 # Other models a test can install.
 RERANK = "Qwen/Qwen3-Reranker-0.6B"
+MUSIC = "tencent/SongGeneration-v2-large"
+TYPES[MUSIC] = "Music Generation"  # not in INSTALLED unless a test says so
 TYPES.update({RERANK: "Text Reranking", "Qwen/Qwen3-Embedding-4b": "Text Embedding",
               "nvidia/Parakeet-TDT-0.6B-V3": "ASR", "hexgrad/Kokoro-82M": "Text-to-Speech",
               "google/gemma-4-26B-A4B-it": "Image-Text-to-Text"})
@@ -41,7 +44,9 @@ TYPES.update({RERANK: "Text Reranking", "Qwen/Qwen3-Embedding-4b": "Text Embeddi
 class FakeDevice:
     def __init__(self, key="key-a", running=(), reply="hello from the fake device",
                  locked=False, cut=False, delay=0.0, ipv6=False, gone=False, installed=None,
-                 pending=0, npu=None, refuse=()):
+                 pending=0, npu=None, refuse=(), music=True, logs=False, port=0, mgmt=True):
+        self.mgmt = mgmt
+        self.music, self.logs, self.port = music, logs, port
         self.npu, self.refuse = npu, refuse  # refuse: models whose start fails
         self.key, self.running, self.reply = key, list(running), reply
         self.ipv6 = ipv6
@@ -61,7 +66,7 @@ class FakeDevice:
         class Server(http.server.ThreadingHTTPServer):
             address_family = socket.AF_INET6 if dev.ipv6 else socket.AF_INET
 
-        self._srv = Server(("::1" if self.ipv6 else "127.0.0.1", 0), Handler)
+        self._srv = Server(("::1" if self.ipv6 else "127.0.0.1", self.port), Handler)
         self._srv.daemon_threads = True
         threading.Thread(target=self._srv.serve_forever, daemon=True).start()
         return self
@@ -161,9 +166,24 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 for i, doc in enumerate(body["documents"])]})
         if path == "/v1/audio/speech":
             return self.send(200, b"RIFFfake", "audio/wav")
+        if path.startswith("/v1/music/generate/") and d.music:
+            if body["model"] not in d.running:
+                return self.send(404, {"error": {"code": 404, "type": "model_not_found"}})
+            if d.music == "fail":
+                return self.send(200, {"error": "render failed"})
+            return self.send(200, {"session_id": "s1", "duration": 5.0, "sample_rate": 48000,
+                                   "channels": 2,
+                                   "audio_data": base64.b64encode(b"RIFFmusic").decode()})
+        if path == "/api/v1/model-logs/sessions" and d.logs:
+            return self.send(200, {"items": [{"session_id": "s1", "status": "running"}]})
+        if path == "/api/v1/model-logs/sessions/s1/entries" and d.logs:
+            return self.send(200, {"items": [{"ts": "2026-01-01T00:00:00", "level": "info",
+                                              "message": "a log line"}]})
         if path == "/v1/images/generations":
             return self.send(200, {"data": [{"b64_json": base64.b64encode(b"PNGfake").decode()}]})
 
+        if path.startswith("/api/v1/models/") and not d.mgmt:
+            return self.send(404, {"error": "no such route"})
         if path == "/api/v1/models/running":
             for m in list(d.starting):
                 d.starting[m] -= 1
