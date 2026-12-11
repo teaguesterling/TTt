@@ -230,6 +230,8 @@ squackit_path() {
 # TTT_CODE_PY is used or refused (2); otherwise the first that can (1: none can).
 code_py() {
   local c s first="" behind=""
+  # The probe imports fastmcp, which would read `.env` in the current directory.
+  local -x FASTMCP_ENV_FILE=/dev/null
   local probe='import sys; sys.version_info >= (3, 11) or sys.exit(1); from fastmcp import Client'
   if [ -n "${TTT_CODE_PY:-}" ]; then
     "$TTT_CODE_PY" -c "$probe" >/dev/null 2>&1 || return 2
