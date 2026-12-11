@@ -12,8 +12,13 @@ Design notes baked in from evaluation:
   prompt here (the .fn#NAME cheat-sheet) — without it the model guesses XPath.
 - find_names returns NAMES; find returns FILE PATHS + ranges. Guidance included.
 - device serves one model at a time; ensure the target is loaded before use.
+- squackit runs in a bubblewrap jail on a throwaway copy of the folder: it, and
+  the libraries under it, read config from whatever folder they start in.
 """
-import argparse, asyncio, glob, json, os, re, shutil, sys
+import argparse, asyncio, glob, json, os, re, shutil, stat, subprocess, sys, tempfile
+
+# fastmcp reads `.env` in the current directory, which may be the analysed folder.
+os.environ["FASTMCP_ENV_FILE"] = "/dev/null"
 
 try:
     from fastmcp import Client
@@ -76,6 +81,169 @@ TOOLSET = {
 PATH_ARGS = ("source", "file_pattern", "file_path", "path", "root")
 
 
+COPY_LIMIT_MB = 200
+WORK = "/work"  # where the copy appears inside the jail
+
+
+def refuse(why):
+    print(f"tiiny-ask: {why}", file=sys.stderr)
+    raise SystemExit(3)
+
+
+def inside(root, path):
+    return os.path.commonpath([root, path]) == root
+
+
+def wanted(rel):
+    """Whether this path, relative to the folder, goes into the copy.
+
+    Top-level dot entries are left out whole: squackit, fledgling, pluckit and
+    fastmcp read several at start (.env, .pluckit.duckdb, .fledgling-init.sql,
+    .fledgling-help.md, .fledgling-python/, .git), and a list of names has
+    missed the next one before. The same files are left out at any depth.
+    """
+    parts = rel.split(os.sep)
+    return not parts[0].startswith(".") and not any(
+        p == ".git" or p.startswith((".env", ".pluckit.duckdb", ".fledgling")) for p in parts)
+
+
+def listed(src, skip):
+    """The files to consider: what git lists, else everything under `src` but `skip`."""
+    # core.fsmonitor names a command, and `ls-files` would run it.
+    git = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", src,
+           "ls-files", "-z"]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    # Nor may it fetch: a repo's config chooses the command a transport runs.
+    env.update(GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="none")
+    try:
+        p = subprocess.run(git, capture_output=True, env=env)
+    except FileNotFoundError:
+        p = None
+    if p and p.returncode == 0 and (p.stdout or os.path.exists(os.path.join(src, ".git"))):
+        yield from (os.fsdecode(n) for n in p.stdout.split(b"\0") if n)
+        return
+    for d, dirs, files in os.walk(src):  # does not descend into symlinked folders
+        rel = os.path.relpath(d, src)
+        rel = "" if rel == "." else rel
+        dirs[:] = [n for n in dirs
+                   if wanted(os.path.join(rel, n)) and os.path.join(d, n) != skip]
+        yield from (os.path.join(rel, n) for n in files)
+
+
+def copy_tree(src, dst):
+    """Copy the folder's own regular files into `dst`.
+
+    A symlink is copied as the file it leads to, and only if that file is inside
+    the folder and would be copied under its own name.
+    """
+    src = os.path.realpath(src)
+    left = COPY_LIMIT_MB * 1024 * 1024
+    for rel in listed(src, os.path.realpath(dst)):
+        real = os.path.realpath(os.path.join(src, rel))
+        if not (wanted(rel) and inside(src, real) and wanted(os.path.relpath(real, src))):
+            continue
+        # Not a FIFO or a device: opening one can block, or never end.
+        try:
+            if not stat.S_ISREG(os.stat(real).st_mode):
+                continue
+            f = open(real, "rb")
+        except OSError:
+            continue  # deleted since git listed it, or not readable
+        with f:
+            left -= os.fstat(f.fileno()).st_size
+            if left < 0:
+                refuse(f"{src} holds more than {COPY_LIMIT_MB} MB of files to copy; "
+                       "point `ask --code` at a smaller folder")
+            to = os.path.join(dst, rel)
+            os.makedirs(os.path.dirname(to), exist_ok=True)
+            with open(to, "wb") as out:
+                shutil.copyfileobj(f, out)
+
+
+def squackit_interpreter(squackit):
+    """The python in squackit's shebang, else the one running this."""
+    try:
+        with open(squackit, "rb") as f:
+            first = f.readline(512).decode(errors="replace")
+    except OSError:
+        first = ""
+    words = first[2:].split() if first.startswith("#!/") else []
+    return words[0] if words and "python" in os.path.basename(words[0]) else sys.executable
+
+
+def runtime_paths(squackit):
+    """What squackit's interpreter needs to read, outside /usr."""
+    py = squackit_interpreter(squackit)
+    env = dict(os.environ, PYTHONSAFEPATH="1")
+    env.pop("PYTHONPATH", None)
+    code = "import json,sys; print(json.dumps([sys.prefix, sys.base_prefix, sys.path]))"
+    try:
+        p = subprocess.run([py, "-c", code], capture_output=True, text=True, env=env, cwd="/")
+        prefix, base, path = json.loads(p.stdout)
+    except (OSError, ValueError):
+        refuse(f"cannot ask {py} where its packages are")
+    need = [prefix, base, os.path.realpath(squackit)]
+    # A venv's python is a chain of links, and each step must exist in the jail.
+    link = py
+    for _ in range(10):
+        need.append(os.path.dirname(os.path.dirname(link)))
+        if not os.path.islink(link):
+            break
+        link = os.path.normpath(os.path.join(os.path.dirname(link), os.readlink(link)))
+    for entry in path:
+        project = any(os.path.exists(os.path.join(entry, m)) for m in ("pyproject.toml", ".git"))
+        if project and entry not in (prefix, base):
+            # An editable install: the checkout, without its dotfiles.
+            need += [os.path.join(entry, n) for n in os.listdir(entry) if not n.startswith(".")]
+        else:
+            need.append(entry)
+    home = os.path.realpath(os.path.expanduser("~"))
+    # Never the home directory, or anything that contains it.
+    return [n for n in dict.fromkeys(need)
+            if os.path.isabs(n) and os.path.exists(n)
+            and not inside(os.path.realpath(n), home) and not inside("/usr", n)]
+
+
+def jail_command(squackit, work):
+    """The bwrap argv, up to and including `--`: no network, no home, only `work`."""
+    bwrap = shutil.which("bwrap")
+    if not bwrap or not os.path.isabs(bwrap):
+        refuse("`ask --code` needs bwrap (package bubblewrap) to jail squackit; it is not on PATH")
+    home = os.path.expanduser("~")
+    cmd = [bwrap, "--unshare-net", "--unshare-ipc", "--unshare-pid", "--die-with-parent",
+           "--new-session", "--ro-bind", "/usr", "/usr"]
+    for d in ("/bin", "/sbin", "/lib", "/lib64"):
+        if os.path.islink(d):
+            cmd += ["--symlink", os.readlink(d), d]
+        elif os.path.isdir(d):
+            cmd += ["--ro-bind", d, d]
+    cmd += ["--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache",
+            "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", home]
+    for path in runtime_paths(squackit):
+        cmd += ["--ro-bind", os.path.realpath(path), path]
+    # squackit's DuckDB extensions are installed here, and it cannot fetch them.
+    extensions = os.path.join(home, ".duckdb", "extensions")
+    cmd += ["--ro-bind-try", os.path.realpath(extensions), extensions,
+            "--bind", work, WORK, "--chdir", WORK, "--clearenv"]
+    for key, value in (("HOME", home), ("PATH", "/usr/bin:/bin"), ("PWD", WORK),
+                       ("LANG", "C.UTF-8"), ("PYTHONSAFEPATH", "1"),
+                       ("FASTMCP_ENV_FILE", "/dev/null"), ("FASTMCP_TRANSPORT", "stdio"),
+                       # quiet the MCP subprocess so its banner/INFO logs don't
+                       # pollute the companion's output
+                       ("FASTMCP_SHOW_SERVER_BANNER", "false"), ("FASTMCP_LOG_LEVEL", "ERROR")):
+        cmd += ["--setenv", key, value]
+    cmd.append("--")
+    try:
+        p = subprocess.run(cmd + ["/usr/bin/true"], capture_output=True, text=True, timeout=30)
+        error = p.stderr.strip() if p.returncode else None
+    except (OSError, subprocess.TimeoutExpired) as e:
+        error = str(e)
+    if error is not None:
+        refuse("`ask --code` could not start the bwrap jail (are user namespaces allowed?): "
+               + " ".join(error.split())[:200])
+    return cmd
+
+
 def refusal(name, args, root):
     """Why this tool call must not reach squackit, or None.
 
@@ -124,18 +292,20 @@ def chat(messages, tools, max_tokens):
                   timeout=400, tools=tools, tool_choice="auto")
 
 async def ask(question, path, quiet):
-    # cwd (not env PWD) is what scopes squackit to the target repo — the stdio
-    # transport otherwise spawns it in the parent's cwd and analyzes the wrong tree.
-    cfg = {"mcpServers": {"squackit": {"command": squackit_bin(), # --init false: otherwise a .fledgling-init.sql in the analysed
-                                       # folder runs as SQL before the sandbox closes.
-                                       "args": ["mcp", "serve", "--init", "false"]
-                                               + [a for m in MODULES for a in ("-m", m)],
-                                       "cwd": path,
-                                       # quiet the MCP subprocess so its banner/INFO
-                                       # logs don't pollute the companion's output
-                                       "env": {"PWD": path, "PYTHONSAFEPATH": "1",
-                                               "FASTMCP_SHOW_SERVER_BANNER": "false",
-                                               "FASTMCP_LOG_LEVEL": "ERROR"}}}}
+    squackit = squackit_bin()
+    if not os.path.isdir(path):
+        refuse(f"{path} is not a folder")
+    with tempfile.TemporaryDirectory(prefix="ttt-code-") as work:
+        jail = jail_command(squackit, work)  # before the copy: no jail, no work
+        copy_tree(path, work)
+        # The real path: a link such as ~/.local/bin/squackit is not in the jail.
+        await converse(question, path, quiet, jail + [os.path.realpath(squackit)])
+
+async def converse(question, path, quiet, command):
+    # --init false: a .fledgling-init.sql runs as SQL before squackit's own sandbox
+    # closes. It is not in the copy either.
+    serve = ["mcp", "serve", "--init", "false"] + [a for m in MODULES for a in ("-m", m)]
+    cfg = {"mcpServers": {"squackit": {"command": command[0], "args": command[1:] + serve}}}
     def log(m):
         if not quiet: print(m, file=sys.stderr, flush=True)
     async with Client(cfg) as sq:
@@ -174,7 +344,9 @@ async def ask(question, path, quiet):
                         out = f"refused: {why}"
                     else:
                         res = await sq.call_tool(name, args)
-                        out = "".join(getattr(b, "text", "") for b in (res.content or []))[:2000]
+                        out = "".join(getattr(b, "text", "") for b in (res.content or []))
+                        # paths stay relative to the project, as the model must give them
+                        out = out.replace(WORK + "/", "")[:2000]
                         if not out.strip(): out = "(no results)"
                 except Exception as e:
                     out = f"tool error: {e}"

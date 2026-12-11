@@ -158,14 +158,15 @@ def same_squackit():
     p = subprocess.run([os.path.join(copy, "ttt"), "ask", "--code", h.root, "where is main"],
                        capture_output=True, text=True, env=h.legacy(dev), timeout=25,
                        cwd=h.root, stdin=subprocess.DEVNULL)
-    command = None
+    args = []
     if os.path.exists(os.path.join(h.root, "mcp.json")):
         with open(os.path.join(h.root, "mcp.json")) as f:
-            command = json.load(f)["mcpServers"]["squackit"]["command"]
+            args = json.load(f)["mcpServers"]["squackit"]["args"]
     got = used(h)
+    # The command is bwrap; the squackit it runs is among its arguments.
     check("with a venv beside the script, both take its squackit",
-          p.returncode == 0 and command == beside and got == ["beside"],
-          (p.returncode, p.stderr, command, got))
+          p.returncode == 0 and beside in args and got == ["beside"],
+          (p.returncode, p.stderr, args, got))
 
 
 GROUPS = {g.__name__: g for g in (init, paths, same_squackit)}

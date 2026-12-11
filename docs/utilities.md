@@ -223,7 +223,7 @@ venv-beside-script → venv-one-level-up → system `python3`.
 
 | command | also needs |
 |---|---|
-| `ask --code` | `squackit` (on `PATH`, in a venv beside the script, or named by `SQUACKIT`), and a Python 3.11+ with `fastmcp`: `TTT_CODE_PY`, else `squackit`'s own interpreter, else `python3` |
+| `ask --code` | `squackit` (on `PATH`, in a venv beside the script, or named by `SQUACKIT`), and a Python 3.11+ with `fastmcp`: `TTT_CODE_PY`, else `squackit`'s own interpreter, else `python3`; and `bwrap` with user namespaces |
 | `do` | `lackpy`, from a venv beside the script or on `PATH` |
 | `ask --librarian` | a `python3` with `duckdb`, and a `tiibrarian` checkout (`TIIBRARIAN_HOME`) |
 | `code`, `review`, `judge` | nothing more; with `TTT_VIA_WOOLLAMA=1`, a woollama router on `127.0.0.1:47600` (see [`woollama.md`](woollama.md)) |
@@ -279,9 +279,21 @@ server answers: measured, 300 s and 7 GB on one workstation, against 5 s and
 The model's tool calls are limited to the directory. It gets only the tools it
 is offered, and a path argument that is absolute, starts with `~`, has `..`, or
 resolves outside the directory (through a symlink too) is refused before
-squackit sees it. squackit is started with `--init false`, so a
-`.fledgling-init.sql` in the directory is not run. `find` writes its parse cache,
-`.pluckit.duckdb`, into the directory; squackit has no setting to move it.
+squackit sees it.
+
+squackit runs under `bwrap`: no network, its own process and IPC namespaces, an
+empty home, and read-only binds of only `/usr`, its interpreter and packages,
+and `~/.duckdb/extensions`. It works on a copy of the directory in a temporary
+folder, which is removed afterwards, so the directory itself is only read and
+the parse cache, `.pluckit.duckdb`, is thrown away.
+
+- In a git repo the copy holds what `git ls-files` lists: an untracked file is
+  not seen. Elsewhere it holds every regular file.
+- Left out: top-level dot files and folders, and at any depth `.git`, `.env*`,
+  `.pluckit.duckdb*` and `.fledgling*`. A symlink is copied only if it leads to a
+  file that is inside the directory and not left out.
+- Over 200 MB, `ask --code` stops with exit 3. It also exits 3 when `bwrap` is
+  missing or cannot make user namespaces. There is no unjailed mode.
 
 ## `tiiny-librarian.py` — answer from a corpus (loose)
 
