@@ -283,9 +283,10 @@ squackit sees it.
 
 squackit runs under `bwrap`: no network, its own process and IPC namespaces, an
 empty home, and read-only binds of only `/usr`, its interpreter and packages,
-and `~/.duckdb/extensions`. It works on a copy of the directory in a temporary
-folder, which is removed afterwards, so the directory itself is only read and
-the parse cache, `.pluckit.duckdb`, is thrown away.
+and `~/.duckdb/extensions`. It works on a copy of the directory that exists only
+in memory (a tmpfs inside the jail), so the directory itself is only read, the
+parse cache, `.pluckit.duckdb`, is thrown away, and no copy is left behind even
+if the run is killed.
 
 - In a git repo the copy holds what `git ls-files` lists: an untracked file is
   not seen. Elsewhere it holds every regular file.
