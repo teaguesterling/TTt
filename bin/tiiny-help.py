@@ -63,7 +63,9 @@ HELP = {
     "classify": (["ttt classify QUESTION [TEXT]"],
                  "Ask a decision model (d3) about TEXT. With no --option or --level the "
                  "answer is yes or no. The first line is the answer; the rest are "
-                 "probabilities. Loads d3-lite if no d3 model is loaded. " + STDIN, [
+                 "probabilities. Loads d3-lite if no d3 model is loaded, and keeps it, "
+                 "unless the NPU was full: then it unloads d3-lite and loads back "
+                 "what the device evicted. " + STDIN, [
                      ("--option LABEL[=MEANING]", "Pick one. Give two or more."),
                      ("--level TEXT", "Score on a scale. Give 2 to 10, lowest first."),
                      MODEL, JSON]),

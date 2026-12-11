@@ -521,12 +521,14 @@ class Device:
                       .get("running") or []}
             need = (fit.get("target_model") or {}).get("npu_usage")
         except (DeviceError, AttributeError):
-            print("ttt: the device did not say whether %s fits beside the loaded models" % model,
+            print("ttt: the device did not say whether %s fits beside the loaded models"
+                  % printable(model),
                   file=sys.stderr, flush=True)
             return
-        print("no room beside the loaded models: %s needs %s%% of the NPU, so the device will "
-              "unload %s (%s%%)" % (model, "?" if need is None else need, victim,
-                                    shares.get(victim, "?")), file=sys.stderr, flush=True)
+        print(printable("no room beside the loaded models: %s needs %s%% of the NPU, so the "
+                        "device will unload %s (%s%%)"
+                        % (model, "?" if need is None else need, victim, shares.get(victim, "?"))),
+              file=sys.stderr, flush=True)
 
     def ensure_service_model(self, model):
         """A non-chat model. ttt stops nothing for it, but the device unloads
@@ -560,19 +562,19 @@ class Device:
             return
         unit = "-C %s " % shlex.quote(self.name) if self.selected and self.name else ""
         how = "; ".join("ttt %sload %s" % (unit, shlex.quote(m)) for m in gone)
-        print("the device unloaded %s" % ", ".join(gone), file=sys.stderr, flush=True)
+        print(printable("the device unloaded %s" % ", ".join(gone)), file=sys.stderr, flush=True)
         if keep:
-            print("%s stays loaded (--keep). To get the rest back: %s" % (borrowed, how),
+            print(printable("%s stays loaded (--keep). To get the rest back: %s" % (borrowed, how)),
                   file=sys.stderr, flush=True)
             return
         try:
             self.stop(borrowed)
-            print("unloaded %s; loading %s again…" % (borrowed, ", ".join(gone)),
+            print(printable("unloaded %s; loading %s again…" % (borrowed, ", ".join(gone))),
                   file=sys.stderr, flush=True)
             for m in gone:
                 loaded = self.chat_models if m in chat else self.running
                 self._start_and_wait(m, lambda: m in loaded())
-                print("loaded %s again" % m, file=sys.stderr, flush=True)
+                print(printable("loaded %s again" % m), file=sys.stderr, flush=True)
         except DeviceError as e:
             raise DeviceError("could not restore every model (%s). Run: %s" % (e, how),
                               e.kind) from None

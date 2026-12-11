@@ -500,7 +500,10 @@ reboot vs banana bread:   0.359
 `classify` asks one of the `d3` decision models. They do not write text: they
 return a probability for each answer, so a reply takes no parsing and arrives
 fast once the model is loaded. If no `d3` model is loaded, `ttt` loads
-`d3-lite`, the smallest. It stays loaded until you run `ttt unload`.
+`d3-lite`, the smallest. It stays loaded until you run `ttt unload`, if it fits
+beside the loaded models. If the NPU is full, the device unloads other models to
+make room. `classify` then unloads `d3-lite` and loads them again, and a chat
+session is offline until that is done.
 
 With only a question, the answer is yes or no:
 

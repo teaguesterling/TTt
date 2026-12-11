@@ -32,6 +32,11 @@ def percent(p):
 
 # --- classify: /v1/systemone ---------------------------------------------------
 
+def refuse(why):
+    print("ttt classify: %s" % why, file=sys.stderr)
+    sys.exit(2)
+
+
 def classify_args(argv):
     p = argparse.ArgumentParser(prog="ttt classify")
     p.add_argument("question")
@@ -45,6 +50,11 @@ def classify_args(argv):
     a = p.parse_intermixed_args(argv)
     if a.option and a.level:
         p.error("use --option or --level, not both")
+    if not a.question.strip():
+        refuse("the question is empty")
+    labels = [o.partition("=")[0] for o in a.option]
+    if len(set(labels)) < len(labels):
+        refuse("each --option needs its own label")
     if len(a.option) == 1:
         p.error("give --option at least twice")
     if a.level and not 2 <= len(a.level) <= 10:
@@ -108,7 +118,8 @@ def show_answer(ans):
     levels = ans["legend"]
     print("%.2f  (0 to %d)" % (ans["score"], len(levels) - 1))
     for i in sorted(levels, key=int):
-        print("%s  %s %s" % (percent(ans["probabilities"][i]), i, printable(levels[i])))
+        print("%s  %s %s" % (percent(ans["probabilities"][i]), printable(i),
+                             printable(levels[i])))
 
 
 def classify(d, a):
@@ -130,19 +141,21 @@ def fits(d, a):
     if a.json:
         print(json.dumps(fit))
     else:
-        print(a.model)
+        print(printable(a.model))
         if loaded:
             print("already loaded")
         else:
             print("needs %s%% of the NPU, %s%% free"
-                  % (fit["npu_required"], fit["npu_available"]))
+                  % (printable(str(fit["npu_required"])), printable(str(fit["npu_available"]))))
             if not fit["unload_required"]:
                 print("fits")
             else:
                 gone = fit.get("model_id") or [(fit.get("candidate") or {}).get("model_id")]
+                if isinstance(gone, str):
+                    gone = [gone]
                 print("does not fit: loading it unloads")
                 for m in gone:
-                    print("  " + printable(m or "another model"))
+                    print("  " + printable(str(m or "another model")))
     if fit["unload_required"] and not loaded:
         sys.exit(1)
 
