@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""`ttt classify`, `fits`, `disk`, `usage` and `apps`. Run through ttt.
+
+All but `classify` only read.
+"""
+import argparse
+import datetime
+import json
+import os
+import sys
+import urllib.parse
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import tiinylib as t  # noqa: E402
+from tiinylib import printable  # noqa: E402
+
+
+def gib(n):
+    return "%.1f GiB" % (n / 2 ** 30)
+
+
+def short(n):
+    for size, unit in ((10 ** 6, "M"), (10 ** 3, "k")):
+        if n >= size:
+            return "%.1f%s" % (n / size, unit)
+    return str(n)
+
+
+def percent(p):
+    return "%3.0f%%" % (100 * p)
+
+
+# --- classify: /v1/systemone ---------------------------------------------------
+
+def classify_args(argv):
+    p = argparse.ArgumentParser(prog="ttt classify")
+    p.add_argument("question")
+    p.add_argument("input", nargs="?")
+    p.add_argument("--option", action="append", default=[])
+    p.add_argument("--level", action="append", default=[])
+    p.add_argument("--text")
+    p.add_argument("--file")
+    p.add_argument("--model")
+    p.add_argument("--json", action="store_true")
+    a = p.parse_intermixed_args(argv)
+    if a.option and a.level:
+        p.error("use --option or --level, not both")
+    if len(a.option) == 1:
+        p.error("give --option at least twice")
+    if a.level and not 2 <= len(a.level) <= 10:
+        p.error("give --level 2 to 10 times, lowest first")
+    try:
+        if a.text is not None:
+            a.state = a.text
+        elif a.file and a.file != "-":
+            with open(a.file, encoding="utf-8", errors="replace") as f:
+                a.state = f.read()
+        elif a.input not in (None, "-"):
+            a.state = a.input
+        else:
+            a.state = "" if sys.stdin.isatty() else sys.stdin.read()
+    except OSError as e:
+        p.error("cannot read %s: %s" % (a.file, e.strerror))
+    if not a.state.strip():
+        p.error("no text to classify")
+    return a
+
+
+def question(a):
+    # The text of the question goes in `instructions`. The device accepts a
+    # `question` field and ignores it.
+    q = {"type": "noul", "instructions": a.question}
+    if a.option:
+        q["type"] = "choice"
+        q["criteria"] = {}
+        for o in a.option:
+            label, _, meaning = o.partition("=")
+            q["criteria"][label] = meaning or label
+    elif a.level:
+        q["type"] = "score"
+        q["criteria"] = a.level
+    return q
+
+
+def decision_model(d, asked):
+    """--model, else the user's alias, else one already loaded, else the smallest."""
+    if asked:
+        return d.resolve_model(asked)
+    if not t.user_alias("classify"):
+        running = d.running()
+        for m in t.ROLES["classify"]:
+            if m in running:
+                return m
+    return d.resolve_model("classify")
+
+
+def show_answer(ans):
+    if ans["type"] == "noul":
+        yes = ans["noul"]
+        word = "yes" if yes >= 0.5 else "no"
+        print("%s\n%s  %s" % (word, percent(max(yes, 1 - yes)), word))
+        return
+    if ans["type"] == "choice":
+        print(printable(ans["choice"]))
+        for label, p in sorted(ans["probabilities"].items(), key=lambda x: -x[1]):
+            print("%s  %s" % (percent(p), printable(label)))
+        return
+    levels = ans["legend"]
+    print("%.2f  (0 to %d)" % (ans["score"], len(levels) - 1))
+    for i in sorted(levels, key=int):
+        print("%s  %s %s" % (percent(ans["probabilities"][i]), i, printable(levels[i])))
+
+
+def classify(d, a):
+    model = decision_model(d, a.model)
+    body = {"model": model, "state": a.state, "questions": {"q": question(a)}}
+    with d.lock(), d.borrowed(model):
+        reply = d.fetch_json("/v1/systemone", body, timeout=300)
+    if a.json:
+        print(json.dumps(reply))
+    else:
+        show_answer(reply["answers"]["q"])
+
+
+# --- read-only -----------------------------------------------------------------
+
+def fits(d, a):
+    fit = d.api("/models/%s/unload_candidate" % urllib.parse.quote(a.model, safe=""))
+    loaded = a.model in d.running()
+    if a.json:
+        print(json.dumps(fit))
+    else:
+        print(a.model)
+        if loaded:
+            print("already loaded")
+        else:
+            print("needs %s%% of the NPU, %s%% free"
+                  % (fit["npu_required"], fit["npu_available"]))
+            if not fit["unload_required"]:
+                print("fits")
+            else:
+                gone = fit.get("model_id") or [(fit.get("candidate") or {}).get("model_id")]
+                print("does not fit: loading it unloads")
+                for m in gone:
+                    print("  " + printable(m or "another model"))
+    if fit["unload_required"] and not loaded:
+        sys.exit(1)
+
+
+def disk(d, a):
+    models = d.api("/models/storage", timeout=60)["data"]
+    # The whole disk is the gateway's route, not the model service's.
+    try:
+        whole = d.fetch_json("/api/v1/sys/storage", timeout=60)["data"]
+    except t.DeviceError as e:
+        if e.status != 404:
+            raise
+        whole = None
+    if a.json:
+        print(json.dumps({"disk": whole, "models": models}))
+        return
+    if whole:
+        print("disk    %s used of %s" % (gib(whole["used_bytes"]), gib(whole["total_bytes"])))
+        print("        %s free" % gib(whole["remaining_bytes"]))
+    print("models  %s in %d\n" % (gib(models["total_size_bytes"]), models["model_count"]))
+    for m in sorted(models["models"], key=lambda m: -m["size_bytes"]):
+        print("%10s  %s" % (gib(m["size_bytes"]), printable(m["model_id"])))
+
+
+def usage(d, a):
+    start = datetime.date.today() - datetime.timedelta(days=6)
+    days = d.api("/statistics/week_usage?start_date=%s" % start.isoformat(), timeout=60)
+    if a.json:
+        print(json.dumps(days))
+        return
+    total = {}
+    for models in days.values():
+        for name, n in models.items():
+            row = total.setdefault(name, [0, 0, 0])
+            row[0] += n["request_count"]
+            row[1] += n["prompt_tokens"]
+            row[2] += n["completion_tokens"]
+    if not total:
+        print("no requests in the last 7 days")
+        return
+    print("last 7 days, tokens per model")
+    for name, (req, tin, tout) in sorted(total.items(), key=lambda x: -(x[1][1] + x[1][2])):
+        print(printable(name))
+        print("  %d request%s, %s in, %s out" % (req, "" if req == 1 else "s", short(tin), short(tout)))
+
+
+def apps(d, a):
+    found = d.fetch_json("/api/services", timeout=30)
+    if a.json:
+        # The reply also holds each app's compose file: names and state only.
+        print(json.dumps([{k: x.get(k) for k in ("id", "name", "status", "ports")}
+                          for x in found]))
+        return
+    if not found:
+        print("no apps")
+    for x in found:
+        ports = ",".join(str(p.get("host_port")) for p in x.get("ports") or [])
+        print("%-8s %s%s" % (printable(x["status"]), printable(x["name"]),
+                             "  :" + printable(ports) if ports else ""))
+
+
+def main(argv):
+    cmd, rest = argv[0], argv[1:]
+    if cmd == "classify":
+        a = classify_args(rest)
+    else:
+        p = argparse.ArgumentParser(prog="ttt " + cmd)
+        if cmd == "fits":
+            p.add_argument("model")
+        p.add_argument("--json", action="store_true")
+        a = p.parse_args(rest)
+
+    def go():
+        try:
+            {"classify": classify, "fits": fits, "disk": disk,
+             "usage": usage, "apps": apps}[cmd](t.resolve(), a)
+        except (KeyError, TypeError, AttributeError, ValueError):
+            raise t.DeviceError("unexpected reply from the device (try --json)",
+                                "reply") from None
+
+    t.run(cmd, go)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

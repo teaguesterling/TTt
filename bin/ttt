@@ -267,6 +267,7 @@ Text and code
   review FILE   review a file
   judge R C     grade C against R
   decide Q      pick one option
+  classify Q T  yes/no, choice or score
   rerank Q C..  order by relevance
   duckeye TEXT  write a duckeye command
   do TEXT       read-only file task
@@ -284,9 +285,13 @@ Device
   status        device health
   top           NPU use
   models        loaded models
+  fits NAME     would a model fit?
   load NAME     load a model
   unload NAME   unload a model
   unlock        unlock after a reboot
+  disk          space the models take
+  usage         tokens, last 7 days
+  apps          apps on the device
   doctor        check the whole path
   logs          the device's log
   api PATH      raw API call
@@ -329,9 +334,10 @@ else
   for a in "$@"; do case "$a" in -h|--help) help_for "$cmd";; esac; done
 fi
 
-# These two take their own flags, so they leave before ttt's flag parser.
+# These take their own flags, so they leave before ttt's flag parser.
 if [ "$cmd" = tiiny ]; then tlx "$HERE/tiinylib.py" tiiny "$@"; fi
 if [ "$cmd" = decide ]; then exec "$PY" "$HERE/tiiny-decide.py" "$@"; fi
+if [ "$cmd" = classify ]; then tlx "$HERE/tiiny-routes.py" classify "$@"; fi
 
 # collect optional flags
 PATH_ARG="$PWD"; SMART=0; TRANSPARENT=0; OUT_ARG=""; PX_ARG=""; FILE_ARG=""; ALL=0; ENGINE_ARG=""; MODEL_ARG=""; STAMPS=0; KEEP=0; ARGS=()
@@ -918,7 +924,7 @@ PYEOF
   load)
     if [ -z "${ARGS[0]:-}" ]; then
       echo "usage: ttt load <alias|MODEL_ID>" >&2
-      echo "or a role: fast smart coder embed rerank ocr image tts asr music (see: ttt models --aliases)" >&2
+      echo "or a role: fast smart coder embed rerank ocr image tts asr music classify (see: ttt models --aliases)" >&2
       exit 2
     fi
     MODEL="$(resolve_model "${ARGS[0]}")" || exit 1
@@ -941,6 +947,19 @@ PYEOF
     MODEL="$(resolve_model "${ARGS[0]}")" || exit 1
     MODEL="$(full_id "$MODEL")" || exit $?
     manage unload -y "$MODEL"
+    ;;
+
+  fits)
+    if [ -z "${ARGS[0]:-}" ]; then echo "usage: ttt fits <alias|MODEL_ID>" >&2; exit 2; fi
+    MODEL="$(resolve_model "${ARGS[0]}")" || exit 1
+    MODEL="$(full_id "$MODEL")" || exit $?
+    j=(); if [ "$JSON" = 1 ]; then j=(--json); fi
+    tl "$HERE/tiiny-routes.py" fits "$MODEL" ${j[@]+"${j[@]}"}
+    ;;
+
+  disk|usage|apps)
+    j=(); if [ "$JSON" = 1 ]; then j=(--json); fi
+    tl "$HERE/tiiny-routes.py" "$cmd" ${j[@]+"${j[@]}"} ${ARGS[@]+"${ARGS[@]}"}
     ;;
 
   unlock)

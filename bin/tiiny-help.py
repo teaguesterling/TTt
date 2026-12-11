@@ -60,6 +60,24 @@ HELP = {
                    ("--route NAME", "Ask this model, not the loaded one. Needed with "
                                     "TTT_VIA_WOOLLAMA=1."),
                    SMART]),
+    "classify": (["ttt classify QUESTION [TEXT]"],
+                 "Ask a decision model (d3) about TEXT. With no --option or --level the "
+                 "answer is yes or no. The first line is the answer; the rest are "
+                 "probabilities. Loads d3-lite if no d3 model is loaded. " + STDIN, [
+                     ("--option LABEL[=MEANING]", "Pick one. Give two or more."),
+                     ("--level TEXT", "Score on a scale. Give 2 to 10, lowest first."),
+                     MODEL, JSON]),
+    "fits": (["ttt fits NAME"],
+             "Would NAME load beside the loaded models? Names what the device would "
+             "unload. Changes nothing. Exit code 0: it fits, or is loaded. 1: it does "
+             "not fit.", [JSON]),
+    "disk": (["ttt disk"], "Free space, and the size of each model on the device.", [JSON]),
+    "usage": (["ttt usage"],
+              "Requests and tokens per model over the last 7 days, as the device "
+              "counts them.", [JSON]),
+    "apps": (["ttt apps"],
+             "The apps installed on the device, whether each runs, and its port. "
+             "Starts and stops nothing.", [JSON]),
     "rerank": (["ttt rerank QUERY CANDIDATE..."],
                "Order the candidates by relevance to QUERY. Uses the device's reranker if "
                "one is installed, else a prompt to the chat model; stderr says which.", [
@@ -122,7 +140,7 @@ HELP = {
         ("--aliases", "What each role name means on this device."), JSON]),
     "load": (["ttt load NAME"],
              "Load a model. NAME is a model ID or a role: fast smart coder embed rerank "
-             "ocr image tts asr music. A role means the best such model on the device "
+             "ocr image tts asr music classify. A role means the best such model on the device "
              "(see ttt models --aliases). The part of an ID after the / works too, if only "
              "one model has it. Set your own aliases in ttt/models, in your "
              "config directory. " + VENDOR, [JSON]),

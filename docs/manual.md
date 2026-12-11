@@ -495,6 +495,62 @@ reboot vs banana bread:   0.359
 
 *exit 0 · 0.0 s*
 
+### Quick answers from a decision model
+
+`classify` asks one of the `d3` decision models. They do not write text: they
+return a probability for each answer, so a reply takes no parsing and arrives
+fast once the model is loaded. If no `d3` model is loaded, `ttt` loads
+`d3-lite`, the smallest. It stays loaded until you run `ttt unload`.
+
+With only a question, the answer is yes or no:
+
+````text
+$ ttt -C mytiiny classify 'Is the customer asking for a refund?' 'My card was charged twice and I want my money back.'
+yes
+ 92%  yes
+[stderr]
+loading vllm-sr/d3-lite on the device…
+````
+
+*exit 0 · 5.9 s*
+
+`--option` picks one. Write `label=meaning` to say what a label covers:
+
+````text
+$ ttt -C mytiiny classify 'Which team should handle this?' 'My card was charged twice and I want my money back.' --option 'billing=payments and refunds' --option 'tech=bugs and crashes' --option 'sales=buying or upgrading'
+billing
+100%  billing
+  0%  tech
+  0%  sales
+````
+
+*exit 0 · 2.6 s*
+
+`--level` scores on a scale, lowest level first. The number is the average
+level, weighted by probability, so read the lines below it too:
+
+````text
+$ ttt -C mytiiny classify 'How urgent is this?' 'My card was charged twice and I want my money back.' --level 'can wait' --level 'this week' --level 'right now'
+0.73  (0 to 2)
+ 60%  0 can wait
+  6%  1 this week
+ 34%  2 right now
+````
+
+*exit 0 · 2.1 s*
+
+`--json` gives the device's reply. Here `noul` is the probability of yes:
+
+````text
+$ ttt -C mytiiny classify 'Is this a refund request?' 'My card was charged twice and I want my money back.' --json
+{"model": "vllm-sr/d3-lite", "answers": {"q": {"type": "noul", "noul": 0.8504686206687655}}, "usage": {"input_tokens": 102, "output_tokens": 0}}
+````
+
+*exit 0 · 2.7 s*
+
+The text can also come from a pipe or `--file`. `ttt` sends text only, although
+the models can read images and video.
+
 ## Pictures
 
 `image` makes a 512×512 picture. The image model does not fit beside the chat model, so `ttt` says so, swaps them, and swaps back.
@@ -952,6 +1008,104 @@ $ ttt -C mytiiny logs -n 8
 ````
 
 *exit 0 · 2.7 s*
+
+### Will it fit?
+
+`fits` asks the device what loading a model would unload. It changes nothing.
+The exit code is 0 when it fits, so `ttt fits NAME && ttt load NAME` never
+pushes another model out.
+
+````text
+$ ttt -C mytiiny fits classify
+vllm-sr/d3-lite
+needs 7% of the NPU, 51% free
+fits
+````
+
+*exit 0 · 4.8 s*
+
+````text
+$ ttt -C mytiiny fits Qwen/Qwen3-30B-A3B-Instruct
+Qwen/Qwen3-30B-A3B-Instruct
+needs 55% of the NPU, 51% free
+does not fit: loading it unloads
+  Qwen/Qwen3.6-35B-A3B-Turbo
+````
+
+*exit 1 · 2.9 s*
+
+### Disk, usage and apps
+
+`disk` lists what each model takes on the device:
+
+````text
+$ ttt -C mytiiny disk
+disk    323.5 GiB used of 868.9 GiB
+        501.2 GiB free
+models  276.4 GiB in 23
+
+  33.7 GiB  vllm-sr/d3
+  21.8 GiB  trohrbaugh/Qwen3.8-27B-heretic-ara-Turbo
+  21.0 GiB  ornith-ai/Ornith-1.5-35B-A3B-Turbo
+  20.8 GiB  Qwen/Qwen3.6-35B-A3B-Turbo
+  19.7 GiB  Qwen/Qwen3.6-35B-A3B
+  19.2 GiB  Qwen/Qwen3-30B-A3B-Instruct
+  18.4 GiB  zai-org/GLM-4.7-Flash
+  18.3 GiB  Qwen/Qwen3.8-27B
+  17.3 GiB  Qwen/Qwen3-Coder-30B-A3B-Instruct-Turbo
+  16.6 GiB  abenzerps/Qwen-Image-2.1-Uncensored-Quantized
+  16.4 GiB  google/gemma-4-26B-A4B-it
+  12.4 GiB  vllm-sr/d3-flash
+  11.9 GiB  openai/gpt-oss-20b
+   7.9 GiB  tencent/SongGeneration-v2-large
+   7.0 GiB  Qwen/Qwen3-ASR-1.7B
+   5.2 GiB  Qwen/Qwen3-8B
+   4.5 GiB  Qwen/Qwen3-Embedding-4b
+   3.1 GiB  Qwen/Qwen3-4B-Instruct-2507
+   2.0 GiB  vllm-sr/d3-edge
+   1.9 GiB  vllm-sr/d3-lite
+   1.2 GiB  Qwen/Qwen3-Embedding-0.6B
+   0.9 GiB  Qwen/Qwen3-Reranker-0.6B
+   0.4 GiB  Supertone/supertonic-3
+````
+
+*exit 0 · 3.0 s*
+
+`usage` adds up the requests and tokens the device counted over the last 7 days:
+
+````text
+$ ttt -C mytiiny usage
+last 7 days, tokens per model
+Qwen/Qwen3.6-35B-A3B-Turbo
+  338 requests, 19.7M in, 83.1k out
+abenzerps/Qwen-Image-2.1-Uncensored-Quantized
+  6 requests, 330 in, 55.3k out
+tencent/SongGeneration-v2-large
+  3 requests, 63 in, 31.5k out
+vllm-sr/d3-lite
+  21 requests, 2.2k in, 0 out
+Qwen/Qwen3-Reranker-0.6B
+  2 requests, 1.0k in, 0 out
+google/gemma-4-26B-A4B-it
+  1 request, 323 in, 260 out
+Supertone/supertonic-3
+  2 requests, 108 in, 116 out
+Qwen/Qwen3-ASR-1.7B
+  2 requests, 135 in, 29 out
+````
+
+*exit 0 · 2.6 s*
+
+`apps` lists the apps installed on the device. Start and stop them in TiinyOS.
+
+````text
+$ ttt -C mytiiny apps
+stopped  odysseus  :7000
+stopped  openwebui  :9891
+stopped  tiinymusic  :18880
+````
+
+*exit 0 · 2.5 s*
 
 ## When something breaks
 

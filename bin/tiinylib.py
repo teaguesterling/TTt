@@ -51,7 +51,7 @@ KEY_LINE = "API Credentials:"
 SERVICE_RE = re.compile(
     r"embed|rerank|asr|whisper|parakeet|tts|supertonic|kokoro|voxcpm|vibevoice|omnivoice|"
     r"songgeneration|ace-step|foundation-1|z-image|qwen-image|flux|hidream|ernie-image|"
-    r"hunyuan3d|trellis", re.IGNORECASE)
+    r"hunyuan3d|trellis|vllm-sr/d3", re.IGNORECASE)
 NO_CHAT_MODEL = "no chat model loaded — run 'ttt load fast'"
 
 # What each role means, best first: the first one installed on the device wins.
@@ -78,12 +78,14 @@ ROLES = {
     "asr": ("Qwen/Qwen3-ASR-1.7B", "nvidia/Parakeet-TDT-0.6B-V3",
             "openai/Whisper-large-v3-turbo", "FunAudioLLM/Fun-ASR-Nano"),
     "music": ("tencent/SongGeneration-v2-large",),
+    # Decision models, smallest first: `classify` talks to /v1/systemone.
+    "classify": ("vllm-sr/d3-lite", "vllm-sr/d3-edge", "vllm-sr/d3-flash", "vllm-sr/d3"),
     # Older alias names, kept so they still work.
     "35b": (_Q36, _Q36T),
     "small": ("Qwen/Qwen3-8B", "Qwen/Qwen3-4B-Instruct-2507"),
 }
 LISTED_ROLES = ("fast", "smart", "coder", "embed", "rerank", "ocr", "image", "tts", "asr",
-                "music", "35b", "small")
+                "music", "classify", "35b", "small")
 SAME_AS = {"instruct": "fast", "thinking": "smart", "voice": "tts", "speech": "asr"}
 
 

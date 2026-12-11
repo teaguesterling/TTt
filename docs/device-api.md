@@ -278,6 +278,61 @@ varies before building on it.
 
 ---
 
+## 4c. Decision models: `POST /v1/systemone`
+
+Firmware 0.1.60. Served by the `d3` models (`Text Classification`,
+`capabilities: ["systemone"]`). Load one first with the ordinary `start` route.
+`d3-lite` takes 7% of the NPU.
+
+```json
+{"model": "vllm-sr/d3-lite",
+ "state": "My card was charged twice and I want my money back.",
+ "questions": {
+   "refund":  {"type": "noul", "instructions": "Is the customer asking for a refund?"},
+   "team":    {"type": "choice", "criteria": {"billing": "payments", "tech": "bugs"}},
+   "urgency": {"type": "score", "criteria": ["can wait", "this week", "right now"]}}}
+```
+
+| type | `criteria` | answer |
+|---|---|---|
+| `noul` (yes/no) | optional object, `true` and `false` | `noul`: probability of yes |
+| `choice` | object, label to meaning | `choice`, `probabilities`, `confidence` |
+| `score` | array of 2 to 10 levels, lowest first | `score`, `legend`, `probabilities`, `confidence` |
+
+The reply is `{"model", "answers": {name: …}, "usage"}`. A malformed request
+gets a `400` that names the field.
+
+⚠️ **The question goes in `instructions`.** A `question` field is accepted and
+ignored: two opposite questions both scored 0.6549, the same as no question.
+The name of the question is not read either.
+
+The model card says it also reads images and video. That request shape was not
+tried.
+
+**`ttt classify`** asks one question at a time.
+
+## 4d. Read-only routes behind `fits`, `disk`, `usage` and `apps`
+
+All `GET`, measured on firmware 0.1.60 through the main port.
+
+| Path | Notes |
+|---|---|
+| `/api/v1/models/{id}/unload_candidate` | `unload_required`, `npu_required`, `npu_available`, `model_id` (what would go). An already loaded model gives `unload_required: false`. |
+| `/api/v1/models/storage` | `data.models[].size_bytes`, `data.total_size_bytes`. |
+| `/api/v1/sys/storage` | The whole disk: `data.total_bytes`, `used_bytes`, `remaining_bytes`. |
+| `/api/v1/statistics/week_usage?start_date=YYYY-MM-DD` | `{date: {model: {request_count, prompt_tokens, completion_tokens}}}`. |
+| `/api/v1/statistics/today_usage?model_name=ID` | One model, today. |
+| `/api/v1/statistics/app_week_usage?start_date=…` | Tokens per calling app. |
+| `/api/services` | The installed apps: `name`, `status`, `ports`, and each compose file. |
+
+`/api/services` answers on this firmware. §5 records a 404 on an earlier one.
+
+Also served, with no `ttt` command: `/v1/videos` (an empty list; no video model
+was installed), `/v1/files`, `/v1/music/sessions`, `/v1/capabilities`, and the
+knowledge base on the `kb.api.tiiny` vhost (use `ttt tiiny vault`).
+
+---
+
 ## 5. Behaviours to design around
 
 - **One request at a time**, `parallel = 1`. Concurrent load wedges the chat
