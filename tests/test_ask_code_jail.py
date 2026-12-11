@@ -626,11 +626,79 @@ def pack_errors():
           p.returncode == 3 and "free space" in p.stderr, (p.returncode, p.stderr[-400:]))
 
 
+def no_temp_dir():
+    print("== no usable TMPDIR, /dev/shm writable: ask --code still works ==")
+    h, proj, outside = setup()
+    dev = FakeDevice(running=[CHAT], reply="done").start()
+    # tempfile's own answer to "where is the temp dir" is a folder that is not there.
+    code = LOAD + "import asyncio, tempfile\ntempfile.tempdir = '/nonexistent/tmp'\n" \
+                  "asyncio.run(ask.ask('where is main', sys.argv[2], True))\n"
+    env = dict(os.environ, HOME=h.root, SQUACKIT=SQUACKIT, **{k: v for k, v in
+               h.legacy(dev).items() if k.startswith("TIINY")})
+    p = subprocess.run([squackit_python(), "-c", code,
+                        os.path.join(td.REPO, "bin", "tiiny-ask.py"), proj],
+                       capture_output=True, text=True, env=env, timeout=120, cwd=h.root)
+    check("no temp dir: exit 0, the answer, no traceback",
+          p.returncode == 0 and "done" in p.stdout and "Traceback" not in p.stderr,
+          (p.returncode, p.stdout[-200:], p.stderr[-500:]))
+
+
+def home_is_work():
+    print("== HOME=/work: the size cap is on the real /work ==")
+    h, proj, outside = setup()
+    env = dict(os.environ, HOME="/work", SQUACKIT=SQUACKIT, TIINY_AUTH_KEY="fake-key-0001")
+    p = subprocess.run([squackit_python(), "-c", WORKSIZE,
+                        os.path.join(td.REPO, "bin", "tiiny-ask.py"), proj, "16"],
+                       capture_output=True, text=True, env=env, timeout=120, cwd=h.root)
+    try:
+        seen = json.loads(p.stdout)
+    except ValueError:
+        seen = (p.stdout[-300:], p.stderr[-600:])
+    check("HOME=/work, 16 MB margin: /work is the margin over the copy, not half of RAM",
+          isinstance(seen[0], int) and 16 * 2**20 <= seen[0] <= 17 * 2**20 and seen[1] == 2, seen)
+
+
+def read_error():
+    print("== a read error on a source file is not blamed on the write place ==")
+    h, proj, outside = setup()
+    with open(os.path.join(proj, "bad.py"), "w") as f:
+        f.write("x = 1\n")
+    code = LOAD + """import errno, builtins
+orig = builtins.open
+class Bad:
+    def __init__(s, f): s.f = f
+    def __enter__(s): return s
+    def __exit__(s, *a): s.f.close()
+    def fileno(s): return s.f.fileno()
+    def read(s, n=-1): raise OSError(errno.EIO, "Input/output error")
+def shim(p, mode="r", *a, **k):
+    f = orig(p, mode, *a, **k)
+    return Bad(f) if mode == "rb" and str(p).endswith("bad.py") else f
+ask.open = shim
+ask.pack(sys.argv[2])
+"""
+    p = in_ask(code, h, proj)
+    lines = [x for x in p.stderr.splitlines() if x.strip()]
+    check("EIO reading bad.py: exit 3, one line naming the file and the error, not a write",
+          p.returncode == 3 and len(lines) == 1 and "bad.py" in lines[0]
+          and "Input/output error" in lines[0] and "cannot write" not in lines[0]
+          and "Traceback" not in p.stderr, (p.returncode, p.stderr[-400:]))
+
+
+def no_deprecation():
+    print("== no fastmcp deprecation warning on stderr ==")
+    h, proj, outside = setup()
+    r = run_with_path(h, proj, tempfile.mkdtemp(dir=h.root))
+    check("ask --code answers", r[0] == 0 and "done" in r[1], r)
+    check("stderr has no deprecation warning", "eprecat" not in r[2], r[2][-600:])
+
+
 GROUPS = {g.__name__: g for g in (dotenv, planted_db, linked_db, init_sql, absolute_find,
                                   no_jail, walls, copy_rules, tmpdir_fallback, shm_full,
                                   copy_bounds, killed,
                                   killed_wrapper, no_size, work_full, tar_limit,
-                                  pack_errors)}
+                                  pack_errors, no_temp_dir, home_is_work, read_error,
+                                  no_deprecation)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
