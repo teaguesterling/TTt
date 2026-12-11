@@ -16,6 +16,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -528,10 +529,108 @@ def killed_wrapper():
     kill_mid_run("kill -9 ttt", lambda ttt, pids: ttt)
 
 
+def run_with_path(h, proj, shim):
+    """`ttt ask --code proj` with `shim` first on PATH; a model that answers "done"."""
+    dev = FakeDevice(running=[CHAT], reply="done").start()
+    env = h.legacy(dev, SQUACKIT=SQUACKIT)
+    env["PATH"] = shim + ":" + env["PATH"]
+    return h.ttt("ask", "--code", proj, "where is main", env=env, timeout=200)
+
+
+def no_size():
+    print("== a bwrap without --size: ask --code runs, /work uncapped, and says so ==")
+    h, proj, outside = setup()
+    shim = os.path.join(h.root, "shim")
+    os.makedirs(shim)
+    reject = ('#!/bin/sh\ncase " $* " in *" --size "*) echo "bwrap: Unknown option --size" >&2; '
+              'exit 1;; esac\n')
+    # An old bwrap: its help does not list --size and it refuses the option.
+    script(os.path.join(shim, "bwrap"),
+          reject + 'case "$1" in --help) %s --help 2>&1 | sed "/--size/d"; exit 0;; esac\n'
+          'exec %s "$@"\n' % (BWRAP, BWRAP))
+    r = run_with_path(h, proj, shim)
+    said = [x for x in r[2].splitlines() if "--size" in x]
+    check("no --size: ask --code still answers", r[0] == 0 and "done" in r[1], r)
+    check("no --size: one stderr line says the cap is off", len(said) == 1 and "not capped" in said[0],
+          r[2][-600:])
+    # Help lists --size, yet the run refuses it: whatever the cause, the hint must not
+    # blame user namespaces for an option bwrap does not know.
+    script(os.path.join(shim, "bwrap"), reject + 'exec %s "$@"\n' % BWRAP)
+    r = run_with_path(h, proj, shim)
+    lines = [x for x in r[2].splitlines() if x.strip()]
+    check("unknown option: exit 3, one line, the real error, no blame on user namespaces",
+          r[0] == 3 and len(lines) == 1 and "Unknown option --size" in lines[0]
+          and "user namespaces" not in lines[0], r)
+
+
+def work_full():
+    print("== /work fills up: the user is told, exit 3, no answer ==")
+    h, proj, outside = setup()
+    dev = FakeDevice(running=[CHAT], reply="done").start()
+    with tempfile.TemporaryDirectory() as shim:  # outside HOME, or the jail leaves it out
+        fill = os.path.join(shim, "squackit")
+        script(fill, "#!%s\nimport os, sys\ntry:\n    open('/work/fill', 'wb').write(b'x' * (8 << 20))\n"
+               "except OSError:\n    pass\nos.execv(%r, [%r] + sys.argv[1:])\n"
+               % (squackit_python(), os.path.realpath(SQUACKIT), os.path.realpath(SQUACKIT)))
+        code = LOAD + "import asyncio\nask.WORK_MARGIN_MB = 1\n" \
+                      "asyncio.run(ask.ask('where is main', sys.argv[2], True))\n"
+        env = dict(os.environ, HOME=h.root, SQUACKIT=fill, **{k: v for k, v in
+                   h.legacy(dev).items() if k.startswith("TIINY")})
+        p = subprocess.run([squackit_python(), "-c", code,
+                            os.path.join(td.REPO, "bin", "tiiny-ask.py"), proj],
+                           capture_output=True, text=True, env=env, timeout=120, cwd=h.root)
+    check("1 MB margin, 8 MB written: exit 3, a line that says out of space, no answer",
+          p.returncode == 3 and "out of space" in p.stderr and "done" not in p.stdout,
+          (p.returncode, p.stdout[-200:], p.stderr[-500:]))
+
+
+def tar_limit():
+    print("== the limit counts the whole tar: end blocks and record padding ==")
+    limit = 1 << 20  # a tar is written in 10240-byte records: 102 fit under 1 MB
+    code = LOAD + "ask.COPY_LIMIT_MB = 1\nwith ask.pack(sys.argv[2]) as f:\n" \
+                  "    print(os.fstat(f.fileno()).st_size)\n"
+    for size, packs in ((102 * 10240 - 512 - 1024, True), (102 * 10240 - 512 - 1024 + 1, False)):
+        h = Home()
+        h.write("proj/one.py", "x" * size)
+        p = in_ask(code, h, os.path.join(h.root, "proj"))
+        if packs:
+            check("a file that fits (%d bytes): packed, tar no bigger than the limit" % size,
+                  p.returncode == 0 and 0 < int(p.stdout or 0) <= limit, (p.returncode, p.stdout, p.stderr[-300:]))
+        else:
+            check("one byte more (%d bytes): refused, exit 3, one line" % size,
+                  p.returncode == 3 and "1 MB" in p.stderr and len(p.stderr.splitlines()) == 1,
+                  (p.returncode, p.stdout, p.stderr[-300:]))
+
+
+def pack_errors():
+    print("== a write error that is not 'no space' gets its own text, in /dev/shm too ==")
+    h, proj, outside = setup()
+    tmp = os.path.join(h.root, "tmp")
+    os.makedirs(tmp)
+    code = LOAD + ("import errno, tarfile\n"
+                   "def bad(self, *a, **k): raise OSError(errno.EIO, 'Input/output error')\n"
+                   "tarfile.TarFile.addfile = bad\nask.pack(sys.argv[2])\n")
+    for label, mounts, where in (("/dev/shm", (), "/dev/shm"),
+                                 ("TMPDIR", [("/dev/shm", "ro")], tmp)):
+        p = in_ask(code, h, proj, mounts=mounts, TMPDIR=tmp)
+        lines = [x for x in p.stderr.splitlines() if x.strip()]
+        check("EIO in %s: exit 3, one line naming the place and the error, no free-space hint"
+              % label, p.returncode == 3 and len(lines) == 1 and where in lines[0]
+              and "Input/output error" in lines[0] and "free space" not in lines[0]
+              and "Traceback" not in p.stderr, (p.returncode, p.stderr[-400:]))
+    code = LOAD + ("import errno, tarfile\n"
+                   "def bad(self, *a, **k): raise OSError(errno.EDQUOT, 'Disk quota exceeded')\n"
+                   "tarfile.TarFile.addfile = bad\nask.pack(sys.argv[2])\n")
+    p = in_ask(code, h, proj, mounts=[("/dev/shm", "ro")], TMPDIR=tmp)
+    check("quota exceeded in TMPDIR: the free-space hint stays",
+          p.returncode == 3 and "free space" in p.stderr, (p.returncode, p.stderr[-400:]))
+
+
 GROUPS = {g.__name__: g for g in (dotenv, planted_db, linked_db, init_sql, absolute_find,
                                   no_jail, walls, copy_rules, tmpdir_fallback, shm_full,
                                   copy_bounds, killed,
-                                  killed_wrapper)}
+                                  killed_wrapper, no_size, work_full, tar_limit,
+                                  pack_errors)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
