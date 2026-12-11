@@ -11,6 +11,7 @@ run are counted as skipped.
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import socket
 import subprocess
@@ -84,8 +85,8 @@ def listening(port):
     return False
 
 
-def kill_tree(pid):
-    """`pid` and all its descendants: the MCP server starts its own session."""
+def descendants(pid):
+    """`pid` and all its descendants."""
     kids = {}
     for d in os.listdir("/proc"):
         if d.isdigit():
@@ -98,7 +99,12 @@ def kill_tree(pid):
     while todo:
         found.append(todo.pop())
         todo += kids.get(found[-1], [])
-    for p in found:
+    return found
+
+
+def kill_tree(pid):
+    """`pid` and all its descendants: the MCP server starts its own session."""
+    for p in descendants(pid):
         try:
             os.kill(p, 9)
         except ProcessLookupError:
@@ -251,12 +257,41 @@ with ask.pack(sys.argv[2]) as f:
 """
 
 
-def in_ask(code, h, src, **extra):
+def in_ask(code, h, src, mounts=(), **extra):
+    """Run `code` under squackit's python, with tiiny-ask.py loaded as `ask`.
+
+    `mounts` are (path, options) tmpfs mounts made first, in a mount namespace of
+    their own: ("/dev/shm", "ro"), or (dir, "size=64k").
+    """
     env = dict(os.environ, HOME=h.root, SQUACKIT=SQUACKIT, TIINY_AUTH_KEY="fake-key-0001",
                **extra)
-    return subprocess.run([squackit_python(), "-c", code,
-                           os.path.join(td.REPO, "bin", "tiiny-ask.py"), src],
-                          capture_output=True, text=True, env=env, timeout=120, cwd=h.root)
+    argv = [squackit_python(), "-c", code, os.path.join(td.REPO, "bin", "tiiny-ask.py"), src]
+    if mounts:
+        script = "".join("mount -t tmpfs -o %s none %s && " % (shlex.quote(o), shlex.quote(m))
+                         for m, o in mounts) + 'exec "$@"'
+        argv = ["unshare", "-rm", "sh", "-c", script, "sh"] + argv
+    return subprocess.run(argv, capture_output=True, text=True, env=env, timeout=120, cwd=h.root)
+
+
+# Where the copy lives, and how big it is.
+WHERE = LOAD + """
+with ask.pack(sys.argv[2]) as f:
+    print(json.dumps({"link": os.readlink("/proc/self/fd/%d" % f.fileno()),
+                      "size": os.fstat(f.fileno()).st_size}))
+"""
+
+# The unpacked copy, as the jail sees it: how big /work is, and what is in it.
+WORKSIZE = LOAD + """
+ask.WORK_MARGIN_MB = int(sys.argv[3])
+squackit = ask.squackit_bin()
+probe = ("import json,os; s=os.statvfs('/work'); "
+         "print(json.dumps([s.f_blocks*s.f_frsize, sum(len(f) for _,_,f in os.walk('/work'))]))")
+with ask.pack(sys.argv[2]) as f:
+    cmd = ask.with_copy(ask.jail_command(squackit), f.fileno())
+    cmd += [ask.squackit_interpreter(squackit), "-c", probe]
+    p = subprocess.run(cmd, capture_output=True, text=True)
+print(p.stdout or p.stderr)
+"""
 
 
 def walls():
@@ -295,12 +330,6 @@ def copy_rules():
           sorted(got) == ["a.py", "alias.py", "sub/.keep", "sub/b.py"],
           (sorted(got), p.stderr[-900:]))
 
-    h, proj, outside = setup()
-    p = in_ask(COPY, h, proj, TMPDIR=proj)
-    got = json.loads(p.stdout) if p.returncode == 0 else {}
-    check("TMPDIR inside the folder: the copy is not copied into itself",
-          sorted(got) == ["a.py", "sub/b.py"], (sorted(got)[:6], p.stderr[-600:]))
-
     # A git repo: only what git lists, and its config runs nothing.
     h, proj, outside = setup()
     h.write("proj/untracked.py", "y = 1\n")
@@ -326,22 +355,41 @@ def copy_rules():
           r[0] == 3 and "200 MB" in r[2] and sent == "[]", r)
 
 
-def copies(root, marker):
-    """Files under `root` whose content holds `marker`."""
-    found = []
-    for d, _, files in os.walk(root):
-        for f in files:
-            try:
-                with open(os.path.join(d, f), "rb") as fh:
-                    if marker in fh.read():
-                        found.append(os.path.relpath(os.path.join(d, f), root))
-            except OSError:
-                pass
+def alive(pid):
+    try:
+        with open("/proc/%d/stat" % pid) as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return False
+
+
+def holder(pids):
+    """The python running tiiny-ask.py, which holds the copy."""
+    for pid in pids:
+        try:
+            with open("/proc/%d/cmdline" % pid, "rb") as f:
+                argv = f.read().split(b"\0")
+        except OSError:
+            continue
+        if (len(argv) > 1 and b"python" in os.path.basename(argv[0])
+                and argv[1].endswith(b"/tiiny-ask.py")):
+            return pid
+
+
+def names(tmp):
+    """Our entries in /dev/shm, and everything directly in `tmp`."""
+    found = {os.path.join(tmp, n) for n in os.listdir(tmp)}
+    for e in os.scandir("/dev/shm"):
+        try:
+            if e.stat(follow_symlinks=False).st_uid == os.getuid():
+                found.add(e.path)
+        except OSError:
+            pass
     return found
 
 
-def killed():
-    print("== kill -9 mid-run leaves no copy of the folder behind ==")
+def kill_mid_run(label, victim):
+    """Start `ttt ask --code`, SIGKILL `victim(ttt_pid, pids)` mid-run, look for leftovers."""
     h, proj, outside = setup()
     tmp = os.path.join(h.root, "tmp")
     os.makedirs(tmp)
@@ -355,24 +403,135 @@ def killed():
         return real(handler, body)
 
     fakedevice._Handler.chat = chat
+    before, pids, p = names(tmp), [], None
     try:
         p = subprocess.Popen([td.TTT, "ask", "--code", proj, "where is main"], cwd=h.root,
                              env=h.legacy(dev, SQUACKIT=SQUACKIT, TMPDIR=tmp),
                              start_new_session=True, stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         reached = asked.wait(90)
-        # ttt itself only, as the OOM killer would; the jail must follow it down.
-        os.kill(p.pid, 9)
-        p.wait(timeout=20)
+        pids = descendants(p.pid)
+        target = victim(p.pid, pids)
+        check("%s: the run got as far as asking the device" % label, reached and target, pids)
+        if not target:
+            return
+        os.kill(target, 9)
+        deadline = time.time() + 5
+        while any(map(alive, pids)) and time.time() < deadline:
+            p.poll()
+            time.sleep(0.05)
+        left = [x for x in pids if alive(x)]
+        check("%s: no process of the run is left" % label, not left, left)
+        new = sorted(names(tmp) - before)
+        check("%s: no new name in /dev/shm or TMPDIR" % label, not new, new)
     finally:
         fakedevice._Handler.chat = real
-    check("kill -9: the run got as far as asking the device", reached)
-    left = copies(tmp, b"INSIDE-VALUE-71")
-    check("kill -9: no copy of the folder is left under TMPDIR", not left, left)
+        for x in filter(alive, pids):  # whatever a failing case left running
+            try:
+                os.kill(x, 9)
+            except ProcessLookupError:
+                pass
+        if p:
+            p.wait(timeout=20)
+
+
+def killed():
+    print("== kill -9 of the process that holds the copy leaves nothing ==")
+    kill_mid_run("kill -9 tiiny-ask", lambda ttt, pids: holder(pids))
+
+
+def tmpdir_fallback():
+    print("== /dev/shm not writable: the copy is an unnamed file under TMPDIR ==")
+    h, proj, outside = setup()
+    tmp = os.path.join(h.root, "tmp")
+    os.makedirs(tmp)
+    p = in_ask(WHERE, h, proj, mounts=[("/dev/shm", "ro")], TMPDIR=tmp)
+    try:
+        seen = json.loads(p.stdout)
+    except ValueError:
+        check("read-only /dev/shm: the copy is made", False, (p.stdout[-300:], p.stderr[-600:]))
+        return
+    check("read-only /dev/shm: the copy is under TMPDIR, without a name",
+          seen["link"].startswith(tmp + "/") and seen["link"].endswith("(deleted)"), seen)
+    check("read-only /dev/shm: no name is left in TMPDIR", os.listdir(tmp) == [], os.listdir(tmp))
+    p = in_ask(COPY, h, proj, mounts=[("/dev/shm", "ro")], TMPDIR=tmp)
+    got = json.loads(p.stdout) if p.returncode == 0 else {}
+    check("read-only /dev/shm: the copy holds the folder's files",
+          sorted(got) == ["a.py", "sub/b.py"], (sorted(got), p.stderr[-600:]))
+
+
+def shm_full():
+    print("== /dev/shm too small: TMPDIR, else one line ==")
+    h, proj, outside = setup()
+    with open(os.path.join(proj, "big.py"), "w") as f:
+        f.write("#" * 1000000)
+    tmp = os.path.join(h.root, "tmp")
+    os.makedirs(tmp)
+    p = in_ask(WHERE, h, proj, mounts=[("/dev/shm", "size=64k")], TMPDIR=tmp)
+    try:
+        seen = json.loads(p.stdout)
+    except ValueError:
+        check("64 KB /dev/shm, 1 MB folder: the copy is made", False,
+              (p.returncode, p.stderr[-300:]))
+    else:
+        check("64 KB /dev/shm, 1 MB folder: the copy is under TMPDIR",
+              seen["link"].startswith(tmp + "/") and seen["size"] > 1000000, seen)
+    p = in_ask(WHERE, h, proj, mounts=[("/dev/shm", "size=64k"), (tmp, "size=64k")], TMPDIR=tmp)
+    lines = [x for x in p.stderr.splitlines() if x.strip()]
+    check("both too small: exit non-zero, one line, no traceback",
+          p.returncode != 0 and len(lines) == 1 and "Traceback" not in p.stderr
+          and p.stdout == "", (p.returncode, p.stderr[-600:]))
+
+
+def copy_bounds():
+    print("== the copy is bounded in RAM: tar bytes against the limit, and a size for /work ==")
+    h, proj, outside = setup()
+    for i in range(3000):  # nothing to count as file bytes: each costs a 512-byte header
+        open(os.path.join(proj, "e%04d.py" % i), "w").close()
+    code = LOAD + "ask.COPY_LIMIT_MB = 1\nask.pack(sys.argv[2])\nprint('packed')\n"
+    p = in_ask(code, h, proj)
+    check("3000 empty files, limit 1 MB: refused, exit 3, one line",
+          p.returncode == 3 and "1 MB" in p.stderr and len(p.stderr.splitlines()) == 1
+          and "packed" not in p.stdout, (p.returncode, p.stdout[-200:], p.stderr[-300:]))
+    for i in range(1000, 3000):
+        os.remove(os.path.join(proj, "e%04d.py" % i))
+    p = in_ask(code, h, proj)
+    check("1000 empty files, limit 1 MB: packed", p.returncode == 0 and "packed" in p.stdout,
+          (p.returncode, p.stderr[-300:]))
+
+    margin = 16
+    h, proj, outside = setup()
+    env = dict(os.environ, HOME=h.root, SQUACKIT=SQUACKIT, TIINY_AUTH_KEY="fake-key-0001")
+    def work(src, margin):
+        p = subprocess.run([squackit_python(), "-c", WORKSIZE,
+                            os.path.join(td.REPO, "bin", "tiiny-ask.py"), src, str(margin)],
+                           capture_output=True, text=True, env=env, timeout=120, cwd=h.root)
+        try:
+            return json.loads(p.stdout)
+        except ValueError:
+            return (p.stdout[-300:], p.stderr[-600:])
+    seen = work(proj, margin)
+    check("/work is a fixed margin over the copy, not the tmpfs default",
+          isinstance(seen[0], int) and margin * 2**20 <= seen[0] <= (margin + 1) * 2**20
+          and seen[1] == 2, seen)
+    # Many small files: a page each in tmpfs, though 1 KB each in the tar.
+    h, proj, outside = setup()
+    for i in range(2000):
+        with open(os.path.join(proj, "s%04d.py" % i), "w") as f:
+            f.write("x")
+    seen = work(proj, 1)
+    check("2000 one-byte files, 1 MB margin: all unpack", seen[1] == 2002, seen)
+
+
+def killed_wrapper():
+    print("== kill -9 of `ttt` itself ends the run ==")
+    kill_mid_run("kill -9 ttt", lambda ttt, pids: ttt)
 
 
 GROUPS = {g.__name__: g for g in (dotenv, planted_db, linked_db, init_sql, absolute_find,
-                                  no_jail, walls, copy_rules, killed)}
+                                  no_jail, walls, copy_rules, tmpdir_fallback, shm_full,
+                                  copy_bounds, killed,
+                                  killed_wrapper)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:

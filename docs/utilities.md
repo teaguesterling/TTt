@@ -283,17 +283,21 @@ squackit sees it.
 
 squackit runs under `bwrap`: no network, its own process and IPC namespaces, an
 empty home, and read-only binds of only `/usr`, its interpreter and packages,
-and `~/.duckdb/extensions`. It works on a copy of the directory that exists only
-in memory (a tmpfs inside the jail), so the directory itself is only read, the
-parse cache, `.pluckit.duckdb`, is thrown away, and no copy is left behind even
-if the run is killed.
+and `~/.duckdb/extensions`. It works on a copy of the directory, so the
+directory itself is only read, the parse cache, `.pluckit.duckdb`, is thrown
+away, and no copy is left behind even if the run is killed. The copy is a tar in
+a file with no name: in RAM when `/dev/shm` is writable (tmpfs pages can swap),
+else under `$TMPDIR`. A full `/dev/shm` falls back to `$TMPDIR`; if that is full
+too, `ask --code` stops with one line. The jail unpacks the tar into a tmpfs
+(`/work`), capped at the unpacked copy plus 1024 MB for squackit's parse cache.
+A kill of `ttt` ends the run: `ttt` replaces itself with python.
 
 - In a git repo the copy holds what `git ls-files` lists: an untracked file is
   not seen. Elsewhere it holds every regular file.
 - Left out: top-level dot files and folders, and at any depth `.git`, `.env*`,
   `.pluckit.duckdb*` and `.fledgling*`. A symlink is copied only if it leads to a
   file that is inside the directory and not left out.
-- Over 200 MB, `ask --code` stops with exit 3. It also exits 3 when `bwrap` is
+- Over 200 MB of tar (file data and the 512-byte headers), `ask --code` stops with exit 3. It also exits 3 when `bwrap` is
   missing or cannot make user namespaces. There is no unjailed mode.
 
 ## `tiiny-librarian.py` — answer from a corpus (loose)
