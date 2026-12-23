@@ -105,3 +105,14 @@ and destroys the only thing the table above is good for.
 `DRIFT` applies only in legacy shim mode (`TIINY_DNS_SHIM=1`) and reports `n/a`
 otherwise — it used to report `no` when it had nothing to compare, which is a
 check that cannot fail.
+
+## Tab completion for `ttt`
+
+Add this line to your `.bashrc`:
+
+```bash
+source <(ttt completion bash)
+```
+
+It completes commands, flags, unit names, roles, voices and files, from local
+files only. See "Tab completion" in `docs/manual.md`.

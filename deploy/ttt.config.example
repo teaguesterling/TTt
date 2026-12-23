@@ -13,6 +13,13 @@
 # --keep on one command overrides it for that run.
 #TTT_RESTORE=1
 
+# --- quiet and verbose --------------------------------------------------------
+# TTT_QUIET=1 hides progress lines and confirmations (the same as -q). Errors and
+# warnings still print. TTT_VERBOSE=1 shows the unit, the model and each request
+# (the same as -v). For one run against a line here: TTT_QUIET=0 ttt …
+#TTT_QUIET=1
+#TTT_VERBOSE=1
+
 # --- ocr: image -> text -------------------------------------------------------
 # engine: 'tiiny'  = a vision model ON THE DEVICE (default; more accurate, but it
 #                    is a chat model, so it evicts the resident chat model);

@@ -423,7 +423,7 @@ async def converse(question, path, quiet, command):
     serve = ["mcp", "serve", "--init", "false"] + [a for m in MODULES for a in ("-m", m)]
     cfg = {"mcpServers": {"squackit": {"command": command[0], "args": command[1:] + serve}}}
     def log(m):
-        if not quiet: print(m, file=sys.stderr, flush=True)
+        if not quiet: tiinylib.note(m)
     async with Client(cfg) as sq:
         avail = {t.name: t for t in await sq.list_tools()}
         oai = [{"type": "function", "function": {

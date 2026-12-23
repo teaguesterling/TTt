@@ -40,11 +40,13 @@ def refuse(why):
 def classify_args(argv):
     p = argparse.ArgumentParser(prog="ttt classify")
     p.add_argument("question")
-    p.add_argument("input", nargs="?")
+    p.add_argument("input", nargs="*")
     p.add_argument("--option", action="append", default=[])
     p.add_argument("--level", action="append", default=[])
-    p.add_argument("--text")
-    p.add_argument("--file")
+    p.add_argument("--text", action="append", default=[])
+    p.add_argument("--file", action="append", default=[])
+    p.add_argument("--batch")
+    p.add_argument("--batch-format", choices=("lines", "jsonl", "yaml"))
     p.add_argument("--model")
     p.add_argument("--json", action="store_true")
     a = p.parse_intermixed_args(argv)
@@ -59,21 +61,75 @@ def classify_args(argv):
         p.error("give --option at least twice")
     if a.level and not 2 <= len(a.level) <= 10:
         p.error("give --level 2 to 10 times, lowest first")
-    try:
-        if a.text is not None:
-            a.state = a.text
-        elif a.file and a.file != "-":
-            with open(a.file, encoding="utf-8", errors="replace") as f:
-                a.state = f.read()
-        elif a.input not in (None, "-"):
-            a.state = a.input
-        else:
-            a.state = "" if sys.stdin.isatty() else sys.stdin.read()
-    except OSError as e:
-        p.error("cannot read %s: %s" % (a.file, e.strerror))
-    if not a.state.strip():
+    if a.batch_format and not a.batch:
+        p.error("--batch-format needs --batch")
+    if (a.file + [a.batch] + a.input).count("-") > 1:
+        p.error("stdin (-) can be named once")
+    a.items = gather(p, a)
+    if not a.items or not all(text.strip() for _, text, _ in a.items):
         p.error("no text to classify")
+    # One item, and not a batch: the output is what it always was.
+    a.single = len(a.items) == 1 and not a.batch
     return a
+
+
+def read(p, path):
+    if path == "-":
+        return sys.stdin.read()
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError as e:
+        p.error("cannot read %s: %s" % (path, e.strerror))
+
+
+def batch_items(p, text, form):
+    """The items of a --batch, by its format."""
+    if form == "yaml":
+        # A stream of documents: a line that is `---` parts them. The text of each
+        # is the item; ttt does not parse it.
+        parts, now = [], []
+        for ln in text.splitlines():
+            if ln.rstrip() == "---":
+                parts.append(now)
+                now = []
+            else:
+                now.append(ln)
+        return [doc for doc in ("\n".join(part).strip("\n") for part in parts + [now])
+                if doc.strip()]
+    out = []
+    for n, ln in enumerate(text.splitlines(), 1):
+        if not ln.strip():
+            continue
+        if form != "jsonl":
+            out.append(ln)
+            continue
+        try:
+            row = json.loads(ln)
+        except ValueError:
+            row = None
+        item = row.get("text") if isinstance(row, dict) else row
+        if not isinstance(item, str):
+            p.error('--batch line %d: not a JSON string, nor an object with a "text" string' % n)
+        out.append(item)
+    return out
+
+
+def gather(p, a):
+    """The items, as (label, text, file): --text, --file, --batch, then the arguments."""
+    items = [(text, text, None) for text in a.text]
+    for path in a.file:
+        items.append((path, read(p, path), None if path == "-" else path))
+    if a.batch:
+        items += [(text, text, None)
+                  for text in batch_items(p, read(p, a.batch), a.batch_format)]
+    for text in a.input:
+        text = sys.stdin.read() if text == "-" else text
+        items.append((text, text, None))
+    if not items and not sys.stdin.isatty():
+        text = sys.stdin.read()
+        items.append((text, text, None))
+    return items
 
 
 def question(a):
@@ -122,15 +178,55 @@ def show_answer(ans):
                              printable(levels[i])))
 
 
+def answer_word(ans):
+    """The answer as one word: the first line of show_answer()."""
+    if ans["type"] == "noul":
+        return "yes" if ans["noul"] >= 0.5 else "no"
+    if ans["type"] == "choice":
+        return printable(ans["choice"])
+    return "%.2f" % ans["score"]
+
+
 def classify(d, a):
     model = decision_model(d, a.model)
-    body = {"model": model, "state": a.state, "questions": {"q": question(a)}}
+    ask = question(a)
+    if a.single:
+        body = {"model": model, "state": a.items[0][1], "questions": {"q": ask}}
+        with d.lock(), d.borrowed(model):
+            reply = d.fetch_json("/v1/systemone", body, timeout=300)
+        if a.json:
+            print(json.dumps(reply))
+        else:
+            show_answer(reply["answers"]["q"])
+        return
+    # Many items: one model load, one request each, one line each as it comes.
+    failed = False
     with d.lock(), d.borrowed(model):
-        reply = d.fetch_json("/v1/systemone", body, timeout=300)
-    if a.json:
-        print(json.dumps(reply))
-    else:
-        show_answer(reply["answers"]["q"])
+        for label, text, path in a.items:
+            label = printable(" ".join(label.split()))
+            try:
+                reply = d.fetch_json("/v1/systemone",
+                                     {"model": model, "state": text, "questions": {"q": ask}},
+                                     timeout=300)
+                word = answer_word(reply["answers"]["q"])
+            except t.DeviceError as e:
+                # The device answered and refused this one item: say so and go on.
+                # Any other failure is the device's, and the next item would meet it.
+                if e.status not in (400, 413, 422):
+                    raise
+                failed = True
+                print("ERROR\t" + label, flush=True)
+                t.warn("ttt classify: %s: %s" % (label, e))
+                continue
+            if a.json:
+                reply["input"] = text
+                if path:
+                    reply["file"] = path
+                print(json.dumps(reply), flush=True)
+            else:
+                print("%s\t%s" % (word, label), flush=True)
+    if failed:
+        sys.exit(1)
 
 
 # --- read-only -----------------------------------------------------------------
