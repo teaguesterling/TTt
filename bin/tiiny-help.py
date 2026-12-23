@@ -5,6 +5,7 @@ Layout for a narrow (phone) terminal: the command or flag on its own line, its
 description indented below. Never two columns. The one-screen index is usage()
 in `ttt`.
 """
+import re
 import shutil
 import sys
 import textwrap
@@ -230,6 +231,7 @@ GLOBAL = ["-C", "--config", "--device", "-R", "--restore", "--keep", "-q", "--qu
 PICKS = {"--engine": ["tiiny", "rapidocr"], "--batch-format": ["lines", "jsonl", "yaml"]}
 LISTS = {"--model": "--model-list", "--voice": "--voice-list", "--engine": "--engine-list"}
 FILES, DIRS = "__files__", "__dirs__"   # for the shell to fill in
+PLAIN = re.compile(r"[A-Za-z0-9._:/@+=-]+")
 
 SCRIPT = r'''# bash completion for ttt. Turn it on with:  source <(ttt completion bash)
 _ttt() {
@@ -244,10 +246,15 @@ _ttt() {
       *) words+=("$w");;
     esac
   done <<<"$out"
-  local IFS=$'\n'
-  COMPREPLY=($(compgen -W "${words[*]}" -- "$cur"))
-  if [ "$files" = 1 ]; then COMPREPLY+=($(compgen -f -- "$cur")); fi
-  if [ "$dirs" = 1 ]; then COMPREPLY+=($(compgen -d -- "$cur")); fi
+  # The candidates are data: unit names and aliases come from files. They are
+  # matched as plain text. `compgen -W` would expand them as shell words, and so
+  # run a name like $(…).
+  COMPREPLY=()
+  for w in ${words[@]+"${words[@]}"}; do
+    [[ "$w" == "$cur"* ]] && COMPREPLY+=("$w")
+  done
+  if [ "$files" = 1 ]; then mapfile -t -O "${#COMPREPLY[@]}" COMPREPLY < <(compgen -f -- "$cur"); fi
+  if [ "$dirs" = 1 ]; then mapfile -t -O "${#COMPREPLY[@]}" COMPREPLY < <(compgen -d -- "$cur"); fi
   if [ "$files$dirs" != 00 ]; then compopt -o filenames 2>/dev/null || true; fi
 }
 complete -F _ttt ttt
@@ -315,7 +322,8 @@ def complete(words):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--complete"]:
         try:
-            found = complete(sys.argv[2:])
+            # A name that is not a plain word is not offered: a shell reads the list.
+            found = [w for w in complete(sys.argv[2:]) if PLAIN.fullmatch(w)]
             if found:
                 print("\n".join(found))
         except Exception:  # a Tab press never prints a trace
