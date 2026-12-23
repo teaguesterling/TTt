@@ -1,6 +1,7 @@
 # One vocabulary: shared flags, agents, tools, options, output modes
 
-Status: draft for approval, 2026-12-23. Not approved.
+Status: approved by Teague, 2026-12-23, with the four open points as written.
+Plan A: `docs/superpowers/plans/2026-12-23-output-modes.md`.
 
 This design covers items 3, 4 and 13 of the 2026-12-22 change list, and the
 direction given on 2026-12-23: a canonical set of flags, a way to call tools
@@ -246,8 +247,9 @@ is what `options --pick` uses, and scripts can use it alone.
 - `--via tk` with no tkinter is an error that names the package (exit 3).
 - zenity 4 has no HTML widget (its help lists only `--font`), so zenity cannot
   show real rich text. That is why the default is laid-out text.
-- The answer still goes to stdout in every mode, as written, so a dialog stays
-  a pipeline stage.
+- The answer still goes to stdout as written whenever stdout is not a
+  terminal, so a dialog stays a pipeline stage. With `--as rich --via terminal`
+  and stdout a terminal, stdout gets the layout in place of the raw answer.
 - The question entry uses the same `--via`: zenity, tk, or a terminal prompt.
   `browser` shows answers only; its entry is the default one.
 - Today `dialog` with no zenity prints a notice and uses text. That stays, and
