@@ -207,7 +207,136 @@ def choices():
     dev.stop()
 
 
-GROUPS = {g.__name__: g for g in (pick, choices)}
+def load_options():
+    import importlib.util
+    sys.path.insert(0, os.path.dirname(td.TTT))
+    spec = importlib.util.spec_from_file_location("tiiny_options",
+                                                  os.path.join(os.path.dirname(td.TTT), "tiiny-options.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+ANSWER = json.dumps(THREE)
+
+
+def chats(dev, since=0):
+    return [q for q in dev.requests[since:] if q["path"].endswith("/chat/completions")]
+
+
+def said(dev, since=0):
+    """All the text of the messages of the last chat request."""
+    c = chats(dev, since)
+    return " ".join(str(m.get("content")) for m in c[-1]["body"]["messages"]) if c else ""
+
+
+def options():
+    print("== ttt options: the model lays out the choices ==")
+    try:
+        mod = load_options()
+    except Exception as e:  # noqa: BLE001 - before the helper exists
+        mod = None
+        check("the helper loads", False, e)
+
+    def parsed(text, n=None):
+        try:
+            return [o["label"] for o in mod.parse_options(text, n)]
+        except mod.OptionsError as e:
+            return "error: %s" % e
+
+    if mod:
+        labels = [o["label"] for o in THREE]
+        check("a bare JSON list", parsed(ANSWER) == labels, parsed(ANSWER))
+        check("a list in a code fence", parsed("```json\n%s\n```" % ANSWER) == labels, "")
+        check("a list after a sentence of prose", parsed("Here you go:\n%s\nEnjoy!" % ANSWER) == labels, "")
+        check("an object with the list inside", parsed(json.dumps({"options": THREE})) == labels, "")
+        check("items as strings: the label, with an empty detail",
+              mod.parse_options('["Tea", "Coffee"]', None) == [{"label": "Tea", "detail": ""},
+                                                             {"label": "Coffee", "detail": ""}], "")
+        seven = json.dumps([{"label": "o%d" % i, "detail": ""} for i in range(7)])
+        check("7 options with no -n: cut to 5", len(parsed(seven)) == 5, parsed(seven))
+        check("7 options with -n 3: cut to 3", len(parsed(seven, 3)) == 3, parsed(seven, 3))
+        check("2 options with -n 3: an error", str(parsed('["a", "b"]', 3)).startswith("error"), parsed('["a", "b"]', 3))
+        check("1 option: an error", str(parsed('["a"]')).startswith("error"), parsed('["a"]'))
+        check("not JSON: an error", str(parsed("I would pick tea.")).startswith("error"), "")
+        check("the same label twice (case ignored): once", parsed('["Tea", "tea", "Coffee"]') == ["Tea", "Coffee"],
+              parsed('["Tea", "tea", "Coffee"]'))
+        check("a tab or newline in a label becomes a space; an escape sequence goes",
+              parsed(json.dumps(["a\tb\nc\x1b[31m", "d"])) == ["a b c", "d"], parsed(json.dumps(["a\tb\nc\x1b[31m", "d"])))
+        long = parsed(json.dumps(["x" * 200, "y"]))
+        check("a label over 60 characters is cut", isinstance(long, list) and len(long[0]) <= 60, long)
+
+    h = Home()
+    dev, env = om.unit(h, reply=ANSWER)
+    r = h.ttt("options", "what should we make for dinner", env=env)
+    lines = r[1].split("\n")[:-1]
+    check("in a pipe: one line for each option, number TAB label TAB detail",
+          r[0] == 0 and lines == ["%d\t%s\t%s" % (i, o["label"], o["detail"]) for i, o in enumerate(THREE, 1)], r)
+    check("the question reaches the model, and the request asks for JSON",
+          "what should we make for dinner" in said(dev) and "JSON" in said(dev), said(dev))
+    rc, screen, piped = om.on_tty(h, ["options", "dinner?"], env)
+    rows = [ln for ln in screen.split("\n") if "Lentil" in ln or "Fried rice" in ln]
+    check("on a terminal: aligned columns, no tab",
+          rc == 0 and "\t" not in screen and len(rows) == 2
+          and rows[0].index("30 min") == rows[1].index("20 min"), (rc, screen))
+    r = h.ttt("options", "dinner?", "--json", env=env)
+    check("--json: a list of objects with label and detail", r[0] == 0 and js(r[1]) == THREE, r)
+    n = len(dev.requests)
+    r = h.ttt("options", "dinner?", "-n", "3", env=env)
+    check("-n 3: the request names the number", r[0] == 0 and "3" in said(dev, n), said(dev, n))
+    n = len(dev.requests)
+    for bad in ("1", "12", "x"):
+        r = h.ttt("options", "dinner?", "-n", bad, env=env)
+        check("-n %s: exit 2" % bad, r[0] == 2 and "-n" in r[2], r)
+    r = h.ttt("options", env=env, stdin="")
+    check("no question: exit 2", r[0] in (1, 2) and r[1] == "", r)
+    r = h.ttt("options", "dinner?", "-T", os.path.join(h.root, "none.md"), env=env)
+    check("-T with a file that is not there: exit 1, as prompt says it", r[0] == 1 and "no such template" in r[2], r)
+    check("none of these asked the model", not chats(dev, n), chats(dev, n))
+    h.write("pantry.md", "We have lentils and one chicken that expires tomorrow.")
+    for flag in ("-T", "--template"):
+        n = len(dev.requests)
+        r = h.ttt("options", "dinner?", flag, os.path.join(h.root, "pantry.md"), env=env)
+        check("%s FILE: the file's text is in the request" % flag,
+              r[0] == 0 and "expires tomorrow" in said(dev, n) and "dinner?" in said(dev, n), (r, said(dev, n)))
+    for flags in (("--smart",), ("--model", CHAT)):
+        n = len(dev.requests)
+        h.ttt("prompt", "hi", *flags, env=env)
+        want = [c["body"].get("model") for c in chats(dev, n)]
+        n = len(dev.requests)
+        r = h.ttt("options", "dinner?", *flags, env=env)
+        got = [c["body"].get("model") for c in chats(dev, n)]
+        check("%s: the same model as ttt prompt uses with it" % flags[0], got and got == want, (r, got, want))
+    dev.stop()
+
+    h = Home()
+    dev, env = om.unit(h, reply=["I would pick tea.", ANSWER])
+    r = h.ttt("options", "dinner?", env=env)
+    check("a bad first answer, a good second: exit 0 after two requests",
+          r[0] == 0 and len(chats(dev)) == 2 and len(r[1].split("\n")) == 4, (r, len(chats(dev))))
+    dev.stop()
+    h = Home()
+    dev, env = om.unit(h, reply="I would pick tea, honestly.")
+    r = h.ttt("options", "dinner?", env=env)
+    check("two bad answers: exit 1, two requests, and it shows what came back",
+          r[0] == 1 and r[1] == "" and len(chats(dev)) == 2 and "I would pick tea" in r[2]
+          and "Traceback" not in r[2], (r, len(chats(dev))))
+    dev.stop()
+    h = Home()
+    dev, env = om.unit(h, reply=json.dumps([{"label": "a\x1b[2Jb", "detail": "x\x07y"}, "c"]))
+    rc, screen, piped = om.on_tty(h, ["options", "q"], env)
+    check("an escape code in the model's answer does not reach the terminal",
+          rc == 0 and "\x1b[2J" not in screen and "\x07" not in screen, repr(screen))
+    dev.stop()
+    h = Home()
+    dev = FakeDevice(running=[], installed=[CHAT], reply=ANSWER).start()
+    env = dict(h.legacy(dev), PATH=h.bin + os.pathsep + "/usr/bin:/bin")
+    r = h.ttt("options", "dinner?", env=env)
+    check("no chat model loaded: it loads one, as prompt does", r[0] == 0 and CHAT in dev.running, (r, dev.running))
+    dev.stop()
+
+
+GROUPS = {g.__name__: g for g in (pick, choices, options)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:

@@ -307,6 +307,11 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def chat(self, body):
         d = self.device
+        if isinstance(d.reply, list):  # one reply for each chat request; the last one repeats
+            d = type("Turn", (), {})()
+            d.__dict__.update(self.device.__dict__)
+            d.chat_spans = self.device.chat_spans
+            d.reply = self.device.reply.pop(0) if len(self.device.reply) > 1 else self.device.reply[0]
         if d.strict_chat and body.get("model") not in d.running:
             return self.send(404, {"error": {"code": "model_not_found",
                                              "message": "model not found"}})
