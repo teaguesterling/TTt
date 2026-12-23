@@ -684,7 +684,65 @@ def minors():
     dev.stop()
 
 
-GROUPS = {g.__name__: g for g in (layout, html, hostile, dialog, image, words, survive, chain, minors)}
+ENV_STUB = ("import os\n"
+            "open(%r, 'w').write(json.dumps(dict(os.environ)))")
+
+
+def lead():
+    print("== from the lead review of PR 31: the key, a finished picture, exit codes ==")
+    h = Home()
+    dev, env, logs, out = painter(h)
+    seen = {}
+    for name in ("chafa", "xdg-open"):
+        seen[name] = os.path.join(h.root, name + ".env")
+        stub(h, name, ENV_STUB % seen[name])
+    r = h.ttt("-C", "unit-a", "image", "x", "--out", out, "--via", "chafa", "--open", env=env)
+    for name, path in seen.items():
+        until = time.time() + 3
+        while not os.path.exists(path) and time.time() < until:
+            time.sleep(0.05)
+        got = json.load(open(path)) if os.path.exists(path) else None
+        check("%s does not get the device key or where it came from" % name,
+              r[0] == 0 and got is not None and "TIINY_AUTH_KEY" not in got and "TTT_KEY_SOURCE" not in got
+              and dev.key not in json.dumps(got), (r[0], sorted(k for k in (got or {}) if "TIINY" in k or "TTT" in k)))
+    dev.stop()
+
+    for name, flags, errors in (("-R and the unload fails", ("-R",), {"/stop": ""}),
+                                ("the device cannot list its models afterwards", (), {"/models/running": "/stop"})):
+        h = Home()
+        dev = FakeDevice(running=[CHAT], installed=[CHAT, QIMG], errors=errors).start()
+        h.unit("unit-a", dev)
+        vendor_painter(h)
+        tmp = os.path.join(h.root, "tmp")
+        os.makedirs(tmp)
+        env = dict(h.env(), PATH=h.bin + os.pathsep + "/usr/bin:/bin", TMPDIR=tmp)
+        p = subprocess.run([td.TTT, *flags, "-C", "unit-a", "image", "x", "--out", "-"], env=env,
+                           capture_output=True)
+        if flags:
+            check("image --out -, %s: the picture still reaches stdout, and no file is left" % name,
+                  p.stdout == png(64, 64) and os.listdir(tmp) == [] and p.returncode == 1
+                  and b"Traceback" not in p.stderr, (p.returncode, len(p.stdout), os.listdir(tmp), p.stderr[-300:]))
+            check("…and the message names no file that is gone", b"ttt-image-" not in p.stderr, p.stderr[-300:])
+        dev.stop()
+
+    h = Home()
+    dev = FakeDevice(running=[], errors={"/models/running": "/v1/embeddings"}).start()
+    r = h.ttt("embed", "hi", env=h.legacy(dev))
+    check("no -R, nothing loaded before, the model list fails after a good job: exit 0, as before",
+          r[0] == 0 and r[1].strip(), (r[0], r[1][:60], r[2][-300:]))
+    dev.stop()
+
+    h = Home()
+    r = h.ttt("status", "--open", env=h.env())
+    check("ttt status --open: the vendor CLI still gets the flag", "--open" in h.vendor_argv(), (r, h.vendor_argv()))
+    r = h.ttt("models", "--via", "x", env=h.env())
+    check("ttt models --via x: the vendor CLI still gets both words",
+          {"--via", "x"} <= set(h.vendor_argv()), (r, h.vendor_argv()))
+    r = h.ttt("top", "--as", "x", env=h.env())
+    check("ttt top --as x: the vendor CLI still gets both words", {"--as", "x"} <= set(h.vendor_argv()), (r, h.vendor_argv()))
+
+
+GROUPS = {g.__name__: g for g in (layout, html, hostile, dialog, image, words, survive, chain, minors, lead)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
