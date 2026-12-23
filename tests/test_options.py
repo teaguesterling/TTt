@@ -569,7 +569,66 @@ def vendor():
               h.vendor_argv()[-len(words) + 1:] == list(words[1:]), (r, h.vendor_argv()))
 
 
-GROUPS = {g.__name__: g for g in (pick, choices, options, pickflow, words, vendor, minors, model)}
+def lead():
+    print("== the findings of the lead review at 2f5af1e ==")
+    h = Home()
+    zen = om.stub(h, "zenity", ZENITY)
+    env = om.bare(h, DISPLAY=":0")
+    dash = [{"label": "-5", "detail": "-5 min"}, {"label": "--force", "detail": ""}, {"label": "A", "detail": "x-y"}]
+    r = no_tty(pick_cmd("--via", "zenity", "--title", "Q"), dict(env, ZPICK="2"), json.dumps(dash))
+    c = om.calls(zen)
+    argv = c[0]["argv"] if c else []
+    cells = argv[argv.index("--") + 1:] if "--" in argv else []
+    # zenity 4.0.1 (measured by the reviewer): a cell that starts with - shifts every cell.
+    check("zenity: no cell of the list starts with -, so zenity 4 does not shift the cells",
+          len(cells) == 9 and not [x for x in cells if x.startswith("-")], cells)
+    got = js(r[1]) or {}
+    check("…and the picked label comes back as it was given",
+          r[0] == 0 and got.get("label") == "--force", r)
+    for answer in ("--", "-5 min", "9"):
+        r = no_tty(pick_cmd("--via", "zenity", "--title", "Q"), dict(env, ZPICK=answer), json.dumps(dash))
+        check("zenity ends with exit 0 and prints %r, which is no row: a fault (exit 3), not a cancel" % answer,
+              r[0] == 3 and r[1] == "" and "zenity" in r[2], r)
+    r = no_tty(pick_cmd("--via", "zenity", "--title", "Q"), dict(env, ZPICK="", ZRC="1"), json.dumps(dash))
+    check("zenity cancelled: still exit 1", r[0] == 1 and r[1] == "", r)
+
+    tenv = om.bare(h)
+    r = with_tty(pick_cmd("--via", "terminal", "--title", "Q"), tenv, feed="\u00b2\n2\n", stdin=json.dumps(THREE))
+    check("terminal: an answer of \u00b2 is not a number; the prompt asks again and 2 then picks row 2",
+          r[0] == 0 and (js(r[1]) or {}).get("label") == THREE[1]["label"] and "not one of them" in r[3], r)
+    r = with_tty(pick_cmd("--via", "terminal", "--title", "Q", "--other"), tenv, feed="\n", stdin=json.dumps(THREE))
+    check("terminal --other: the prompt says that an answer of digits only is a row number",
+          "digits" in r[3], r[3])
+
+    h = Home()
+    dev = FakeDevice(running=[CHAT], installed=[CHAT, CHAT2], npu={CHAT: 95, CHAT2: 60}, reply=ANSWER).start()
+    env = dict(h.legacy(dev), PATH=h.bin + os.pathsep + "/usr/bin:/bin")
+    r = no_tty(ttt(h, "-R", "prompt", "hi", "--model", CHAT2), env, cwd=h.root)
+    check("-R with a --model load that made the device unload a model: one line gives `ttt load` for it",
+          r[0] == 0 and r[2].count("ttt load %s" % CHAT) == 1, (r[0], r[2][-400:]))
+    dev.stop()
+    h = Home()
+    dev = FakeDevice(running=[CHAT], installed=[CHAT, CHAT2], npu={CHAT: 95, CHAT2: 60}, reply=ANSWER).start()
+    env = dict(h.legacy(dev), PATH=h.bin + os.pathsep + "/usr/bin:/bin")
+    r = no_tty(ttt(h, "prompt", "hi", "--model", CHAT2), env, cwd=h.root)
+    check("without -R the notice before the load is enough: no `ttt load` line",
+          r[0] == 0 and "ttt load" not in r[2] and "will unload" in r[2], (r[0], r[2][-400:]))
+    dev.stop()
+
+    h = Home()
+    dev, env = om.unit(h, reply=ANSWER)
+    rub = os.path.join(h.root, "r.txt"); open(rub, "w").write("1. x\n")
+    for words in (("embed", "hi", "-T", "x"), ("rerank", "q", "a", "b", "-T", "x"), ("judge", rub, rub, "-T", "x"),
+                  ("embed", "hi", "--template", "x"), ("say", "hi", "-T", "x")):
+        n = len(dev.requests)
+        r = no_tty(ttt(h, *words), env, cwd=h.root)
+        check("ttt %s %s: exit 2, it says whose flag it is, and the device is asked nothing" % (words[0], words[-2]),
+              r[0] == 2 and "--template" in r[2] and not chats(dev, n)
+              and not [q for q in dev.requests[n:] if "embed" in q["path"] or "rerank" in q["path"]], (r, dev.requests[n:]))
+    dev.stop()
+
+
+GROUPS = {g.__name__: g for g in (pick, choices, options, pickflow, words, vendor, minors, model, lead)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
