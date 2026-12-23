@@ -217,7 +217,7 @@ def main():
     a = ap.parse_args()
 
     root = os.path.abspath(a.path)
-    log = (lambda m: None) if a.quiet else (lambda m: print(m, file=sys.stderr, flush=True))
+    log = (lambda m: None) if a.quiet else tiinylib.note
 
     if a.plan:
         raw = sys.stdin.read() if a.plan == "-" else open(a.plan).read()

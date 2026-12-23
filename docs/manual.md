@@ -126,9 +126,10 @@ ttt image TEXT
   Where to write the result.
 
 Any command takes -C NAME|FILE (or
---device NAME) to pick the device. Exit
-codes: 0 ok, 1 failed, 2 bad usage, 3
-something is missing.
+--device NAME) to pick the device, -q to
+hide progress lines, and -v to show each
+request. Exit codes: 0 ok, 1 failed, 2
+bad usage, 3 something is missing.
 ````
 
 *exit 0 · 0.1 s*
@@ -710,9 +711,10 @@ ttt listen
   Where to write the result.
 
 Any command takes -C NAME|FILE (or
---device NAME) to pick the device. Exit
-codes: 0 ok, 1 failed, 2 bad usage, 3
-something is missing.
+--device NAME) to pick the device, -q to
+hide progress lines, and -v to show each
+request. Exit codes: 0 ok, 1 failed, 2
+bad usage, 3 something is missing.
 ````
 
 *exit 0 · 0.1 s*
@@ -945,9 +947,10 @@ ttt unload NAME
   Machine-readable output.
 
 Any command takes -C NAME|FILE (or
---device NAME) to pick the device. Exit
-codes: 0 ok, 1 failed, 2 bad usage, 3
-something is missing.
+--device NAME) to pick the device, -q to
+hide progress lines, and -v to show each
+request. Exit codes: 0 ok, 1 failed, 2
+bad usage, 3 something is missing.
 ````
 
 *exit 0 · 0.1 s*
@@ -1015,6 +1018,30 @@ $ ttt -C mytiiny logs -n 8
 ````
 
 *exit 0 · 2.7 s*
+
+### Quiet and verbose
+
+`ttt` writes three kinds of line to stderr.
+
+- A **notice** is progress or a confirmation for a command that still succeeds: "loading … on the device…", "… stays loaded", "wrote FILE". `-q` (`--quiet`) hides notices.
+- A **warning** says that the result can differ from the request, for example `--smart` with no reasoning model loaded. `-q` does not hide it.
+- An **error** always prints. `-q` never changes an exit status.
+
+`-v` (`--verbose`) adds lines that begin with `ttt:`. They name the unit and where its key came from, the model, and each request with its status and time. They never show the key.
+
+```text
+$ ttt -v prompt "hi"
+ttt: device pocket at pocket.tiiny, key from TIINY_AUTH_KEY
+ttt: GET /v1/models 200 12 ms
+ttt: model Qwen/Qwen3-8B (the loaded chat model)
+ttt: POST /v1/chat/completions 200 48 ms
+```
+
+This example shows the shape of the lines; it is not a capture from a device.
+
+- Both flags go before or after the command. `TTT_QUIET=1` and `TTT_VERBOSE=1` do the same from the environment or the ttt config file. `TTT_QUIET=0 ttt …` turns a config line off for one run.
+- `--` ends ttt's own flags: `ttt say -- -v` speaks the text "-v".
+- After `status`, `top` and `models`, and after `tiiny`, the two flags go to the vendor CLI, which has its own `--verbose`. Put them before the command name to give them to `ttt`.
 
 ### Which models stay loaded
 

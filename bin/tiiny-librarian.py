@@ -105,7 +105,7 @@ def main():
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args()
 
-    log = (lambda m: None) if a.quiet else (lambda m: print(m, file=sys.stderr, flush=True))
+    log = (lambda m: None) if a.quiet else tiinylib.note
     corpus = import_corpus(a.corpus)
 
     def step(what, fn):

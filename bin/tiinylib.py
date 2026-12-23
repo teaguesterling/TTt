@@ -90,14 +90,43 @@ LISTED_ROLES = ("fast", "smart", "coder", "embed", "rerank", "ocr", "image", "tt
 SAME_AS = {"instruct": "fast", "thinking": "smart", "voice": "tts", "speech": "asr"}
 
 
-def restore_wanted():
-    """TTT_RESTORE as a yes or no. `-R` sets it to 1 and `--keep` to 0."""
-    word = (os.environ.get("TTT_RESTORE") or "").strip().lower()
+def flag_env(name):
+    """A yes-or-no setting from the environment; unset is no."""
+    word = (os.environ.get(name) or "").strip().lower()
     if word in ("1", "true", "yes", "on"):
         return True
     if word in ("", "0", "false", "no", "off"):
         return False
-    raise DeviceError("TTT_RESTORE must be 1 or 0, not '%s'" % word, "config")
+    raise DeviceError("%s must be 1 or 0, not '%s'" % (name, word), "config")
+
+
+def restore_wanted():
+    """TTT_RESTORE as a yes or no. `-R` sets it to 1 and `--keep` to 0."""
+    return flag_env("TTT_RESTORE")
+
+
+def _quiet(name):
+    try:
+        return flag_env(name)
+    except DeviceError:
+        return False  # bin/ttt refuses a bad value; a bare helper just speaks
+
+
+def note(text):
+    """Progress or a confirmation, for a command that still succeeds. -q hides it."""
+    if not _quiet("TTT_QUIET"):
+        print(text, file=sys.stderr, flush=True)
+
+
+def warn(text):
+    """The result can differ from what was asked. -q does not hide it."""
+    print(text, file=sys.stderr, flush=True)
+
+
+def trace(text):
+    """What -v shows. Never a key, a header value or a body."""
+    if _quiet("TTT_VERBOSE"):
+        print("ttt: " + text, file=sys.stderr, flush=True)
 
 
 def user_alias(name):
@@ -271,6 +300,10 @@ def _pcsvr_key(path):
     return _read_json(path).get("auth_key") or ""
 
 
+_TRACED = {}   # model id -> True once -v has named it in this process
+_HOW = {}      # model id -> how this process came to it ("role fast", …)
+
+
 @dataclasses.dataclass
 class Device:
     addr: str                 # host[:port]; serves /v1, and /api/v1 when direct
@@ -371,13 +404,25 @@ class Device:
             h["Host"] = re.sub(r"%[^\]]*", "", url_host(self.addr))
         req = urllib.request.Request(url, data=data, headers=h,
                                      method=method or ("GET" if data is None else "POST"))
+        began, said = time.monotonic(), urllib.parse.urlsplit(url).path
+
+        def traced(status):
+            trace("%s %s %s %d ms" % (req.get_method(), said, status,
+                                      (time.monotonic() - began) * 1000))
+        if model and model not in _TRACED:
+            _TRACED[model] = True
+            trace("model %s (%s)" % (model, _HOW.get(model, "by id")))
         try:
             resp = OPENER.open(req, timeout=timeout)
+            traced(resp.status)
         except urllib.error.HTTPError as e:
+            traced(e.code)
             raise self._http_error(e, model) from None
         except OSError as e:
+            traced("-")
             raise self._unreachable(url, e) from None
         except http.client.HTTPException as e:
+            traced("-")
             raise self._unreachable(url, type(e).__name__) from None
         except ValueError:
             # Never format this one: http.client quotes the header it refuses,
@@ -428,8 +473,7 @@ class Device:
             try:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                print("ttt: waiting for another request to %s to finish…" % self.label,
-                      file=sys.stderr, flush=True)
+                note("ttt: waiting for another request to %s to finish…" % self.label)
                 fcntl.flock(f, fcntl.LOCK_EX)
             yield
 
@@ -467,6 +511,7 @@ class Device:
             with self.lock():
                 models = self.chat_models()
         if models:
+            _HOW.setdefault(models[0], "the loaded chat model")
             return models[0]
         role = role or os.environ.get("TTT_CHAT_ROLE")
         if not role:
@@ -479,8 +524,8 @@ class Device:
             # ttt stops nothing here: the device unloads what it must, and says so.
             self.require_installed(model)
             self._no_room_notice(model)
-            print(printable("no chat model loaded; loading %s (%s) on the device…"
-                            % (model, role)), file=sys.stderr, flush=True)
+            note(printable("no chat model loaded; loading %s (%s) on the device…"
+                            % (model, role)))
             self._start_and_wait(model, lambda: model in self.chat_models())
         return model
 
@@ -509,6 +554,8 @@ class Device:
             raise DeviceError("no %s model on %s: %s is not installed, nor any other; get it "
                               "with:  %s" % (name, self.label, first, self.download_hint(first)),
                               "not-installed")
+        _HOW[model] = "role %s" % name
+        trace("role %s -> %s" % (name, model))
         return model
 
     def download_hint(self, model):
@@ -557,14 +604,12 @@ class Device:
                       .get("running") or []}
             need = (fit.get("target_model") or {}).get("npu_usage")
         except (DeviceError, AttributeError):
-            print("ttt: the device did not say whether %s fits beside the loaded models"
-                  % printable(model),
-                  file=sys.stderr, flush=True)
+            note("ttt: the device did not say whether %s fits beside the loaded models"
+                  % printable(model))
             return
-        print(printable("no room beside the loaded models: %s needs %s%% of the NPU, so the "
+        note(printable("no room beside the loaded models: %s needs %s%% of the NPU, so the "
                         "device will unload %s (%s%%)"
-                        % (model, "?" if need is None else need, victim, shares.get(victim, "?"))),
-              file=sys.stderr, flush=True)
+                        % (model, "?" if need is None else need, victim, shares.get(victim, "?"))))
 
     def ensure_service_model(self, model):
         """A non-chat model. ttt stops nothing for it, but the device unloads
@@ -573,7 +618,7 @@ class Device:
             return False
         self.require_installed(model)
         self._no_room_notice(model)
-        print("loading %s on the device…" % model, file=sys.stderr, flush=True)
+        note("loading %s on the device…" % model)
         self._start_and_wait(model, lambda: model in self.running())
         return True
 
@@ -604,23 +649,22 @@ class Device:
             return
         unit = "-C %s " % shlex.quote(self.name) if self.selected and self.name else ""
         how = "; ".join("ttt %sload %s" % (unit, shlex.quote(m)) for m in gone)
-        print(printable("the device unloaded %s" % ", ".join(gone)), file=sys.stderr, flush=True)
+        note(printable("the device unloaded %s" % ", ".join(gone)))
         if not restore:
             what = ("%s stays loaded" if loaded else "%s is not loaded") % borrowed
-            print(printable("%s. To get the rest back: %s%s"
-                            % (what, how, "  (or run with -R)" if loaded else "")),
-                  file=sys.stderr, flush=True)
+            (note if loaded else warn)(printable(
+                "%s. To get the rest back: %s%s"
+                % (what, how, "  (or run with -R)" if loaded else "")))
             return
         try:
             if loaded:
                 self.stop(borrowed)
-            print(printable("%s %s; loading %s again…" % ("unloaded" if loaded else "did not load",
-                                                          borrowed, ", ".join(gone))),
-                  file=sys.stderr, flush=True)
+            note(printable("%s %s; loading %s again…" % ("unloaded" if loaded else "did not load",
+                                                          borrowed, ", ".join(gone))))
             for m in gone:
                 loaded = self.chat_models if m in chat else self.running
                 self._start_and_wait(m, lambda: m in loaded())
-                print(printable("loaded %s again" % m), file=sys.stderr, flush=True)
+                note(printable("loaded %s again" % m))
         except DeviceError as e:
             raise DeviceError("could not restore every model (%s). Run: %s" % (e, how),
                               e.kind) from None
@@ -661,7 +705,7 @@ class Device:
             try:
                 for m in missing:
                     self._no_room_notice(m)
-                    print(printable("loading %s on the device…" % m), file=sys.stderr, flush=True)
+                    note(printable("loading %s on the device…" % m))
                     self._start_and_wait(m, lambda: m in self.running())
                     done.append(m)
             except DeviceError as e:
@@ -701,8 +745,8 @@ class Device:
         def tell():
             wait = pause
             while not done.wait(wait):
-                print("ttt: no answer from %s yet (%ds; ctrl-c stops)…"
-                      % (self.label, time.monotonic() - began), file=sys.stderr, flush=True)
+                note("ttt: no answer from %s yet (%ds; ctrl-c stops)…"
+                      % (self.label, time.monotonic() - began))
                 wait = 3 * pause
 
         thread = threading.Thread(target=tell, daemon=True)
@@ -749,8 +793,8 @@ class Device:
         fin = ch.get("finish_reason")
         if out:
             if fin == "length":
-                print("ttt: the answer was cut off at %d tokens; ask for a shorter one"
-                      % max_tokens, file=sys.stderr, flush=True)
+                warn("ttt: the answer was cut off at %d tokens; ask for a shorter one"
+                      % max_tokens)
             return out
         if (msg.get("reasoning_content") or "").strip():
             raise DeviceError(
@@ -993,6 +1037,14 @@ def _single_key():
 
 def resolve(warn=False):
     """The device this process should talk to."""
+    d = _resolve(warn)
+    if not os.environ.get("TTT_TRACED_DEVICE"):  # once per command, not per helper
+        os.environ["TTT_TRACED_DEVICE"] = "1"
+        trace("device %s at %s, key from %s" % (d.name or "-", d.addr, d.key_source or "-"))
+    return d
+
+
+def _resolve(warn=False):
     sel = os.environ.get("TTT_SELECT_CONFIG")
     if sel:
         return _from_vendor_file(selected_vendor_config(),
@@ -1150,8 +1202,8 @@ def _cli(argv):
         have = run("models", d.installed)
         for role in LISTED_ROLES:
             model = d.pick(role, have)
-            note = "" if not model or model in have else "  (not installed)"
-            print("%-7s %s%s" % (role, model or "not installed", note))
+            mark = "" if not model or model in have else "  (not installed)"
+            print("%-7s %s%s" % (role, model or "not installed", mark))
     elif what == "start":
         who, model = argv[1], argv[2]
 
@@ -1160,7 +1212,7 @@ def _cli(argv):
             if model in d.running():
                 print("already loaded: %s" % model)
                 return
-            print("loading %s…" % model, file=sys.stderr, flush=True)
+            note("loading %s…" % model)
             d._start_and_wait(model, lambda: model in d.running())
             print("loaded: %s" % model)
 
@@ -1183,6 +1235,7 @@ def _cli(argv):
                      ("VENDOR_CONFIG", d.vendor_config), ("PORT8800", d.direct_8800),
                      ("AUTH_BASE", d.auth_base)):
             print("TL_%s=%s" % (k, shlex.quote(v)))
+        print("export TTT_TRACED_DEVICE=1")
     else:
         print("usage: tiinylib.py shell-env | key | require-model WHO | tiiny … | manage …",
               file=sys.stderr)

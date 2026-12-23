@@ -180,7 +180,8 @@ HELP = {
               "--config. For its own help: ttt tiiny help", []),
 }
 
-COMMON = ("Any command takes -C NAME|FILE (or --device NAME) to pick the device. "
+COMMON = ("Any command takes -C NAME|FILE (or --device NAME) to pick the device, "
+          "-q to hide progress lines, and -v to show each request. "
           "Exit codes: 0 ok, 1 failed, 2 bad usage, 3 something is missing.")
 
 
