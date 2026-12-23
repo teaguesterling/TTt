@@ -14,6 +14,7 @@ Nothing here talks to the device. Every engine is optional and found at run time
 duckeye first, then a Python module, then the text as it was written. A person
 always gets the answer; a missing or failing engine costs the layout only.
 """
+import argparse
 import html
 import html.parser
 import io
@@ -256,13 +257,14 @@ def tk_entry(title, label):
     return got[0] if got else None
 
 
-CONTROL = re.compile(r"\x1b\][^\x07\x1b]*(\x07|\x1b\\\\)?|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b.?|[\x00-\x1f\x7f-\x9f]")
+CONTROL = re.compile(r"\x1b\][^\x07\x1b]*(\x07|\x1b\\)?|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b.?|[\x00-\x1f\x7f-\x9f]")
+BIDI = re.compile("[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")    # marks that turn the text direction
 OTHER = "Something else…"
 
 
 def clean(text):
     """`text` on one line, with no escape sequence and no control character."""
-    return " ".join(CONTROL.sub(" ", text).split())
+    return " ".join(CONTROL.sub(" ", BIDI.sub("", text)).split())
 
 
 def read_options(raw):
@@ -289,7 +291,9 @@ def pick_zenity(options, title, other):
         rows += [str(i), clean(o["label"]), clean(o["detail"])]
     if other:
         rows += ["0", OTHER, ""]
-    p = subprocess.run(["zenity", "--list", "--title=ttt", "--text=" + clean(title), "--width=640",
+    # zenity reads the text of a list as Pango markup (4.0.1, measured), so it is escaped.
+    p = subprocess.run(["zenity", "--list", "--title=ttt", "--text=" + html.escape(clean(title), quote=False),
+                        "--width=640",
                         "--height=360", "--column=#", "--column=Option", "--column=", "--hide-column=1",
                         "--print-column=1", "--hide-header", "--"] + rows,
                        capture_output=True, text=True)
@@ -367,7 +371,12 @@ def pick_tk(options, title, other):
 
 def pick(argv):
     """The `pick` command: options as JSON on stdin, the picked one as JSON on stdout."""
-    via = option(argv, "--via", "terminal")
+    ap = argparse.ArgumentParser(prog="tiiny-show pick")
+    ap.add_argument("--via", default="terminal")
+    ap.add_argument("--title", default="Pick one")      # --title=TEXT, when TEXT may start with -
+    ap.add_argument("--other", action="store_true")
+    a = ap.parse_args(argv)
+    via = a.via
     ways = {"zenity": pick_zenity, "terminal": pick_terminal, "tk": pick_tk}
     if via not in ways:
         print("tiiny-show: pick --via takes zenity, terminal or tk, not '%s'" % via, file=sys.stderr)
@@ -378,7 +387,7 @@ def pick(argv):
         print("tiiny-show: pick needs a JSON list of options with a label (%s)" % e, file=sys.stderr)
         return 2
     try:
-        got = ways[via](options, option(argv, "--title", "Pick one"), "--other" in argv)
+        got = ways[via](options, a.title or "Pick one", a.other)
     except ImportError:
         print("tiiny-show: no tkinter in this Python; install the python3-tk package", file=sys.stderr)
         return 3

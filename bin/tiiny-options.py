@@ -13,11 +13,14 @@ import json
 import os
 import re
 import sys
+import unicodedata
 
 import tiinylib
 
 ROUTE = os.environ.get("TIINY_ROUTE") or ""   # empty: the loaded chat model
 CONTROL = re.compile(r"\x1b\][^\x07\x1b]*(\x07|\x1b\\)?|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b.?|[\x00-\x1f\x7f-\x9f]")
+BIDI = re.compile("[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")    # marks that turn the text direction
+LISTS = ("options", "choices", "items", "answers", "list")    # the key of the list in an object
 MOST, LABEL, DETAIL = 5, 60, 160
 
 
@@ -27,7 +30,9 @@ class OptionsError(ValueError):
 
 def clean(text, limit):
     """`text` on one line: no escape sequence, no control character, at most `limit` long."""
-    text = " ".join(CONTROL.sub(" ", str(text)).split())
+    text = " ".join(CONTROL.sub(" ", BIDI.sub("", str(text))).split())
+    if not any(unicodedata.category(c)[0] not in "CZ" for c in text):
+        return ""                   # nothing a person can see, such as zero-width characters
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 
@@ -63,14 +68,20 @@ def find_json(text):
 
 
 def first(item, names):
-    return next((item[k] for k in names if isinstance(item.get(k), (str, int, float))), "")
+    return next((item[k] for k in names if words(item.get(k))), "")
+
+
+def words(value):
+    """Is `value` text or a number? true, false and null are not."""
+    return isinstance(value, (str, int, float)) and not isinstance(value, bool)
 
 
 def parse_options(text, n):
     """[{"label", "detail"}] from the model's answer; `n` is the count asked for, or None."""
     data = find_json(text)
     if isinstance(data, dict):
-        data = next((v for v in data.values() if isinstance(v, list)), None)
+        lists = [data[k] for k in LISTS if isinstance(data.get(k), list)]
+        data = next(iter(lists + [v for v in data.values() if isinstance(v, list)]), None)
     if not isinstance(data, list):
         raise OptionsError("it holds no list")
     out, seen = [], set()
@@ -79,7 +90,7 @@ def parse_options(text, n):
             label = clean(first(item, ("label", "title", "name", "option")), LABEL)
             detail = clean(first(item, ("detail", "description", "why", "reason")), DETAIL)
         else:
-            label, detail = (clean(item, LABEL) if isinstance(item, (str, int, float)) else ""), ""
+            label, detail = (clean(item, LABEL) if words(item) else ""), ""
         if label and label.lower() not in seen:
             seen.add(label.lower())
             out.append({"label": label, "detail": detail})
@@ -120,11 +131,13 @@ def render(options, as_json, columns):
 
 def main(argv):
     ap = argparse.ArgumentParser(prog="ttt options")
-    ap.add_argument("question")
+    ap.add_argument("question", nargs="?", default="")
+    ap.add_argument("--stdin", action="store_true")     # the question is on stdin: any length, any first character
     ap.add_argument("-n", type=int, default=None)
     ap.add_argument("--template", default="")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
+    question = sys.stdin.read() if a.stdin else a.question
     extra = ""
     if a.template:
         with open(a.template) as f:
@@ -134,7 +147,7 @@ def main(argv):
         d = tiinylib.resolve()
         model = ROUTE or d.require_chat_model()
         try:
-            return ask(d, model, a.question, a.n, extra, os.environ.get("TTT_CHAT_ROLE") == "smart")
+            return ask(d, model, question, a.n, extra, os.environ.get("TTT_CHAT_ROLE") == "smart")
         except OptionsError as e:
             raise tiinylib.DeviceError(str(e)) from None
 

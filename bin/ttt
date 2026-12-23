@@ -528,7 +528,7 @@ pick_place() {
 # (--json: the option). Exit 1 when the person cancels.
 pick_one() {
   local got
-  got="$("$PY" "$HERE/tiiny-show.py" pick --via "$PICK_VIA" --title "$1" $([ "$PICK_OTHER" = 1 ] && echo --other))" || exit $?
+  got="$("$PY" "$HERE/tiiny-show.py" pick --via "$PICK_VIA" --title="${1:0:200}" $([ "$PICK_OTHER" = 1 ] && echo --other))" || exit $?
   JSON="$JSON" "$PY" -c '
 import json, os, sys
 o = json.loads(sys.argv[1]); o.pop("index", None)
@@ -540,9 +540,14 @@ if [ ${#CHOICES[@]} -gt 0 ]; then
   [ "$cmd" = dialog ] || { echo "ttt $cmd: --choices is for ttt dialog" >&2; exit 2; }
   [ ${#CHOICES[@]} -ge 2 ] || { echo "ttt dialog: --choices needs at least two" >&2; exit 2; }
   [ -z "$AS_ARG" ] || { echo "ttt dialog: --as lays out an answer; --choices has none" >&2; exit 2; }
+  # A choice is one line of text. One that is empty is a slip on the command line.
+  LIST="$("$PY" -c '
+import json, sys
+labels = [" ".join(a.split()) for a in sys.argv[1:]]
+sys.exit(3) if not all(labels) else print(json.dumps([{"label": a, "detail": ""} for a in labels]))' "${CHOICES[@]}")" \
+    || { echo "ttt dialog: a --choices value is empty" >&2; exit 2; }
   pick_place
-  "$PY" -c 'import json, sys; print(json.dumps([{"label": a, "detail": ""} for a in sys.argv[1:]]))' "${CHOICES[@]}" \
-    | pick_one "${ARGS[0]:-Pick one}"
+  printf '%s' "$LIST" | pick_one "${ARGS[0]:-${TEXT_ARG:-Pick one}}"
   exit 0
 fi
 [ "$PICK_OTHER" = 0 ] || [ "$cmd" = options ] \
@@ -1555,12 +1560,14 @@ PYEOF
         || { echo "ttt options: --other and --via go with --pick" >&2; exit 2; }
       if [ "$JSON" = 1 ]; then OARGS+=(--json); fi
       require_model "$cmd" >/dev/null || exit 1
-      tlx "$HERE/tiiny-options.py" "$QTEXT" ${OARGS[@]+"${OARGS[@]}"}
+      # The question goes in on stdin: it may be long, and it may start with -.
+      printf '%s' "$QTEXT" | tl "$HERE/tiiny-options.py" --stdin ${OARGS[@]+"${OARGS[@]}"}
+      exit $?
     fi
     # --pick: a person chooses. Where to ask is settled before the model works.
     pick_place
     require_model "$cmd" >/dev/null || exit 1
-    LIST="$(tl "$HERE/tiiny-options.py" "$QTEXT" ${OARGS[@]+"${OARGS[@]}"} --json)" || exit 1
+    LIST="$(printf '%s' "$QTEXT" | tl "$HERE/tiiny-options.py" --stdin ${OARGS[@]+"${OARGS[@]}"} --json)" || exit $?
     printf '%s' "$LIST" | pick_one "$QTEXT"
     ;;
   prompt|dialog)
