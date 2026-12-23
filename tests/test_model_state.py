@@ -165,7 +165,79 @@ def autoload():
     dev.stop()
 
 
-GROUPS = {g.__name__: g for g in (keeps, autoload)}
+def posts(dev, verb):
+    return [q["path"] for q in dev.requests if q["method"] == "POST" and q["path"].endswith(verb)]
+
+
+def state():
+    print("== ttt state: print, save and load the set of loaded models ==")
+    h = Home()
+    sdir = os.path.join(h.root, ".local", "state", "ttt")
+    dev = FakeDevice(running=[CHAT, TTS]).start()
+    r = h.ttt("state", env=h.legacy(dev))
+    check("`state` prints the loaded ids, one per line, and writes nothing",
+          r[0] == 0 and r[1].split() == [CHAT, TTS] and not os.path.exists(sdir), r)
+    r = h.ttt("state", "save", "--out", "-", env=h.legacy(dev))
+    check("`state save --out -` prints the same", r[0] == 0 and r[1].split() == [CHAT, TTS], r)
+    r = h.ttt("state", "frobnicate", env=h.legacy(dev))
+    check("an unknown subcommand is bad usage (2)", r[0] == 2 and "Traceback" not in r[2], r)
+    r = h.ttt("state", "load", env=h.legacy(dev))
+    check("`state load` with nothing saved: exit 3, and it names the file",
+          r[0] == 3 and sdir in r[2] and not posts(dev, "/stop"), r)
+    dev.stop()
+
+    dev = full(D3)
+    r = h.ttt("state", "save", env=h.legacy(dev))
+    saved = os.listdir(sdir) if os.path.isdir(sdir) else []
+    check("`state save` writes one file under the state directory and says so",
+          r[0] == 0 and len(saved) == 1 and saved[0].endswith(".models") and not r[1]
+          and "saved 1 model" in r[2], (r, saved))
+    h.ttt("classify", "Is it spam?", TEXT, env=h.legacy(dev))
+    check("(classify took the chat model's room)", dev.running == [D3], dev.running)
+    r = h.ttt("state", "load", env=h.legacy(dev))
+    check("`state load` stops the classifier and loads the chat model again",
+          r[0] == 0 and dev.running == [CHAT] and D3 in r[2] and CHAT in r[2], (r, dev.running))
+    before = len(dev.requests)
+    r = h.ttt("state", "load", env=h.legacy(dev))
+    check("a second `state load` says nothing to do, and stops and starts nothing",
+          r[0] == 0 and "nothing to do" in r[2]
+          and not [q for q in dev.requests[before:] if q["method"] == "POST"], r)
+    dev.stop()
+
+    dev = FakeDevice(running=[CHAT], installed=[CHAT, TTS, EMB]).start()
+    f = h.write("mine.models", "# my set\r\n\r\n%s  \r\n%s\r\n%s\r\n" % (TTS, EMB, TTS))
+    r = h.ttt("state", "load", f, env=h.legacy(dev))
+    check("a file with CRLF, spaces, a comment and a repeat: each id is started once",
+          r[0] == 0 and sorted(dev.running) == sorted([TTS, EMB]) and len(posts(dev, "/start")) == 2
+          and len(posts(dev, "/stop")) == 1, (r, dev.running, dev.requests))
+    r = h.ttt("state", "load", "-", stdin=CHAT + "\n", env=h.legacy(dev))
+    check("`state load -` reads stdin", r[0] == 0 and dev.running == [CHAT], (r, dev.running))
+    before = len(dev.requests)
+    f = h.write("bad.models", "%s\nnobody/NoSuchModel\n" % TTS)
+    r = h.ttt("state", "load", f, env=h.legacy(dev))
+    check("a model that is not installed: exit 3, it is named, and nothing is stopped or started",
+          r[0] == 3 and "nobody/NoSuchModel" in r[2] and dev.running == [CHAT]
+          and not [q for q in dev.requests[before:] if q["method"] == "POST"], (r, dev.running))
+    r = h.ttt("state", "save", "--out", os.path.join(h.root, "out.models"), env=h.legacy(dev))
+    check("`state save --out FILE` writes that file",
+          r[0] == 0 and open(os.path.join(h.root, "out.models")).read() == CHAT + "\n", r)
+    dev.stop()
+
+    h = Home()
+    sdir = os.path.join(h.root, ".local", "state", "ttt")
+    a, b = FakeDevice(running=[CHAT]).start(), FakeDevice(running=[TTS]).start()
+    h.unit("unit-a", a)
+    h.unit("odd $name", b)
+    ra, rb = h.ttt("-C", "unit-a", "state", "save"), h.ttt("-C", "odd $name", "state", "save")
+    files = sorted(os.listdir(sdir)) if os.path.isdir(sdir) else []
+    check("two units save to two files, with plain names, inside the state directory",
+          ra[0] == 0 and rb[0] == 0 and files == ["odd__name.models", "unit-a.models"],
+          (ra, rb, files))
+    a.stop()
+    b.stop()
+
+
+GROUPS = {g.__name__: g for g in (keeps, autoload, state)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
