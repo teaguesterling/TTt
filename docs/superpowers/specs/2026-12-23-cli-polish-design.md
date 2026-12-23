@@ -206,18 +206,24 @@ Owner, 2026-12-23: `--file` is one file as one input, and repeatable;
 - `--text T`, repeatable: one item each.
 - `--file F`, repeatable: the whole file is one item, as today. `-` is stdin.
 - `--batch F`: each non-empty line of F is an item. `-` is stdin.
-- `--batch-format lines|jsonl`: `lines` is the default. With `jsonl`, each
-  line is a JSON string, or a JSON object whose `text` field is the item. A
-  line that does not parse is an error before any request: exit 2, with the
-  line number. Call of the designer: these two formats only; CSV waits for a
-  need.
+- `--batch-format lines|jsonl|yaml`: `lines` is the default.
+  - `jsonl`: each line is a JSON string, or a JSON object whose `text` field
+    is the item. A line that does not parse is an error before any request:
+    exit 2, with the line number.
+  - `yaml` (owner, 2026-12-23): the batch is a stream of documents. A line
+    that is exactly `---` ends one item and starts the next. Each item is the
+    text between two such lines, with its line breaks kept and the blank
+    lines at its ends removed. An empty document is skipped. Call of the
+    designer: ttt splits the stream and does not parse YAML, because Python
+    has no YAML reader in its standard library. So an item is plain text.
+  - CSV waits for a need.
 - A pipe with no item given is one text, as today.
 - Items add up in the order: `--text`, `--file`, `--batch`, positionals.
 - Stdin can be named once. A second `-` is an error, exit 2.
 - **Single form:** exactly one item and no `--batch`. The output is the same
   as today, byte for byte, with and without `--json`. No existing script
   breaks.
-- **List form:** every other case, also a `--batch` of one line, so the
+- **List form:** every other case, also a `--batch` of one item, so the
   format does not change with the length of a batch. One line per item,
   `answer<TAB>label`, flushed as it is made. The label is the path for a
   `--file` item and the text for the others, with tabs and newlines shown as
