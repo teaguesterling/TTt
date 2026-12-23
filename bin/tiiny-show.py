@@ -11,7 +11,8 @@ Nothing here talks to the device. Every engine is optional and found at run time
 duckeye first, then a Python module, then the text as it was written. A person
 always gets the answer; a missing or failing engine costs the layout only.
 """
-import html as html_lib
+import html
+import html.parser
 import io
 import os
 import re
@@ -26,7 +27,7 @@ import tiinylib  # noqa: E402  (note, trace)
 CSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ttt</title>
 <style>
@@ -72,28 +73,89 @@ def layout(text, colour, width=100):
     return "\n".join(line.rstrip() for line in buf.getvalue().split("\n")), "rich"
 
 
-def tame(body):
-    """Take the active parts out of a converter's HTML.
+# What a rendered answer may hold. Everything else is left out: the answer comes
+# from a model, and a model repeats what it was given.
+TAGS = frozenset("h1 h2 h3 h4 h5 h6 p br hr blockquote pre code em strong b i u s del ins "
+                 "sub sup kbd mark ul ol li dl dt dd table thead tbody tfoot tr th td caption "
+                 "a span div".split())
+VOID = frozenset(("br", "hr"))
+SKIP = frozenset("script style iframe object embed svg math template noscript title head "
+                 "textarea select option".split())   # their text is not shown either
+ATTRS = {"a": ("href", "title"), "td": ("colspan", "rowspan", "align"),
+         "th": ("colspan", "rowspan", "align", "scope"), "ol": ("start",), "code": ("class",)}
+LINK = re.compile(r"(https?://|mailto:|#)", re.I)
 
-    A guard for a page of our own that opens from a local file, not a sanitiser:
-    the page's content policy is what stops a script that this misses.
-    """
-    body = re.sub(r"(?is)<script\b.*?</script\s*>", "", body)
-    body = re.sub(r"(?is)</?script\b[^>]*>", "", body)
-    return re.sub(r"""(?is)\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)""", "", body)
+
+class Tamer(html.parser.HTMLParser):
+    """Write a converter's HTML again from an allowlist of tags and attributes."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.out, self.open, self.skip = [], [], 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in SKIP:
+            self.skip += 1
+        if self.skip or tag not in TAGS:
+            return
+        kept = []
+        for name, value in attrs:
+            value = value or ""
+            if name not in ATTRS.get(tag, ()) and name != "id":
+                continue
+            if name == "href" and not LINK.match(value.strip()):
+                continue
+            if name in ("id", "class") and not re.fullmatch(r"[\w -]{1,80}", value):
+                continue
+            kept.append(' %s="%s"' % (name, html.escape(value, quote=True)))
+        self.out.append("<%s%s>" % (tag, "".join(kept)))
+        if tag not in VOID:
+            self.open.append(tag)
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag in SKIP:
+            self.skip -= 1
+
+    def handle_endtag(self, tag):
+        if tag in SKIP:
+            self.skip = max(0, self.skip - 1)
+            return
+        if self.skip or tag not in self.open:
+            return
+        while self.open:                     # close what is open inside it, too
+            inner = self.open.pop()
+            self.out.append("</%s>" % inner)
+            if inner == tag:
+                break
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.out.append(html.escape(data, quote=False))
+
+    def result(self):
+        self.close()
+        return "".join(self.out) + "".join("</%s>" % t for t in reversed(self.open))
+
+
+def tame(body):
+    """A converter's HTML, written again with the allowed tags and attributes only."""
+    parser = Tamer()
+    parser.feed(body)
+    return parser.result()
 
 
 def to_html(text, plain=False):
     """(a whole HTML document, engine): engine is "duckeye", "markdown" or "pre"."""
     if plain:
-        return PAGE % ("<pre>%s</pre>" % html_lib.escape(text)), "pre"
+        return PAGE % ("<pre>%s</pre>" % html.escape(text)), "pre"
     body, engine = duckeye(text, "html"), "duckeye"
     if not body:
         try:
             import markdown
             body, engine = markdown.markdown(text, extensions=["tables", "fenced_code"]), "markdown"
         except ImportError:
-            return PAGE % ("<pre>%s</pre>" % html_lib.escape(text)), "pre"
+            return PAGE % ("<pre>%s</pre>" % html.escape(text)), "pre"
     return PAGE % tame(body), engine
 
 
