@@ -551,10 +551,13 @@ class Device:
         return True
 
     @contextlib.contextmanager
-    def borrowed(self, model, keep=False):
-        """`model` loaded for one job. If the device unloaded other models to fit
-        it, then on the way out (failed job too) unload it and load them again,
-        unless `keep`. The caller holds the lock."""
+    def borrowed(self, model, restore=None):
+        """`model` loaded for one job, and it stays loaded. If the device unloaded
+        other models to fit it, say so on the way out (failed job too). With
+        `restore` (default: TTT_RESTORE=1, which `-R` sets), unload it and load
+        them again. The caller holds the lock."""
+        if restore is None:
+            restore = os.environ.get("TTT_RESTORE") == "1"
         before, chat = [], []
         if model not in self.running():
             before, chat = self.running(), self.chat_models()
@@ -564,17 +567,17 @@ class Device:
         finally:
             if before:
                 up = self.running()
-                self._give_back(model, [m for m in before if m not in up], chat, keep)
+                self._give_back(model, [m for m in before if m not in up], chat, restore)
 
-    def _give_back(self, borrowed, gone, chat, keep):
+    def _give_back(self, borrowed, gone, chat, restore):
         if not gone:
             return
         unit = "-C %s " % shlex.quote(self.name) if self.selected and self.name else ""
         how = "; ".join("ttt %sload %s" % (unit, shlex.quote(m)) for m in gone)
         print(printable("the device unloaded %s" % ", ".join(gone)), file=sys.stderr, flush=True)
-        if keep:
-            print(printable("%s stays loaded (--keep). To get the rest back: %s" % (borrowed, how)),
-                  file=sys.stderr, flush=True)
+        if not restore:
+            print(printable("%s stays loaded. To get the rest back: %s  (or run with -R)"
+                            % (borrowed, how)), file=sys.stderr, flush=True)
             return
         try:
             self.stop(borrowed)

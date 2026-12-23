@@ -119,8 +119,8 @@ TIGHT = {CHAT: 49, QIMG: 62}
 
 
 def g_restore():
-    print("== G: an image model that does not fit: say so, then put the chat model back ==")
-    dev, r, made = image_run(TIGHT)
+    print("== G: an image model that does not fit: say so, then with -R put the chat model back ==")
+    dev, r, made = image_run(TIGHT, "-R")
     said = [ln for ln in r[2].splitlines() if "unload" in ln and CHAT in ln]
     check("before loading, it names the model that will be unloaded and the NPU figures",
           said and "62%" in said[0] and r[2].index(said[0]) < r[2].index("generating"), r)
@@ -141,8 +141,8 @@ def g_keep():
 
 
 def g_failed_render():
-    print("== G: a failed render still puts the chat model back ==")
-    dev, r, made = image_run(TIGHT, mode="fail")
+    print("== G: a failed render with -R still puts the chat model back ==")
+    dev, r, made = image_run(TIGHT, "-R", mode="fail")
     check("it fails, and the chat model is loaded again",
           r[0] != 0 and not made and dev.running == [CHAT], (dev.running, r))
 

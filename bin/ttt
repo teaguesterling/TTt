@@ -18,6 +18,7 @@ while [ $# -gt 0 ]; do
       [ -n "${2:-}" ] || { echo "ttt: $1 needs a value" >&2; exit 2; }
       if [ "$1" = --device ]; then export TTT_DEVICE="$2"; else export TTT_SELECT_CONFIG="$2"; fi
       shift 2;;
+    -R|--restore) export TTT_RESTORE=1; shift;;
     --config=*) export TTT_SELECT_CONFIG="${1#*=}"; shift;;
     --device=*) export TTT_DEVICE="${1#*=}"; shift;;
     tiiny) if [ ${#_args[@]} -eq 0 ]; then _args=("$@"); break; fi; _args+=("$1"); shift;;
@@ -331,7 +332,7 @@ if [ "$cmd" = decide ]; then exec "$PY" "$HERE/tiiny-decide.py" "$@"; fi
 if [ "$cmd" = classify ]; then tlx "$HERE/tiiny-routes.py" classify "$@"; fi
 
 # collect optional flags
-PATH_ARG="$PWD"; SMART=0; TRANSPARENT=0; OUT_ARG=""; PX_ARG=""; FILE_ARG=""; ALL=0; ENGINE_ARG=""; MODEL_ARG=""; STAMPS=0; KEEP=0; ARGS=()
+PATH_ARG="$PWD"; SMART=0; TRANSPARENT=0; OUT_ARG=""; PX_ARG=""; FILE_ARG=""; ALL=0; ENGINE_ARG=""; MODEL_ARG=""; STAMPS=0; ARGS=()
 ERRORS=0; N_ARG=""; POST_ARG=""; SESSION_ARG=""; VOICE_ARG=""; LANG_ARG=""; PLAY=0; SECS_ARG=""; DIALOG=0; TEXT_ARG=""; TEMPLATE_ARG=""; FULL=0; DRYRUN=0; ANSWER=0; ALLOWWHERE=0
 LIBRARIAN=0; TOPK_ARG=""; RAW=0; CHARS_ARG=""; CORPUS_ARG=""; CODE=0; PATH_SET=0; JSON=0; ALIASES=0
 while [ $# -gt 0 ]; do
@@ -374,7 +375,7 @@ while [ $# -gt 0 ]; do
     --code=*) CODE=1; PATH_ARG="${1#*=}"; PATH_SET=1; shift;;
     --smart) SMART=1; shift;;
     --transparent) TRANSPARENT=1; shift;;
-    --keep) KEEP=1; shift;;
+    --keep) shift;;                      # the default now; see -R
     --out) OUT_ARG="$2"; shift 2;;
     --px) PX_ARG="$2"; shift 2;;
     --file) FILE_ARG="$2"; shift 2;;
@@ -596,7 +597,7 @@ PYEOF
     ;;
 
   image)
-    IMG_PROMPT="$(payload_text 'ttt image "<prompt>" | FILE | -   [--transparent] [--px N] [--model ID] [--out FILE] [--keep]')"
+    IMG_PROMPT="$(payload_text 'ttt image "<prompt>" | FILE | -   [--transparent] [--px N] [--model ID] [--out FILE] [-R]')"
     ARGS=("$IMG_PROMPT")
     OUT="${OUT_ARG:-./ttt-image-$(date +%H%M%S).png}"
     if [ "$TRANSPARENT" = 1 ] || [ -n "$PX_ARG" ]; then
@@ -606,7 +607,7 @@ PYEOF
     IMG_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_IMAGE_MODEL:-image}}")" || exit 1
     # Checked before loading: the load may unload your chat model.
     command -v tiiny >/dev/null || missing "the vendor tiiny CLI" "it renders the picture; put it on PATH"
-    PROMPT="${ARGS[0]}" TRANSPARENT="$TRANSPARENT" PX="$PX_ARG" OUT="$OUT" MODEL="$IMG_MODEL" KEEP="$KEEP" \
+    PROMPT="${ARGS[0]}" TRANSPARENT="$TRANSPARENT" PX="$PX_ARG" OUT="$OUT" MODEL="$IMG_MODEL" \
       tlx - <<'PYEOF'
 import os,shutil,subprocess,sys,tempfile, tiinylib as t
 prompt=os.environ["PROMPT"]; transparent=os.environ.get("TRANSPARENT")=="1"; out=os.environ["OUT"]
@@ -684,7 +685,7 @@ def go():
             d=t.resolve()
             # One lock over load, render and restore: no request of ours lands
             # while the chat model is out.
-            with d.lock(), d.borrowed(model, keep=os.environ["KEEP"]=="1"):
+            with d.lock(), d.borrowed(model):
                 print("generating 512x512 with %s (about 30s)…" % model, file=sys.stderr, flush=True)
                 code=subprocess.run(argv, stdout=sys.stderr, stdin=subprocess.DEVNULL,
                                     timeout=300).returncode
@@ -1075,14 +1076,14 @@ PYEOF
     # So: preview first (fast, gives you something to hear), then --full
     # resumes THAT session to the full length. Everything the model takes goes
     # inside `config`; a top-level key is rejected as an extra input.
-    MUS_TEXT="$(payload_text 'ttt music "<description>" | FILE | -   [--seconds N] [--full] [--play] [--out FILE] [--keep]')"
+    MUS_TEXT="$(payload_text 'ttt music "<description>" | FILE | -   [--seconds N] [--full] [--play] [--out FILE] [-R]')"
     if [ -z "$MUS_TEXT" ]; then echo "ttt music: nothing to generate from" >&2; exit 1; fi
     MUS_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_MUSIC_MODEL:-music}}")" || exit 1
     MUS_SECS="${SECS_ARG:-10}"
     MUS_OUT="${OUT_ARG:-}"
     if [ -z "$MUS_OUT" ]; then MUS_OUT="$(mktemp -t ttt-music-XXXXXX.wav)"; TMP_MUS=1; else TMP_MUS=0; fi
     MUS_TEXT="$MUS_TEXT" MUS_MODEL="$MUS_MODEL" MUS_SECS="$MUS_SECS" MUS_OUT="$MUS_OUT" \
-    MUS_FULL="$FULL" KEEP="$KEEP" tl - <<'PYEOF'
+    MUS_FULL="$FULL" tl - <<'PYEOF'
 import base64, os, sys, tiinylib as t
 
 model, secs = os.environ["MUS_MODEL"], float(os.environ["MUS_SECS"])
@@ -1133,7 +1134,7 @@ def go():
     written = False
     try:
         # One lock over load, render and restore, as for `image`.
-        with d.lock(), d.borrowed(model, keep=os.environ["KEEP"] == "1"):
+        with d.lock(), d.borrowed(model):
             print("generating %gs (about %gs of work)…" % (secs, secs * 8),
                   file=sys.stderr, flush=True)
             r = render(d)

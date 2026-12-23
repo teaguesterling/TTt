@@ -134,9 +134,9 @@ def classify():
           "characters", "no room" in r[2] and not raw(r[2]), r)
     dev.stop()
 
-    # F3: when the NPU is full, the device evicts the chat model, and classify gives the room back.
+    # F3: when the NPU is full, the device evicts the chat model, and classify -R gives the room back.
     dev = FakeDevice(running=[CHAT], installed=[CHAT, D3], npu={CHAT: 95, D3: 10}).start()
-    r = h.ttt("classify", "Is it?", text, env=h.legacy(dev))
+    r = h.ttt("classify", "Is it?", text, "-R", env=h.legacy(dev))
     check("with a full NPU the answer comes, d3-lite is unloaded after, and the chat model is "
           "back", r[0] == 0 and sent(dev)["model"] == D3 and dev.running == [CHAT]
           and "unloaded %s; loading %s again" % (D3, CHAT) in r[2], (r, dev.running))

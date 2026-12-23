@@ -235,8 +235,8 @@ def image(npu, *extra, running=(CHAT, EMB), refuse=()):
 
 
 def f3_restore_all():
-    print("== F3: every unloaded model is named and loaded again ==")
-    dev, r, out = image(BOTH)
+    print("== F3: with -R, every unloaded model is named and loaded again ==")
+    dev, r, out = image(BOTH, "-R")
     said = [ln for ln in r[2].splitlines() if ln.startswith("the device unloaded")]
     check("it names both", said and CHAT in said[0] and EMB in said[0], r)
     check("both are loaded again, the image model is not",
@@ -253,13 +253,13 @@ def f3_keep():
 
 def f3_no_chat():
     print("== F3: the embedding model alone is evicted ==")
-    dev, r, out = image({EMB: 40, QIMG: 90}, running=(EMB,))
+    dev, r, out = image({EMB: 40, QIMG: 90}, "-R", running=(EMB,))
     check("it is loaded again", r[0] == 0 and dev.running == [EMB], (dev.running, r))
 
 
 def f4_failed_restore():
     print("== F4: a failed restore after a good render ==")
-    dev, r, out = image({CHAT: 49, QIMG: 62}, "--px", "16", running=(CHAT,), refuse=(CHAT,))
+    dev, r, out = image({CHAT: 49, QIMG: 62}, "--px", "16", "-R", running=(CHAT,), refuse=(CHAT,))
     check("it fails, naming the command to run",
           r[0] != 0 and "ttt -C unit-a load " + CHAT in r[2], r)
     check("…and says where the picture was written",
