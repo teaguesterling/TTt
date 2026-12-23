@@ -672,6 +672,16 @@ def minors():
         if flags:
             check("…and -R says that it unloaded the model", "unloaded " + QIMG in r[2], r)
         dev.stop()
+    h = Home()
+    dev = FakeDevice(running=[], installed=[CHAT, QIMG]).start()
+    h.unit("unit-a", dev)
+    vendor_painter(h)
+    env = dict(h.env(), PATH=h.bin + os.pathsep + "/usr/bin:/bin")
+    r = h.ttt("-R", "-C", "unit-a", "image", "x", "--out", os.path.join(h.root, "a.png"),
+              "--via", "file", env=env)
+    check("image -R on a unit with nothing loaded: nothing is loaded afterwards",
+          r[0] == 0 and dev.running == [], (dev.running, r))
+    dev.stop()
 
 
 GROUPS = {g.__name__: g for g in (layout, html, hostile, dialog, image, words, survive, chain, minors)}
