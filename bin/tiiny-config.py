@@ -21,7 +21,7 @@ import tempfile
 import tiinylib as t
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-DEFAULT_LINE = re.compile(r"\s*TTT_DEVICE\s*=(.*)")
+SPACE = " \t\n\v\f\r"   # bash's [[:space:]]; str.strip() would also take \x1c-\x1f, \x85, \u2028
 
 
 class Usage(Exception):
@@ -46,7 +46,7 @@ def check_name(name):
 
 def read(path):
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8", newline="") as f:
             return f.read()
     except FileNotFoundError:
         return ""
@@ -54,16 +54,19 @@ def read(path):
         raise t.DeviceError("cannot read %s: %s" % (path, e), "config") from None
 
 
-def write(path, text, mode=0o600):
-    """Replace `path` in one step. A symlink (a dotfiles repo, say) stays one."""
-    path = os.path.realpath(path)
+def write(path, text, mode=0o600, follow=True):
+    """Replace `path` in one step. With `follow`, a symlink (a dotfiles repo, say)
+    stays one and its target is rewritten, with the target's mode. Without it the
+    link itself is replaced, with `mode`: a unit file holds a key."""
+    if follow:
+        path = os.path.realpath(path)
     tmp = None
     try:
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-        if os.path.exists(path):
+        if follow and os.path.exists(path):
             mode = os.stat(path).st_mode & 0o777
         fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".ttt-")
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
             f.write(text)
         os.chmod(tmp, mode)
         os.replace(tmp, path)
@@ -73,21 +76,42 @@ def write(path, text, mode=0o600):
         raise t.DeviceError("cannot write %s: %s" % (path, e), "config") from None
 
 
+def lines(text):
+    """Lines with their endings. Only \\n ends one, as in the loader in bin/ttt;
+    str.splitlines() also splits on \\x0b, \\x0c, \\x1c-\\x1e, \\x85 and \\u2028."""
+    return re.findall(r"[^\n]*\n|[^\n]+", text)
+
+
+def parse(line):
+    """(key, value) of a config line, exactly as the `read` loop in bin/ttt takes it:
+    the key stops at the first space, so an indented line has none; the value is
+    trimmed, then loses one quote at each end."""
+    key, _, value = line.rstrip("\n").partition("=")
+    key = re.split("[" + SPACE + "]", key, maxsplit=1)[0]
+    value = value.strip(SPACE)
+    value = value[1:] if value.startswith('"') else value
+    return key, value[:-1] if value.endswith('"') else value
+
+
 def file_default():
-    """The TTT_DEVICE that the config file sets. ttt takes the first such line."""
-    for line in read(settings_file()).splitlines():
-        m = DEFAULT_LINE.fullmatch(line)
-        if m and m.group(1).strip().strip('"'):
-            return m.group(1).strip().strip('"')
+    """The TTT_DEVICE that the config file sets. ttt takes the first such line that
+    has a value, and never reads a last line that has no newline."""
+    for line in lines(read(settings_file())):
+        if line.endswith("\n"):
+            key, value = parse(line)
+            if key == "TTT_DEVICE" and value:
+                return value
     return ""
 
 
 def set_default(name):
     path = settings_file()
-    lines = [ln for ln in read(path).splitlines() if not DEFAULT_LINE.fullmatch(ln)]
+    kept = [ln for ln in lines(read(path)) if parse(ln)[0] != "TTT_DEVICE"]
     if name:
-        lines.append("TTT_DEVICE=%s" % name)
-    write(path, "".join(ln + "\n" for ln in lines), 0o644)
+        if kept and not kept[-1].endswith("\n"):
+            kept[-1] += "\n"
+        kept.append("TTT_DEVICE=%s\n" % name)
+    write(path, "".join(kept), 0o644)
 
 
 def address(name):
@@ -96,11 +120,12 @@ def address(name):
     return t._entry_address(entry) or (t._vendor_address(path) if os.path.isfile(path) else "")
 
 
-def shell_default():
-    """A TTT_DEVICE from the shell, which wins over the file. ttt has already put
-    the file's own value in the environment, so only a different one is the shell's."""
+def shell_default(file_value=None):
+    """A TTT_DEVICE from the shell, which wins over the file. ttt put the file's own
+    value in the environment before this script ran, so only a different one is the
+    shell's. `file_value` is what the file said then, if the script has rewritten it since."""
     env = os.environ.get("TTT_DEVICE", "")
-    return env if env != file_default() else ""
+    return env if env != (file_default() if file_value is None else file_value) else ""
 
 
 def show(_args):
@@ -153,7 +178,7 @@ def add(args):
     if os.path.lexists(path) and not args.force:
         raise t.DeviceError("'%s' already exists (%s). --force replaces it."
                             % (name, t.printable(t._vendor_address(path)) or "no address"), "config")
-    write(path, read(source))
+    write(path, read(source), follow=False)
     print("%s is %s. Check it:\n    ttt -C %s doctor" % (name, t.printable(addr), name))
 
 
@@ -167,12 +192,13 @@ def default(args):
         raise t._unknown(args.name, "unknown device")
     if args.name:
         check_name(args.name)
+    shell = shell_default()
     set_default(args.name or "")
     print("%s is the default." % args.name if args.name else
           "No default: ttt uses the device tiiny is logged in to.")
-    if shell_default():
+    if shell and shell != args.name:
         print("ttt config: TTT_DEVICE=%s in your shell still wins; unset it to use this."
-              % t.printable(shell_default()), file=sys.stderr)
+              % t.printable(shell), file=sys.stderr)
 
 
 def remove(args):
@@ -181,6 +207,10 @@ def remove(args):
         raise t.DeviceError("'%s' is in %s: remove it there" % (name, t.DEVICES_TOML), "config")
     if not os.path.lexists(path):
         raise t._unknown(name, "unknown device")
+    for other, entry in t._registry().items():
+        if entry.get("config") and os.path.realpath(t._expand(entry["config"])) == os.path.realpath(path):
+            raise t.DeviceError("'%s' in %s uses %s: change it there first"
+                                % (other, t.DEVICES_TOML, t.printable(path)), "config")
     was_default = file_default() == name
     try:
         os.unlink(path)
