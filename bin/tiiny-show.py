@@ -2,7 +2,9 @@
 """How ttt shows an answer or a picture to a person.
 
     tiiny-show.py layout [--colour]     text on stdin -> laid-out text on stdout
-    tiiny-show.py html                  text on stdin -> the path of one HTML page
+    tiiny-show.py html [--plain]        text on stdin -> the path of one HTML page
+    tiiny-show.py tk-text --title T [--rich]   text on stdin -> a window
+    tiiny-show.py tk-entry --label L    a one-line entry window -> the text on stdout
 
 Nothing here talks to the device. Every engine is optional and found at run time:
 duckeye first, then a Python module, then the text as it was written. A person
@@ -80,8 +82,10 @@ def tame(body):
     return re.sub(r"""(?is)\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)""", "", body)
 
 
-def to_html(text):
+def to_html(text, plain=False):
     """(a whole HTML document, engine): engine is "duckeye", "markdown" or "pre"."""
+    if plain:
+        return PAGE % ("<pre>%s</pre>" % html_lib.escape(text)), "pre"
     body, engine = duckeye(text, "html"), "duckeye"
     if not body:
         try:
@@ -104,9 +108,9 @@ def runtime_dir():
     return tempfile.mkdtemp(prefix="ttt-")
 
 
-def html_file(text):
+def html_file(text, plain=False):
     """Write the page for `text`; return its path. mkstemp makes it 0600."""
-    doc, engine = to_html(text)
+    doc, engine = to_html(text, plain)
     fd, path = tempfile.mkstemp(prefix="answer-", suffix=".html", dir=runtime_dir())
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(doc)
@@ -114,17 +118,73 @@ def html_file(text):
     return path
 
 
+def tk_text(title, text):
+    """A window with `text` in a monospace font, scrollable. Returns when it is closed."""
+    import tkinter
+    from tkinter import scrolledtext
+    root = tkinter.Tk()
+    root.title(title)
+    box = scrolledtext.ScrolledText(root, width=96, height=30, wrap="word", font=("monospace", 11))
+    box.insert("1.0", text)
+    box.configure(state="disabled")
+    box.pack(fill="both", expand=True)
+    root.bind("<Escape>", lambda e: root.destroy())
+    root.mainloop()
+
+
+def tk_entry(title, label):
+    """One line from the person, or None when they close the window."""
+    import tkinter
+    root = tkinter.Tk()
+    root.title(title)
+    got = []
+    tkinter.Label(root, text=label).pack(padx=12, pady=(12, 4))
+    entry = tkinter.Entry(root, width=60)
+    entry.pack(padx=12, pady=(0, 12))
+    entry.focus_set()
+    entry.bind("<Return>", lambda e: (got.append(entry.get()), root.destroy()))
+    root.bind("<Escape>", lambda e: root.destroy())
+    root.mainloop()
+    return got[0] if got else None
+
+
+def option(argv, name, default=""):
+    return argv[argv.index(name) + 1] if name in argv[:-1] else default
+
+
 def main(argv):
     what = argv[0] if argv else ""
-    if what not in ("layout", "html"):
-        print("usage: tiiny-show.py layout [--colour] | html   (text on stdin)", file=sys.stderr)
+    if what == "tk-entry":
+        try:
+            got = tk_entry("ttt", option(argv, "--label", "Ask the Tiiny device:"))
+        except ImportError:
+            print("tiiny-show: no tkinter in this Python; install the python3-tk package",
+                  file=sys.stderr)
+            return 3
+        if got is None:
+            return 1
+        print(got)
+        return 0
+    if what not in ("layout", "html", "tk-text"):
+        print("usage: tiiny-show.py layout [--colour] | html [--plain] | tk-text --title T "
+              "[--rich]   (text on stdin)", file=sys.stderr)
         return 2
     text = sys.stdin.read()
     if not text.strip():
         print("tiiny-show: no text to show", file=sys.stderr)
         return 2
     if what == "html":
-        print(html_file(text))
+        print(html_file(text, "--plain" in argv[1:]))
+        return 0
+    if what == "tk-text":
+        if "--rich" in argv[1:]:
+            text = layout(text, False)[0]
+        try:
+            tk_text(option(argv, "--title", "ttt"), text)
+        except ImportError:
+            print("tiiny-show: no tkinter in this Python; install the python3-tk package",
+                  file=sys.stderr)
+            return 3
         return 0
     out, engine = layout(text, "--colour" in argv[1:])
     tiinylib.trace("engine=%s" % engine)

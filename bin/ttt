@@ -398,7 +398,7 @@ fi
 # collect optional flags
 PATH_ARG="$PWD"; SMART=0; TRANSPARENT=0; OUT_ARG=""; PX_ARG=""; FILE_ARG=""; ALL=0; ENGINE_ARG=""; MODEL_ARG=""; STAMPS=0; ARGS=(); LIST_ARG=""
 ERRORS=0; N_ARG=""; POST_ARG=""; SESSION_ARG=""; VOICE_ARG=""; LANG_ARG=""; PLAY=0; SECS_ARG=""; DIALOG=0; TEXT_ARG=""; TEMPLATE_ARG=""; FULL=0; DRYRUN=0; ANSWER=0; ALLOWWHERE=0
-LIBRARIAN=0; TOPK_ARG=""; RAW=0; CHARS_ARG=""; CORPUS_ARG=""; CODE=0; PATH_SET=0; JSON=0; ALIASES=0
+AS_ARG=""; VIA_ARG=""; OPEN=0; LIBRARIAN=0; TOPK_ARG=""; RAW=0; CHARS_ARG=""; CORPUS_ARG=""; CODE=0; PATH_SET=0; JSON=0; ALIASES=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --dialog) DIALOG=1; shift;;
@@ -446,6 +446,11 @@ while [ $# -gt 0 ]; do
     --timestamps) STAMPS=1; shift;;
     --engine) ENGINE_ARG="$2"; shift 2;;
     --model) MODEL_ARG="$2"; export TTT_MODEL_FLAG=1; shift 2;;
+    --as) AS_ARG="${2:-}"; shift; [ $# -gt 0 ] && shift;;
+    --as=*) AS_ARG="${1#*=}"; shift;;
+    --via) VIA_ARG="${2:-}"; shift; [ $# -gt 0 ] && shift;;
+    --via=*) VIA_ARG="${1#*=}"; shift;;
+    --open) OPEN=1; shift;;
     --voice-list) LIST_ARG=voice; shift;;
     --model-list) LIST_ARG=model; shift;;
     --engine-list) LIST_ARG=engine; shift;;
@@ -1401,13 +1406,34 @@ PYEOF
     # zenity entry and shows the answer in a window — for hotkeys and launchers.
     # The answer still goes to stdout either way, so a dialog can also be a
     # pipeline stage.
-    GUI=0
+    # --as says how the answer looks (plain: as the model wrote it; rich: laid
+    # out). --via says where a dialog shows it. With no --via: zenity when there
+    # is a display and zenity, else the terminal. Only a --via that the person
+    # named can fail; it does so here, before the device is asked anything.
+    VIA=""; SHOW_AS="${AS_ARG:-plain}"
     if [ "$cmd" = "dialog" ] || [ "$DIALOG" = 1 ]; then
-      if command -v zenity >/dev/null 2>&1 && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
-        GUI=1
-      else
-        echo "ttt $cmd: no zenity or no display — using text instead" >&2
-      fi
+      case "$SHOW_AS" in plain|rich) ;;
+        *) echo "ttt $cmd: --as takes plain or rich, not '$SHOW_AS'" >&2; exit 2;; esac
+      _display="${DISPLAY:-}${WAYLAND_DISPLAY:-}"
+      OPENER="${TTT_OPENER:-xdg-open}"
+      case "$VIA_ARG" in
+        "") if command -v zenity >/dev/null 2>&1 && [ -n "$_display" ]; then VIA=zenity
+            else VIA=terminal; note "ttt $cmd: no zenity or no display — using text instead"; fi;;
+        zenity) command -v zenity >/dev/null 2>&1 || missing "zenity for --via zenity" "install it, or use --via terminal"
+                [ -n "$_display" ] || missing "a display for --via zenity" "there is none here; use --via terminal"
+                VIA=zenity;;
+        tk) "$PY" -c 'import tkinter' 2>/dev/null \
+              || missing "tkinter for --via tk" "install the python3-tk package, or use another --via"
+            [ -n "$_display" ] || missing "a display for --via tk" "there is none here; use --via terminal"
+            VIA=tk;;
+        browser) command -v "$OPENER" >/dev/null 2>&1 \
+                   || missing "$OPENER for --via browser" "install it, or name another opener in TTT_OPENER"
+                 VIA=browser;;
+        terminal) VIA=terminal;;
+        *) echo "ttt $cmd: --via takes zenity, terminal, browser or tk, not '$VIA_ARG'" >&2; exit 2;;
+      esac
+    elif [ -n "$AS_ARG$VIA_ARG" ]; then
+      echo "ttt prompt: --as and --via are for ttt dialog (or ttt prompt --dialog)" >&2; exit 2
     fi
     # --template is its OWN flag, not --file: the template and the payload are
     # independent, so `ttt prompt --template card.md --file question.txt` and
@@ -1420,9 +1446,15 @@ PYEOF
     fi
     # The dialog only asks when there is genuinely nothing to work from;
     # otherwise the payload rule applies and this stays a pipeline stage.
-    if [ "$GUI" = 1 ] && [ -z "${ARGS[0]:-}" ] && [ -z "$TEXT_ARG" ] && [ -z "$FILE_ARG" ] && [ -t 0 ]; then
-      QTEXT="$(zenity --entry --title="ttt" --width=420 \
-               --text="${TEMPLATE:+Fill the template — }Ask the Tiiny device:" 2>/dev/null || true)"
+    _label="${TEMPLATE:+Fill the template — }Ask the Tiiny device:"
+    if [ -n "$VIA" ] && [ -z "${ARGS[0]:-}" ] && [ -z "$TEXT_ARG" ] && [ -z "$FILE_ARG" ] && [ -t 0 ] \
+       && { [ "$VIA" != terminal ] || [ -n "$VIA_ARG" ]; }; then
+      # The entry. stdin is a terminal here, so the terminal form reads from it.
+      case "$VIA" in
+        zenity) QTEXT="$(zenity --entry --title="ttt" --width=420 --text="$_label" 2>/dev/null || true)";;
+        tk) QTEXT="$("$PY" "$HERE/tiiny-show.py" tk-entry --label "$_label" || true)";;
+        *) printf '%s ' "$_label" >&2; IFS= read -r QTEXT || true;;
+      esac
     else
       QTEXT="$(payload_text 'ttt prompt "<text>" | FILE | -   [--template FILE] [--dialog]')"
     fi
@@ -1437,10 +1469,25 @@ PYEOF
     # Same round trip as a general `ttt ask` — see device_chat, which also
     # refuses to pass off an empty reply from a thinking model as an answer.
     ANSWER="$(device_chat "$FULL" "$cmd")" || exit 1
-    printf '%s\n' "$ANSWER"
-    if [ "$GUI" = 1 ]; then
-      printf '%s' "$ANSWER" | zenity --text-info --title="ttt — $PMODEL" --width=760 --height=520 2>/dev/null || true
+    show() { printf '%s' "$ANSWER" | "$PY" "$HERE/tiiny-show.py" "$@"; }
+    # A person who reads this terminal sees the layout once; a pipe always gets
+    # the answer as the model wrote it.
+    if [ "$VIA" = terminal ] && [ "$SHOW_AS" = rich ] && [ -t 1 ]; then
+      show layout --colour; echo
+    else
+      printf '%s\n' "$ANSWER"
+      if [ "$VIA" = terminal ] && [ "$SHOW_AS" = rich ] && [ -t 2 ]; then
+        { echo; show layout --colour; echo; } >&2
+      fi
     fi
+    case "$VIA:$SHOW_AS" in
+      zenity:plain) printf '%s' "$ANSWER" | zenity --text-info --title="ttt — $PMODEL" --width=760 --height=520 2>/dev/null || true;;
+      zenity:rich) show layout | zenity --text-info --title="ttt — $PMODEL" --width=760 --height=520 --font=monospace 2>/dev/null || true;;
+      tk:plain) show tk-text --title "ttt — $PMODEL" || true;;
+      tk:rich) show tk-text --title "ttt — $PMODEL" --rich || true;;
+      browser:plain) "$OPENER" "$(show html --plain)" >/dev/null 2>&1 || echo "ttt $cmd: $OPENER could not open the page" >&2;;
+      browser:rich) "$OPENER" "$(show html)" >/dev/null 2>&1 || echo "ttt $cmd: $OPENER could not open the page" >&2;;
+    esac
     ;;
 
   logs)
