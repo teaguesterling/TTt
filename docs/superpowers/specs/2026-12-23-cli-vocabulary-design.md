@@ -233,9 +233,9 @@ is what `options --pick` uses, and scripts can use it alone.
 | `--via` | Rich answer is | Used by default when |
 |---|---|---|
 | `zenity` | laid-out text in zenity's text window, monospace | there is a display and zenity |
-| `terminal` | colour output on the terminal | there is no display, or no zenity |
+| `terminal` | colour output on the terminal | there is no display, or no zenity and no tkinter |
 | `browser` | one HTML file, opened with `xdg-open` | never by default |
-| `tk` | a tkinter window | never by default |
+| `tk` | a tkinter window | there is a display and tkinter, and no zenity (Teague, 2026-12-23: use whichever is here) |
 
 - The layout comes from `duckeye` when it is on PATH (`-t ansi`; the colour
   codes are removed for zenity). Measured: 0.19 s for a short answer. Without
