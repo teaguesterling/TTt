@@ -257,7 +257,7 @@ def lists():
     r = h.ttt("say", "x", "--voice", "Z9", "--out", out, env=h.legacy(dev))
     check("a voice that the device refuses names --voice-list",
           r[0] == 1 and "--voice-list" in r[2], r)
-    r = h.ttt("ocr", "x.png", "--engine", "nosuch", env=h.legacy(dev))
+    r = h.ttt("ocr", h.write("x.png", "PNGfake"), "--engine", "nosuch", env=h.legacy(dev))
     check("an unknown engine names --engine-list", r[0] == 2 and "--engine-list" in r[2], r)
     dev.stop()
     for cmd in ("say", "embed", "ocr", "classify", "image", "asr", "music", "rerank"):
