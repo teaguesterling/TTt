@@ -1122,7 +1122,7 @@ ttt: POST /v1/chat/completions 200 48 ms
 This example shows the shape of the lines; it is not a capture from a device.
 
 - Both flags go before or after the command. `TTT_QUIET=1` and `TTT_VERBOSE=1` do the same from the environment or the ttt config file. `TTT_QUIET=0 ttt …` turns a config line off for one run.
-- `--` ends ttt's own flags: `ttt say -- -v` speaks the text "-v".
+- `--` ends all flags: `ttt say -- -v` speaks the text "-v", and `ttt say -- --play` speaks "--play".
 - After `status`, `top` and `models`, and after `tiiny`, the two flags go to the vendor CLI, which has its own `--verbose`. Put them before the command name to give them to `ttt`.
 
 ### Which models stay loaded

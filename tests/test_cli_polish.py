@@ -542,18 +542,26 @@ def dashes():
         check("say -- %s: the word is spoken, it is not a flag" % word,
               r[0] == 0 and said(n) == [word], (r, said(n)))
     n = len(dev.requests)
-    r = h.ttt("say", "--out", out, "--", "a", "--", "b", env=env)
-    check("only the first -- is a mark; a later one is text", r[0] == 0 and said(n) == ["a -- b"],
+    r = h.ttt("say", "--out", out, "--", "--", "b", env=env)
+    check("only the first -- is a mark; a second one is text", r[0] == 0 and said(n) == ["--"],
           (r, said(n)))
     n = len(dev.requests)
     r = h.ttt("-q", "say", "--out", out, "--", "-v", env=env)
     check("a flag before -- is still a flag", r[0] == 0 and said(n) == ["-v"] and r[2] == "", (r, said(n)))
+
+    def texts(since):
+        return [q["body"].get("state") for q in dev.requests[since:] if q["path"] == "/v1/systemone"]
+
+    n = len(dev.requests)
     r = h.ttt("classify", "Is it?", "--", "-x", env=env)
     check("classify Q -- -x: -x is the text to classify, as before this branch",
-          r[0] == 0 and r[1].strip() in ("yes", "no") and "unrecognized" not in r[2], r)
+          r[0] == 0 and r[1].split("\n")[0] in ("yes", "no") and "unrecognized" not in r[2]
+          and texts(n) == ["-x"], (r, texts(n)))
+    n = len(dev.requests)
     r = h.ttt("classify", "Is it?", "--", "--json", env=env)
     check("classify Q -- --json: --json is the text, and the output is not JSON",
-          r[0] == 0 and r[1].strip() in ("yes", "no"), r)
+          r[0] == 0 and r[1].split("\n")[0] in ("yes", "no") and texts(n) == ["--json"],
+          (r, texts(n)))
     dev.stop()
 
 

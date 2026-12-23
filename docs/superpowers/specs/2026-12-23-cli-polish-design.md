@@ -147,8 +147,11 @@ from the two rows; the call was not timed alone, because it prints the key.
 
 - Global flags in the first parser: `-q | --quiet` sets `TTT_QUIET=1`;
   `-v | --verbose` sets `TTT_VERBOSE=1`. Both can come from the config file.
-- A `--` argument ends the global flags. The first parser removes the `--`
-  and passes the rest on unchanged. Call of the designer: `-q` and `-v` are
+- A `--` argument ends all flags: the global ones and the command's. Each
+  word after it is text. The first parser keeps the `--`, so the command's
+  parser stops there too. (Corrected after the branch review: the first
+  version removed the `--`, and `ttt say -- --play` then read `--play` as a
+  flag.) Call of the designer: `-q` and `-v` are
   short, so a payload must have a way to begin with them.
 - For one run against a config line: `TTT_QUIET=0 ttt …`. The environment
   wins over the config file, as for every setting. No `--no-quiet` flag.
