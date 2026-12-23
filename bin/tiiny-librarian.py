@@ -31,7 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import tiinylib  # noqa: E402  (which device, its key, and the request)
 
 TIIBRARIAN = os.path.expanduser(os.environ.get("TIIBRARIAN_HOME", "~/Projects/tiibrarian"))
-ROUTE = os.environ.get("TIINY_ROUTE", "default")
+ROUTE = os.environ.get("TIINY_ROUTE") or ""   # empty: the loaded chat model, asked for late
 
 
 def device():
@@ -82,7 +82,9 @@ def import_corpus(config_path):
 def chat(prompt, max_tokens=1200):
     """The device's answer. An empty one raises, saying which kind of empty."""
     try:
-        return device().ask(prompt, ROUTE, max_tokens, temperature=0)
+        # Asked for here, after the embedding: that step may have unloaded it.
+        d = device()
+        return d.ask(prompt, ROUTE or d.require_chat_model(), max_tokens, temperature=0)
     except tiinylib.DeviceError as e:
         raise SystemExit(f"tiiny-librarian: {e}")
 

@@ -517,8 +517,10 @@ case "$cmd" in
       if [ -n "$CHARS_ARG" ]; then LARGS+=(--chars "$CHARS_ARG"); fi
       if [ -n "$CORPUS_ARG" ]; then LARGS+=(--corpus "$CORPUS_ARG"); fi
       if [ "$RAW" = 1 ]; then LARGS+=(--raw); fi
-      LM="$(require_model "ask --librarian")" || exit 1
-      TIINY_ROUTE="$LM" TIINY_IP="$IP" TIINY_AUTH_KEY="$KEY" TTT_KEY_SOURCE="$TL_KEY_SOURCE" \
+      # No chat model is picked here. The librarian first borrows the embedder,
+      # and on a full unit that unloads the chat model: it asks for one after
+      # that step, and --raw asks for none. TIINY_ROUTE, when set, names it.
+      TIINY_ROUTE="${TIINY_ROUTE:-}" TIINY_IP="$IP" TIINY_AUTH_KEY="$KEY" TTT_KEY_SOURCE="$TL_KEY_SOURCE" \
         exec "$LPY" "$HERE/tiiny-librarian.py" "$ASK_Q" "${LARGS[@]}"
     fi
     # --code, or an explicit --path (which in `ask` only ever meant code), drives
