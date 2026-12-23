@@ -65,7 +65,8 @@ print("--- exit %d ---\n" % p.returncode)
 fails = 0
 
 # 1. every line of the report is a report line, not the tail of a broken one.
-LABELS = ("name ", "reachable ", "/data ", "management API", "NPU", "models loaded", "woollama")
+LABELS = ("user ", "device ", "hardware ", "key ",
+          "name ", "reachable ", "/data ", "management API", "NPU", "models loaded", "woollama")
 stray = [ln for ln in out.splitlines() if ln and not ln.startswith(LABELS)
          and ln != "see above: at least one check failed."]
 if stray:
