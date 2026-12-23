@@ -19,6 +19,7 @@ sys.path.insert(0, HERE)  # `python3 -I` drops the script's directory
 import test_device as td  # noqa: E402
 from fakedevice import CHAT, FakeDevice  # noqa: E402
 from test_device import Home, check  # noqa: E402
+from test_phase2b import QIMG, png, vendor_painter  # noqa: E402
 
 SHOW = os.path.join(os.path.dirname(td.TTT), "tiiny-show.py")
 MD = "# Plan\n\nUse **two** disks.\n\n- first\n- second\n"
@@ -312,7 +313,96 @@ def dialog():
     dev.stop()
 
 
-GROUPS = {g.__name__: g for g in (layout, html, dialog)}
+def painter(h):
+    """A unit that can paint, a vendor CLI that writes the picture, and every viewer as a stub."""
+    dev = FakeDevice(running=[CHAT], installed=[CHAT, QIMG]).start()
+    h.unit("unit-a", dev)
+    vendor_painter(h)
+    logs = {n: stub(h, n, body) for n, body in (
+        ("chafa", "print('CHAFA-ART')"), ("jp2a", "print('JP2A-ART')"),
+        ("img2sixel", "print('SIXEL-ART')"), ("xdg-open", "pass"))}
+    env = dict(h.env(), PATH=h.bin + os.pathsep + "/usr/bin:/bin")
+    return dev, env, logs, os.path.join(h.root, "apple.png")
+
+
+def image():
+    print("== image: --via shows the picture, --open opens it, --out - writes it to stdout ==")
+    h = Home()
+    dev, env, logs, out = painter(h)
+    art = ["-C", "unit-a", "image", "a red apple", "--out", out]
+
+    def used():
+        got = {n: [c["argv"] for c in calls(log)] for n, log in logs.items() if calls(log)}
+        for log in logs.values():
+            forget(log)
+        return got
+
+    r = h.ttt(*art, env=env)
+    check("no new flag, in a pipe: as before, the path on stdout and no viewer",
+          r[0] == 0 and r[1] == out + "\n" and os.path.isfile(out) and used() == {}, r)
+    rc, term, piped = on_tty(h, art, env)
+    check("no new flag, on a terminal: chafa shows the picture, and the path is printed",
+          rc == 0 and "CHAFA-ART" in term and out in term and used() == {"chafa": [[out]]},
+          (rc, term))
+    rc, term, piped = on_tty(h, art + ["--via", "file"], env)
+    check("--via file, on a terminal: the path and no picture",
+          rc == 0 and out in term and "CHAFA-ART" not in term and used() == {}, (rc, term))
+    for via, want, mark in (("chafa", {"chafa": [[out]]}, "CHAFA-ART"),
+                            ("jp2a", {"jp2a": [["--colors", out]]}, "JP2A-ART"),
+                            ("sixel", {"chafa": [["-f", "sixels", out]]}, "CHAFA-ART")):
+        r = h.ttt(*art, "--via", via, env=env)
+        check("--via %s: the viewer draws on stderr; stdout is the path alone" % via,
+              r[0] == 0 and r[1] == out + "\n" and mark in r[2] and used() == want, r)
+    r = h.ttt(*art, "--via=open", env=env)
+    check("--via open: the opener gets the file", r[0] == 0 and r[1] == out + "\n"
+          and used() == {"xdg-open": [[out]]}, r)
+    r = h.ttt(*art, "--open", env=env)
+    check("--open, in a pipe: the opener gets the file, and no viewer runs",
+          r[0] == 0 and used() == {"xdg-open": [[out]]}, r)
+    r = h.ttt(*art, "--open", "--via", "chafa", env=env)
+    check("--open with --via chafa: both", r[0] == 0
+          and used() == {"chafa": [[out]], "xdg-open": [[out]]}, r)
+
+    p = subprocess.run([td.TTT, "-C", "unit-a", "image", "a red apple", "--out", "-"], env=env,
+                       cwd=h.root, capture_output=True, timeout=60)
+    left = [f for f in os.listdir(h.root) if f.startswith("ttt-image")]
+    check("--out -: stdout is the PNG and nothing else; no viewer, no file left in the folder",
+          p.returncode == 0 and p.stdout == png(64, 64) and used() == {} and not left,
+          (p.returncode, p.stdout[:40], p.stderr[-300:], left))
+
+    def untouched(n):
+        return not dev.requests[n:] and not os.path.exists(h.tiiny_log)
+
+    if os.path.exists(h.tiiny_log):
+        os.remove(h.tiiny_log)
+    n = len(dev.requests)
+    rc, term, piped = on_tty(h, ["-C", "unit-a", "image", "a red apple", "--out", "-"], env)
+    check("--out - with stdout on a terminal: exit 2, and the device is not asked",
+          rc == 2 and "PNG" not in term and "terminal" in term and untouched(n), (rc, term))
+    r = h.ttt(*art, "--via", "open", env=dict(env, TTT_OPENER="my-opener"))
+    check("a named viewer that is not there: exit 3, names it, and the device is not asked",
+          r[0] == 3 and "my-opener" in r[2] and untouched(n), r)
+    r = h.ttt(*art, "--via", "window", env=env)
+    check("--via window: exit 2, and the message lists the five values",
+          r[0] == 2 and all(w in r[2] for w in "chafa jp2a sixel open file".split())
+          and untouched(n), r)
+    r = h.ttt(*art, "--as", "rich", env=env)
+    check("--as on image: exit 2, says it is for dialog", r[0] == 2 and "dialog" in r[2]
+          and untouched(n), r)
+    r = h.ttt(*art, "--via", "chafa", "--out", "-", env=env)
+    check("--via with --out -: exit 2, the two do not go together",
+          r[0] == 2 and "--out -" in r[2] and untouched(n), r)
+
+    stub(h, "chafa", "sys.exit(1)")
+    r = h.ttt(*art, "--via", "chafa", env=env)
+    check("the viewer fails after the picture is written: exit 0, a warning, and the path",
+          r[0] == 0 and r[1] == out + "\n" and "chafa" in r[2] and os.path.isfile(out), r)
+    r = h.ttt("-q", *art, "--via", "chafa", env=env)
+    check("…and -q keeps that warning", r[0] == 0 and "chafa" in r[2], r)
+    dev.stop()
+
+
+GROUPS = {g.__name__: g for g in (layout, html, dialog, image)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
