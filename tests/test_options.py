@@ -468,7 +468,7 @@ def vendor():
         h = Home()
         r = h.ttt(*words, env=h.env())
         check("ttt %s: the vendor CLI gets %s" % (" ".join(words), " ".join(words[1:])),
-              h.vendor_argv()[-len(words):] == list(words), (r, h.vendor_argv()))
+              h.vendor_argv()[-len(words) + 1:] == list(words[1:]), (r, h.vendor_argv()))
 
 
 GROUPS = {g.__name__: g for g in (pick, choices, options, pickflow, words, vendor)}
