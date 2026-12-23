@@ -619,7 +619,8 @@ class Device:
 
     def load_state(self, ids):
         """Make `ids` the loaded set -> (stopped, started). A model that is not
-        installed is an error before anything is stopped."""
+        installed is an error before anything is stopped. A start that fails, or a
+        set that does not fit, is an error that names what is still to load."""
         want = list(dict.fromkeys(ids))
         with self.lock():
             running = self.running()
@@ -634,9 +635,29 @@ class Device:
             gone = [m for m in running if m not in want]
             for m in gone:
                 self.stop(m)
-            for m in missing:
-                print(printable("loading %s on the device…" % m), file=sys.stderr, flush=True)
-                self._start_and_wait(m, lambda: m in self.running())
+            unit = "-C %s " % shlex.quote(self.name) if self.selected and self.name else ""
+
+            def finish(models):
+                return "; ".join("ttt %sload %s" % (unit, shlex.quote(m)) for m in models)
+
+            done = []
+            try:
+                for m in missing:
+                    self._no_room_notice(m)
+                    print(printable("loading %s on the device…" % m), file=sys.stderr, flush=True)
+                    self._start_and_wait(m, lambda: m in self.running())
+                    done.append(m)
+            except DeviceError as e:
+                left = [m for m in missing if m not in done]
+                raise DeviceError("%s. %sStill to load: %s. To finish, run:  %s"
+                                  % (e, "ttt unloaded %s. " % ", ".join(gone) if gone else "",
+                                     ", ".join(left), finish(left)), e.kind) from None
+            up = self.running()
+            out = [m for m in want if m not in up]
+            if out:
+                raise DeviceError("the set does not fit on %s: the device unloaded %s to load "
+                                  "the others. To load it anyway, run:  %s"
+                                  % (self.label, ", ".join(out), finish(out)), "no-room")
         return gone, missing
 
     def ensure_chat_model(self, model):
@@ -1018,6 +1039,10 @@ def _state(argv):
                 hint = "" if a.file else "; run 'ttt state save' first"
                 print("ttt state: cannot read %s: %s%s" % (path, e.strerror, hint), file=sys.stderr)
                 return 3
+            if not ids and path == "-":
+                print("ttt state: nothing on stdin; that would unload every model. To do "
+                      "that, run:  ttt unload --all", file=sys.stderr)
+                return 2
             gone, started = d.load_state(ids)
             for word, models in (("unloaded", gone), ("loaded", started)):
                 if models:

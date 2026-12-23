@@ -334,13 +334,15 @@ fi
 
 # With no chat model loaded, a chat command loads the one its role means
 # (tiinylib.require_chat_model). --smart, parsed below, makes it `smart`.
-if [ "${TTT_VIA_WOOLLAMA:-}" != 1 ]; then
-  case "$cmd" in
-    code|review) export TTT_CHAT_ROLE=coder;;
-    ask|prompt|dialog|judge|decide|duckeye|rerank) export TTT_CHAT_ROLE=fast;;
-    *) unset TTT_CHAT_ROLE;;
-  esac
-fi
+# The role is ttt's to set: a value from the environment or the config file is
+# dropped. With TTT_VIA_WOOLLAMA=1, code, review, judge and decide go to the
+# router, which loads its own models; every other command still asks the device.
+unset TTT_CHAT_ROLE
+case "$cmd" in
+  code|review) [ "${TTT_VIA_WOOLLAMA:-}" = 1 ] || export TTT_CHAT_ROLE=coder;;
+  judge|decide) [ "${TTT_VIA_WOOLLAMA:-}" = 1 ] || export TTT_CHAT_ROLE=fast;;
+  ask|prompt|dialog|duckeye|rerank) export TTT_CHAT_ROLE=fast;;
+esac
 
 # These take their own flags, so they leave before ttt's flag parser.
 if [ "$cmd" = tiiny ]; then tlx "$HERE/tiinylib.py" tiiny "$@"; fi
