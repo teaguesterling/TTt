@@ -49,8 +49,9 @@ class FakeDevice:
     def __init__(self, key="key-a", running=(), reply="hello from the fake device",
                  locked=False, cut=False, delay=0.0, ipv6=False, gone=False, installed=None,
                  pending=0, npu=None, refuse=(), music=True, logs=False, port=0, mgmt=True,
-                 replies=None, finish="stop", slow=None, info=True):
+                 replies=None, finish="stop", slow=None, info=True, bad_states=()):
         self.finish = finish
+        self.bad_states = bad_states  # /v1/systemone refuses a state that holds one of these
         self.info = info  # False: no /api/v1/sys/device_info, as on old firmware
         self.slow = slow  # (part of a path, seconds): such a request waits first
         self.mgmt, self.replies = mgmt, dict(replies or {})
@@ -200,6 +201,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return self.send(404, {"error": {"code": 404, "type": "model_not_found"}})
             if not body.get("state") or not body.get("questions"):
                 return self.send(400, {"error": {"message": '"state" must be provided'}})
+            if any(w in body["state"] for w in d.bad_states):
+                return self.send(400, {"error": {"message": "state refused"}})
             return self.send(200, {"model": body["model"], "answers": {
                 name: self.answer(q) for name, q in body["questions"].items()}})
         if path == "/api/v1/sys/device_info" and d.info:

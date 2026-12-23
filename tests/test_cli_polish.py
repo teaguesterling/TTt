@@ -6,6 +6,7 @@
 Hermetic like test_device.py, whose harness it borrows; TTT_REPO points the same
 cases at another checkout.
 """
+import json
 import os
 import re
 import signal
@@ -269,7 +270,114 @@ def lists():
     check("`ttt ocr --help` names --engine-list", "--engine-list" in r[1], r)
 
 
-GROUPS = {g.__name__: g for g in (interrupt, quiet, verbose, doctor, lists)}
+YES = "yes\n 90%  yes\n"   # one item, as `classify` printed it before it took many
+YES_JSON = '{"model": "vllm-sr/d3-lite", "answers": {"q": {"type": "noul", "noul": 0.9}}}\n'
+
+
+def states(dev, since=0):
+    return [q["body"]["state"] for q in dev.requests[since:] if q["path"] == "/v1/systemone"]
+
+
+def many():
+    print("== classify takes many inputs; one input prints as it always did ==")
+    h = Home()
+    dev = FakeDevice(running=[CHAT, D3]).start()
+    e = h.legacy(dev)
+    f = h.write("f.txt", "line one\nline two\n\nline four\n")
+    g = h.write("g.txt", "second file\n")
+    whole = "line one\nline two\n\nline four\n"
+    for label, argv, stdin, want, state in (
+            ("an argument", ["x"], "", YES, "x"),
+            ("an argument, --json", ["x", "--json"], "", YES_JSON, "x"),
+            ("--text", ["--text", "x"], "", YES, "x"),
+            ("--file", ["--file", f], "", YES, whole),
+            ("- for stdin", ["-"], "a\nb\n", YES, "a\nb\n"),
+            ("a bare pipe", [], "a\nb\n", YES, "a\nb\n"),
+            ("--option", ["x", "--option", "a", "--option", "b"], "", "b\n 90%  b\n 10%  a\n", "x"),
+            ("--level", ["x", "--level", "low", "--level", "high"], "",
+             "1.25  (0 to 1)\n 50%  0 low\n 50%  1 high\n", "x")):
+        n = len(dev.requests)
+        r = h.ttt("classify", "Is it?", *argv, env=e, stdin=stdin)
+        check("one item as %s: the output is unchanged, and the item goes whole" % label,
+              r[0] == 0 and r[1] == want and states(dev, n) == [state], (r, states(dev, n)))
+    dev.stop()
+
+    dev = tight(D3)
+    r = h.ttt("classify", "Is it?", "one", "two", "three", env=h.legacy(dev))
+    check("three arguments: three lines, answer then tab then the item, in order",
+          r[0] == 0 and r[1] == "yes\tone\nyes\ttwo\nyes\tthree\n", r)
+    check("…with one model load for all of them", len(dev.paths("/start")) == 1, dev.paths("/start"))
+    dev.stop()
+
+    dev = FakeDevice(running=[CHAT, D3], bad_states=("poison",)).start()
+    e = h.legacy(dev)
+    r = h.ttt("classify", "Is it?", "--text", "a", "--text", "b", env=e)
+    check("--text twice: two lines", r[0] == 0 and r[1] == "yes\ta\nyes\tb\n", r)
+    n = len(dev.requests)
+    r = h.ttt("classify", "Is it?", "--file", f, "--file", g, env=e)
+    check("--file twice: two lines, each labelled with its path, each file sent whole",
+          r[0] == 0 and r[1] == "yes\t%s\nyes\t%s\n" % (f, g)
+          and states(dev, n) == [whole, "second file\n"], (r, states(dev, n)))
+    n = len(dev.requests)
+    r = h.ttt("classify", "Is it?", "--batch", f, env=e)
+    check("--batch: one item for each line that is not empty",
+          r[0] == 0 and r[1] == "yes\tline one\nyes\tline two\nyes\tline four\n"
+          and states(dev, n) == ["line one", "line two", "line four"], (r, states(dev, n)))
+    r = h.ttt("classify", "Is it?", "--batch", g, env=e)
+    check("--batch of one line still gives the list form", r[0] == 0 and r[1] == "yes\tsecond file\n", r)
+    r = h.ttt("classify", "Is it?", "--batch", "-", env=e, stdin="p\nq\n")
+    check("--batch - reads the lines from stdin", r[0] == 0 and r[1] == "yes\tp\nyes\tq\n", r)
+    jl = h.write("b.jsonl", '"a string"\n\n{"text": "an object", "id": 7}\n')
+    r = h.ttt("classify", "Is it?", "--batch", jl, "--batch-format", "jsonl", env=e)
+    check("jsonl: a string line and an object with `text` are one item each",
+          r[0] == 0 and r[1] == "yes\ta string\nyes\tan object\n", r)
+    n = len(dev.requests)
+    r = h.ttt("classify", "Is it?", "--batch", h.write("bad.jsonl", '"ok"\n[1]\n'),
+              "--batch-format", "jsonl", env=e)
+    check("jsonl: a line that is neither is refused with its number, before any request",
+          r[0] == 2 and "line 2" in r[2] and states(dev, n) == [], (r, states(dev, n)))
+    n = len(dev.requests)
+    y = h.write("b.yaml", "---\none\nstill one\n---\n\n---\ntwo\n")
+    r = h.ttt("classify", "Is it?", "--batch", y, "--batch-format", "yaml", env=e)
+    check("yaml: a --- line parts the items, an item keeps its line breaks, empty ones go",
+          r[0] == 0 and states(dev, n) == ["one\nstill one", "two"]
+          and r[1] == "yes\tone still one\nyes\ttwo\n", (r, states(dev, n)))
+    r = h.ttt("classify", "Is it?", "x", "--batch-format", "jsonl", env=e)
+    check("--batch-format with no --batch is refused", r[0] == 2, r)
+    r = h.ttt("classify", "Is it?", "--file", "-", "--batch", "-", env=e, stdin="a\n")
+    check("stdin named twice is refused", r[0] == 2 and "stdin" in r[2], r)
+    n = len(dev.requests)
+    r = h.ttt("classify", "Is it?", "z", "--batch", g, "--file", g, "--text", "t", env=e)
+    check("the order is --text, --file, --batch, then the arguments",
+          r[0] == 0 and states(dev, n) == ["t", "second file\n", "second file", "z"],
+          (r, states(dev, n)))
+    r = h.ttt("classify", "Pick", "x", "y", "--option", "a", "--option", "b", env=e)
+    check("--option with two items: the label, then the item", r[0] == 0 and r[1] == "b\tx\nb\ty\n", r)
+    r = h.ttt("classify", "How", "x", "y", "--level", "low", "--level", "high", env=e)
+    check("--level with two items: the score, then the item",
+          r[0] == 0 and r[1] == "1.25\tx\n1.25\ty\n", r)
+    r = h.ttt("classify", "Is it?", "txt", "--file", g, "--json", env=e)
+    rows = [json.loads(ln) for ln in r[1].splitlines()] if r[0] == 0 else []
+    check("--json with two items: one object per line, with the input, and the path for a file",
+          len(rows) == 2 and rows[0]["input"] == "second file\n" and rows[0]["file"] == g
+          and rows[1]["input"] == "txt" and "file" not in rows[1]
+          and rows[1]["answers"]["q"]["type"] == "noul", r)
+    for flags in ([], ["-q"]):
+        r = h.ttt(*flags, "classify", "Is it?", "good", "poison pill", "fine", env=e)
+        check("one item refused%s: ERROR for it, the rest answered, exit 1, the cause on stderr"
+              % (" under -q" if flags else ""),
+              r[0] == 1 and r[1] == "yes\tgood\nERROR\tpoison pill\nyes\tfine\n"
+              and "poison pill" in r[2], r)
+    r = h.ttt("classify", "Is it?", "a", "b", env=h.legacy(dev, key="not-the-key"))
+    check("a refused key stops the run at once: exit 1 and no ERROR lines",
+          r[0] == 1 and "ERROR" not in r[1] and r[2].strip(), r)
+    dev.stop()
+    r = h.ttt("classify", "--help", env=h.env(COLUMNS="200"))
+    check("the help names --batch and its formats",
+          "--batch FILE" in r[1] and "jsonl" in r[1] and "yaml" in r[1] and "TEXT..." in r[1], r)
+
+
+GROUPS = {g.__name__: g for g in (interrupt, quiet, verbose, doctor, lists, many)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
