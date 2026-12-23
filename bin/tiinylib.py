@@ -703,6 +703,9 @@ class Device:
         """`loaded`: whether `borrowed` came up. The device can make room for a
         model that then fails to load."""
         if not gone:
+            if restore and loaded:   # -R puts the device back: this run loaded the model
+                self.stop(borrowed)
+                note(printable("unloaded %s (this run loaded it)" % borrowed))
             return
         unit = "-C %s " % shlex.quote(self.name) if self.selected and self.name else ""
         how = "; ".join("ttt %sload %s" % (unit, shlex.quote(m)) for m in gone)

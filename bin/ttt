@@ -446,10 +446,10 @@ while [ $# -gt 0 ]; do
     --timestamps) STAMPS=1; shift;;
     --engine) ENGINE_ARG="$2"; shift 2;;
     --model) MODEL_ARG="$2"; export TTT_MODEL_FLAG=1; shift 2;;
-    --as) AS_ARG="${2:-}"; shift; [ $# -gt 0 ] && shift;;
-    --as=*) AS_ARG="${1#*=}"; shift;;
-    --via) VIA_ARG="${2:-}"; shift; [ $# -gt 0 ] && shift;;
-    --via=*) VIA_ARG="${1#*=}"; shift;;
+    --as|--via) [ -n "${2:-}" ] || { echo "ttt $cmd: $1 needs a value" >&2; exit 2; }
+      if [ "$1" = --as ]; then AS_ARG="$2"; else VIA_ARG="$2"; fi; shift 2;;
+    --as=*|--via=*) [ -n "${1#*=}" ] || { echo "ttt $cmd: ${1%%=*} needs a value" >&2; exit 2; }
+      if [ "${1%%=*}" = --as ]; then AS_ARG="${1#*=}"; else VIA_ARG="${1#*=}"; fi; shift;;
     --open) OPEN=1; shift;;
     --voice-list) LIST_ARG=voice; shift;;
     --model-list) LIST_ARG=model; shift;;
@@ -458,6 +458,14 @@ while [ $# -gt 0 ]; do
     *) ARGS+=("$1"); shift;;
   esac
 done
+
+# The flags that say how a result is shown belong to the commands that show one.
+# On another command they were once taken silently, so say it.
+case "$cmd" in
+  dialog|prompt|image) ;;
+  *) [ -z "$AS_ARG$VIA_ARG" ] || { echo "ttt $cmd: --as and --via are for ttt dialog and ttt image" >&2; exit 2; };;
+esac
+[ "$OPEN" = 0 ] || [ "$cmd" = image ] || { echo "ttt $cmd: --open is for ttt image" >&2; exit 2; }
 
 # A list flag prints the choices for this command and runs nothing: no payload,
 # no model loaded. The voices and the engines need no device.
@@ -699,6 +707,7 @@ PYEOF
         || { echo "ttt image: --out - writes the picture to stdout; it does not go with --via or --open" >&2; exit 2; }
       [ ! -t 1 ] || { echo "ttt image: --out - would write the bytes of the picture to this terminal; send them to a pipe or a file" >&2; exit 2; }
       IMG_STDOUT=1; IMG_VIA=file; OUT="$(mktemp -t ttt-image-XXXXXX.png)"
+      trap 'rm -f "$OUT"' EXIT   # until the exec below; after it, the Python removes it
     fi
     if [ -z "$IMG_VIA" ]; then   # on a terminal, show it when that costs nothing
       if [ -t 1 ] && [ -t 2 ] && command -v chafa >/dev/null 2>&1; then IMG_VIA=chafa; else IMG_VIA=file; fi
@@ -726,6 +735,9 @@ PYEOF
       tlx - <<'PYEOF'
 import os,shutil,subprocess,sys,tempfile, tiinylib as t
 prompt=os.environ["PROMPT"]; transparent=os.environ.get("TRANSPARENT")=="1"; out=os.environ["OUT"]
+if os.environ["IMG_STDOUT"]=="1":      # --out -: the file is ours, and a failed run leaves none
+    import atexit
+    atexit.register(lambda: os.path.exists(out) and os.remove(out))
 model=os.environ["MODEL"]
 # --transparent needs a keyable flat plate; add one if the prompt doesn't ask for a bg
 if transparent and "background" not in prompt.lower():
@@ -825,7 +837,6 @@ t.run("image", go)
 # The picture is on disk and the device is free again. Now show it.
 if os.environ["IMG_STDOUT"]=="1":
     with open(out,"rb") as f: sys.stdout.buffer.write(f.read())
-    os.remove(out)
 else:
     print(out, flush=True)
     show=[sys.executable, os.environ["SHOW"], "image", "--via", os.environ["IMG_VIA"]]
