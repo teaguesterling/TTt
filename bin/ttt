@@ -381,10 +381,13 @@ esac
 if [ "$cmd" = tiiny ]; then tlx "$HERE/tiinylib.py" tiiny "$@"; fi
 if [ "$cmd" = decide ]; then exec "$PY" "$HERE/tiiny-decide.py" "$@"; fi
 if [ "$cmd" = state ]; then tlx "$HERE/tiinylib.py" state "$@"; fi
-if [ "$cmd" = classify ]; then tlx "$HERE/tiiny-routes.py" classify "$@"; fi
+if [ "$cmd" = classify ]; then
+  case " $* " in *" --model-list "*) need_device; tlx "$HERE/tiinylib.py" model-list classify;; esac
+  tlx "$HERE/tiiny-routes.py" classify "$@"
+fi
 
 # collect optional flags
-PATH_ARG="$PWD"; SMART=0; TRANSPARENT=0; OUT_ARG=""; PX_ARG=""; FILE_ARG=""; ALL=0; ENGINE_ARG=""; MODEL_ARG=""; STAMPS=0; ARGS=()
+PATH_ARG="$PWD"; SMART=0; TRANSPARENT=0; OUT_ARG=""; PX_ARG=""; FILE_ARG=""; ALL=0; ENGINE_ARG=""; MODEL_ARG=""; STAMPS=0; ARGS=(); LIST_ARG=""
 ERRORS=0; N_ARG=""; POST_ARG=""; SESSION_ARG=""; VOICE_ARG=""; LANG_ARG=""; PLAY=0; SECS_ARG=""; DIALOG=0; TEXT_ARG=""; TEMPLATE_ARG=""; FULL=0; DRYRUN=0; ANSWER=0; ALLOWWHERE=0
 LIBRARIAN=0; TOPK_ARG=""; RAW=0; CHARS_ARG=""; CORPUS_ARG=""; CODE=0; PATH_SET=0; JSON=0; ALIASES=0
 while [ $# -gt 0 ]; do
@@ -433,10 +436,27 @@ while [ $# -gt 0 ]; do
     --all|--available) ALL=1; shift;;
     --timestamps) STAMPS=1; shift;;
     --engine) ENGINE_ARG="$2"; shift 2;;
-    --model) MODEL_ARG="$2"; shift 2;;
+    --model) MODEL_ARG="$2"; export TTT_MODEL_FLAG=1; shift 2;;
+    --voice-list) LIST_ARG=voice; shift;;
+    --model-list) LIST_ARG=model; shift;;
+    --engine-list) LIST_ARG=engine; shift;;
     *) ARGS+=("$1"); shift;;
   esac
 done
+
+# A list flag prints the choices for this command and runs nothing: no payload,
+# no model loaded. The voices and the engines need no device.
+if [ -n "$LIST_ARG" ]; then
+  case "$LIST_ARG:$cmd" in
+    voice:say) tlx "$HERE/tiinylib.py" voice-list;;
+    engine:ocr) printf 'tiiny\nrapidocr\n'; exit 0;;
+    model:say) _role=tts;;
+    model:image|model:embed|model:ocr|model:asr|model:music|model:rerank) _role="$cmd";;
+    *) echo "ttt $cmd: no --$LIST_ARG here" >&2; exit 2;;
+  esac
+  need_device
+  tlx "$HERE/tiinylib.py" model-list "$_role"
+fi
 
 # --smart only means something if a reasoning model is actually loaded on the
 # device. (The device holds several models at once, bounded by NPU RAM, but the
@@ -883,7 +903,7 @@ else:
     if os.environ.get("TTT_QUIET")!="1": sys.stderr.write(f"ttt ocr: {len(lines)} line(s), engine=rapidocr\n")
 PYEOF
         ;;
-      *) echo "ttt ocr: unknown engine '$ENGINE' (expected: tiiny | rapidocr)" >&2; exit 2;;
+      *) echo "ttt ocr: unknown engine '$ENGINE' (expected: tiiny | rapidocr; see --engine-list)" >&2; exit 2;;
     esac
     ;;
 
@@ -1082,7 +1102,7 @@ def speak(d):
              "language":e_["SAY_LANG"]}, timeout=180)
     except t.DeviceError as e:
         if e.status!=400: raise
-        raise t.DeviceError(f"device rejected the request — voices are F1-F5 and M1-M5: {e}",
+        raise t.DeviceError(f"device rejected the request — is the voice one of this model's? (see --voice-list): {e}",
                             e.kind, e.status) from None
 
 def go():

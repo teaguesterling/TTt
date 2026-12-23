@@ -14,7 +14,8 @@ SMART = ("--smart", "Use a reasoning model. When no chat model is loaded, it loa
 JSON = ("--json", "Machine-readable output.")
 OUT = ("--out FILE", "Where to write the result.")
 PLAY = ("--play", "Play the audio when it is ready.")
-MODEL = ("--model ID", "Use this model, not the default one.")
+MODEL = ("--model ID", "Use this model, not the default one. --model-list prints the "
+                       "models for this command that are installed, and stops.")
 STDIN = "TEXT can be an argument, - for stdin, --text TEXT, or --file FILE."
 RESTORE = ("-R, --restore", "Afterwards, unload this model and load again what the device "
                             "unloaded for it. TTT_RESTORE=1 does this every time.")
@@ -118,14 +119,16 @@ HELP = {
             "makes a model that reads images the loaded chat model; -R does not change it "
             "back.", [
         ("--engine NAME", "tiiny (the device, default) or rapidocr (this computer's CPU; "
-                          "needs rapidocr_onnxruntime)."),
+                          "needs rapidocr_onnxruntime). --engine-list prints "
+                          "the two names, and stops."),
         MODEL, OUT]),
     "embed": (["ttt embed TEXT..."],
               "Text to an embedding vector. With several texts, one JSON line each." + STAYS, [
                   ("--file FILE", "Embed each line of FILE."), MODEL, RESTORE]),
     "say": (["ttt say TEXT"], "Text to speech on the device. Reads stdin when there is no "
                               "argument." + STAYS, [
-        ("--voice NAME", "Voice (default F1)."),
+        ("--voice NAME", "Voice (default F1). --voice-list prints the voices of the "
+                         "default model, and stops."),
         ("--lang CODE", "Language (default auto)."),
         MODEL, PLAY, OUT, RESTORE]),
     "asr": (["ttt asr AUDIO"],

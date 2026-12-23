@@ -85,6 +85,9 @@ ROLES = {
     "35b": (_Q36, _Q36T),
     "small": ("Qwen/Qwen3-8B", "Qwen/Qwen3-4B-Instruct-2507"),
 }
+# The voices of Supertone/supertonic-3, the first choice for `tts`. Another TTS
+# model has its own; the device refuses a voice the loaded model does not have.
+VOICES = ("F1", "F2", "F3", "F4", "F5", "M1", "M2", "M3", "M4", "M5")
 LISTED_ROLES = ("fast", "smart", "coder", "embed", "rerank", "ocr", "image", "tts", "asr",
                 "music", "classify", "35b", "small")
 SAME_AS = {"instruct": "fast", "thinking": "smart", "voice": "tts", "speech": "asr"}
@@ -586,8 +589,11 @@ class Device:
         """Checked before anything is stopped or started: the device accepts a start
         for a model it does not have, and then never reports it loaded."""
         if model not in self.installed():
-            raise DeviceError("%s is not installed on %s; get it with:  %s"
-                              % (model, self.label, self.download_hint(model)), "not-installed")
+            # TTT_MODEL_FLAG: the model came from --model, so the command has a list.
+            raise DeviceError("%s is not installed on %s; get it with:  %s%s"
+                              % (model, self.label, self.download_hint(model),
+                                 "  (see --model-list)" if os.environ.get("TTT_MODEL_FLAG") else ""),
+                              "not-installed")
 
     def _verb(self, model, verb, timeout):
         self.api("/models/%s/%s" % (urllib.parse.quote(model, safe=""), verb), {}, timeout=timeout)
@@ -1195,6 +1201,22 @@ def _cli(argv):
         print(run(who, lambda: resolve().require_chat_model()))
     elif what == "state":
         return _state(argv[1:])
+    elif what == "voice-list":
+        print("\n".join(VOICES))
+    elif what == "model-list":
+        role = argv[1]
+
+        def show():
+            d = resolve()
+            have, up = d.installed(), d.running()
+            ids = [m for m in ROLES[role] if m in have]
+            if user_alias(role) and user_alias(role) not in ids:
+                ids.insert(0, user_alias(role))  # the user's own line for this role
+            for m in ids:
+                mark = "  loaded" if m in up else "  installed" if m in have else "  not installed"
+                print(printable(m) + (mark if sys.stdout.isatty() else ""))
+            note("any installed model id is also accepted (see: ttt models --all)")
+        run("--model-list", show)
     elif what == "resolve-model":
         who, name = argv[1], argv[2]
         # A model id or the user's own alias needs no device.

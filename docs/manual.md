@@ -1019,6 +1019,26 @@ $ ttt -C mytiiny logs -n 8
 
 *exit 0 · 2.7 s*
 
+### What can I choose?
+
+A flag that takes one of a set has a list flag beside it. A list flag prints the choices, one per line, and stops. It runs nothing and loads nothing.
+
+| Flag | List flag | Commands | Needs the device |
+|---|---|---|---|
+| `--voice` | `--voice-list` | `say` | no |
+| `--engine` | `--engine-list` | `ocr` | no |
+| `--model` | `--model-list` | `say`, `image`, `embed`, `ocr`, `asr`, `music`, `rerank`, `classify` | yes |
+
+```text
+$ ttt ocr --engine-list
+tiiny
+rapidocr
+```
+
+- `--model-list` prints the models for that command that are installed on the unit, best first. In a terminal, each line also says "loaded" or "installed". Any other installed model id is accepted too.
+- `--voice-list` prints the voices of `Supertone/supertonic-3`, the default speech model. Another speech model has its own voices; the device refuses a voice that the loaded model does not have.
+- On a command without that choice, a list flag is an error (exit 2).
+
 ### Quiet and verbose
 
 `ttt` writes three kinds of line to stderr.
