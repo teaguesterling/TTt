@@ -237,7 +237,38 @@ def state():
     b.stop()
 
 
-GROUPS = {g.__name__: g for g in (keeps, autoload, state)}
+def help_():
+    print("== help says what stays loaded ==")
+    h = Home()
+    r = h.ttt("--help", env=h.env(COLUMNS="40"))
+    check("`ttt --help` names --restore, TTT_RESTORE and state, in 40 columns",
+          r[0] == 0 and "--restore" in r[1] and "TTT_RESTORE" in r[1] and "\n  state " in r[1]
+          and max(map(len, r[1].splitlines())) <= 40, r)
+    r = h.ttt("state", "--help", env=h.env(COLUMNS="40"))
+    check("`ttt state --help` names save and load, in 40 columns",
+          r[0] == 0 and "state save" in r[1] and "state load" in r[1]
+          and max(map(len, r[1].splitlines())) <= 40, r)
+    for cmd in ("image", "music", "embed", "asr", "say", "rerank", "classify"):
+        r = h.ttt(cmd, "--help")
+        check("`ttt %s --help` documents --restore and not --keep" % cmd,
+              r[0] == 0 and "--restore" in r[1] and "--keep" not in r[1]
+              and "loads them again" not in r[1] and "loads back" not in r[1], r)
+    for cmd, role in (("ask", "fast"), ("prompt", "fast"), ("dialog", "fast"), ("judge", "fast"),
+                      ("decide", "fast"), ("duckeye", "fast"), ("code", "coder"),
+                      ("review", "coder")):
+        r = h.ttt(cmd, "--help", env=h.env(COLUMNS="200"))
+        check("`ttt %s --help` says it loads %s when no chat model is loaded" % (cmd, role),
+              r[0] == 0 and "no chat model is loaded" in r[1] and "(%s)" % role in r[1], r)
+    with open(os.path.join(td.REPO, "deploy", "ttt.config.example")) as f:
+        check("the config example offers TTT_RESTORE", "#TTT_RESTORE=1" in f.read())
+    for doc in ("docs/manual.md", "docs/utilities.md"):
+        with open(os.path.join(td.REPO, doc)) as f:
+            page = f.read()
+        check("%s: documents -R and ttt state, and no longer offers --keep" % doc,
+              "--restore" in page and "ttt state save" in page and "[--keep]" not in page, doc)
+
+
+GROUPS = {g.__name__: g for g in (keeps, autoload, state, help_)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
