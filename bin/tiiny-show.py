@@ -5,6 +5,7 @@
     tiiny-show.py html [--plain]        text on stdin -> the path of one HTML page
     tiiny-show.py tk-text --title T [--rich]   text on stdin -> a window
     tiiny-show.py tk-entry --label L    a one-line entry window -> the text on stdout
+    tiiny-show.py image --via NAME [--open OPENER] FILE     draw or open a picture
 
 Nothing here talks to the device. Every engine is optional and found at run time:
 duckeye first, then a Python module, then the text as it was written. A person
@@ -148,12 +149,41 @@ def tk_entry(title, label):
     return got[0] if got else None
 
 
+def viewer(via):
+    """The command that draws a picture for `via`, without the file; [] for none."""
+    if via == "chafa":
+        return ["chafa"]
+    if via == "jp2a":
+        return ["jp2a", "--colors"]
+    if via == "sixel":
+        return ["chafa", "-f", "sixels"] if shutil.which("chafa") else ["img2sixel"]
+    return []
+
+
+def show_image(path, via, opener=""):
+    """Draw `path` on stderr and/or open it. The picture exists: a failure here is a warning."""
+    for argv, out in ((viewer(via), sys.stderr), ([opener] if opener else [], subprocess.DEVNULL)):
+        if not argv:
+            continue
+        try:
+            code = subprocess.run(argv + [path], stdin=subprocess.DEVNULL, stdout=out,
+                                  stderr=out, timeout=60).returncode
+        except (OSError, subprocess.SubprocessError) as e:
+            code = "%s" % type(e).__name__
+        if code:
+            tiinylib.warn("ttt image: %s could not show the picture (%s); it is at %s"
+                          % (argv[0], code, path))
+
+
 def option(argv, name, default=""):
     return argv[argv.index(name) + 1] if name in argv[:-1] else default
 
 
 def main(argv):
     what = argv[0] if argv else ""
+    if what == "image":
+        show_image(argv[-1], option(argv, "--via", "file"), option(argv, "--open"))
+        return 0
     if what == "tk-entry":
         try:
             got = tk_entry("ttt", option(argv, "--label", "Ask the Tiiny device:"))

@@ -690,6 +690,30 @@ PYEOF
     IMG_PROMPT="$(payload_text 'ttt image "<prompt>" | FILE | -   [--transparent] [--px N] [--model ID] [--out FILE] [-R]')"
     ARGS=("$IMG_PROMPT")
     OUT="${OUT_ARG:-./ttt-image-$(date +%H%M%S).png}"
+    # How the picture is shown. All of this is checked before the device is asked:
+    # a load can unload your chat model, and a picture takes about 30 s.
+    [ -z "$AS_ARG" ] || { echo "ttt image: --as is for ttt dialog; a picture takes --via" >&2; exit 2; }
+    OPENER="${TTT_OPENER:-xdg-open}"; IMG_VIA="$VIA_ARG"; IMG_STDOUT=0
+    if [ "$OUT_ARG" = "-" ]; then
+      [ -z "$VIA_ARG" ] && [ "$OPEN" = 0 ] \
+        || { echo "ttt image: --out - writes the picture to stdout; it does not go with --via or --open" >&2; exit 2; }
+      [ ! -t 1 ] || { echo "ttt image: --out - would write the bytes of the picture to this terminal; send them to a pipe or a file" >&2; exit 2; }
+      IMG_STDOUT=1; IMG_VIA=file; OUT="$(mktemp -t ttt-image-XXXXXX.png)"
+    fi
+    if [ -z "$IMG_VIA" ]; then   # on a terminal, show it when that costs nothing
+      if [ -t 1 ] && [ -t 2 ] && command -v chafa >/dev/null 2>&1; then IMG_VIA=chafa; else IMG_VIA=file; fi
+    fi
+    case "$IMG_VIA" in
+      file) ;;
+      chafa|jp2a) command -v "$IMG_VIA" >/dev/null 2>&1 || missing "$IMG_VIA for --via $IMG_VIA" "install it, or use another --via";;
+      sixel) command -v chafa >/dev/null 2>&1 || command -v img2sixel >/dev/null 2>&1 \
+               || missing "chafa or img2sixel for --via sixel" "install one, or use another --via";;
+      open) OPEN=1; IMG_VIA=file;;
+      *) echo "ttt image: --via takes chafa, jp2a, sixel, open or file, not '$IMG_VIA'" >&2; exit 2;;
+    esac
+    if [ "$OPEN" = 1 ]; then
+      command -v "$OPENER" >/dev/null 2>&1 || missing "$OPENER for --open" "install it, or name another opener in TTT_OPENER"
+    fi
     if [ "$TRANSPARENT" = 1 ] || [ -n "$PX_ARG" ]; then
       "$PY" -c 'import PIL' 2>/dev/null \
         || missing "Pillow for --transparent/--px" "install it: $PY -m pip install pillow"
@@ -698,6 +722,7 @@ PYEOF
     # Checked before loading: the load may unload your chat model.
     command -v tiiny >/dev/null || missing "the vendor tiiny CLI" "it renders the picture; put it on PATH"
     PROMPT="${ARGS[0]}" TRANSPARENT="$TRANSPARENT" PX="$PX_ARG" OUT="$OUT" MODEL="$IMG_MODEL" \
+      IMG_VIA="$IMG_VIA" IMG_OPEN="$OPEN" IMG_STDOUT="$IMG_STDOUT" OPENER="$OPENER" SHOW="$HERE/tiiny-show.py" \
       tlx - <<'PYEOF'
 import os,shutil,subprocess,sys,tempfile, tiinylib as t
 prompt=os.environ["PROMPT"]; transparent=os.environ.get("TRANSPARENT")=="1"; out=os.environ["OUT"]
@@ -797,7 +822,15 @@ def go():
                                 else "exited 0 but wrote no picture"), "reply")
 
 t.run("image", go)
-print(out)
+# The picture is on disk and the device is free again. Now show it.
+if os.environ["IMG_STDOUT"]=="1":
+    with open(out,"rb") as f: sys.stdout.buffer.write(f.read())
+    os.remove(out)
+else:
+    print(out, flush=True)
+    show=[sys.executable, os.environ["SHOW"], "image", "--via", os.environ["IMG_VIA"]]
+    if os.environ["IMG_OPEN"]=="1": show+=["--open", os.environ["OPENER"]]
+    subprocess.run(show+[out], stdin=subprocess.DEVNULL)
 PYEOF
     ;;
 
