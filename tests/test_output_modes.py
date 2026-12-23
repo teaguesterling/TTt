@@ -10,6 +10,7 @@ import json
 import os
 import pty
 import select
+import signal
 import stat
 import subprocess
 import sys
@@ -18,7 +19,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # `python3 -I` drops the script's directory
 import test_device as td  # noqa: E402
-from fakedevice import CHAT, FakeDevice  # noqa: E402
+from fakedevice import CHAT, EMB, FakeDevice  # noqa: E402
 from test_device import Home, check  # noqa: E402
 from test_phase2b import QIMG, png, vendor_painter  # noqa: E402
 
@@ -134,7 +135,7 @@ def html():
     check("with duckeye: its HTML is the body",
           "engine=duckeye" in r[2] and "<h1>T</h1>" in page and "<p>after</p>" in page, (r, page[-300:]))
     check("…and a script or an on-event attribute in it does not reach the page",
-          "script" not in page.lower() and "onclick" not in page.lower() and "evil()" not in page,
+          page and "script" not in page.lower() and "onclick" not in page.lower() and "evil()" not in page,
           page[-300:])
     h = Home()
     stub(h, "duckeye", "sys.exit(1)")
@@ -476,7 +477,7 @@ def hostile():
         check("the page body has no %s" % what, page and not any(b in body for b in bad),
               [b for b in bad if b in body])
     check("the text of a broken tag is shown as text", "ipt&gt;alert(6)" in body, body[-500:])
-    check("no address of the other host is left anywhere in the body", "evil.invalid" not in body,
+    check("no address of the other host is left anywhere in the body", page and "evil.invalid" not in body,
           body[-400:])
     check("what a document needs stays: headings, emphasis, code, lists, tables, a web link",
           all(k in body for k in ("<h2", "<strong>this</strong>", "<code", "<li>item</li>",
@@ -597,12 +598,21 @@ def fake_tk(h):
     return os.path.dirname(d), log
 
 
+def no_tk(h, how="raise ImportError('no tkinter here')"):
+    """A `tkinter` on PYTHONPATH that is absent (the default) or breaks as `how` says."""
+    d = os.path.join(h.root, "tk-%d" % len(how), "tkinter")
+    os.makedirs(d)
+    open(os.path.join(d, "__init__.py"), "w").write(how + "\n")
+    return os.path.dirname(d)
+
+
 def chain():
     print("== with no --via, the dialog takes the first place that works: zenity, tkinter, terminal ==")
     h = Home()
     dev, env = unit(h)
     env["PATH"] = without(h, "zenity")
     tkpath, tklog = fake_tk(h)
+    env["PYTHONPATH"] = no_tk(h) + os.pathsep + env["PYTHONPATH"]
     r = h.ttt("dialog", "hi", env=env)
     check("a display, no zenity, no tkinter: the terminal, exit 0, one notice",
           r[0] == 0 and r[1] == MD and "using text" in r[2], r)
@@ -720,8 +730,8 @@ def lead():
                            capture_output=True)
         if flags:
             check("image --out -, %s: the picture still reaches stdout, and no file is left" % name,
-                  p.stdout == png(64, 64) and os.listdir(tmp) == [] and p.returncode == 1
-                  and b"Traceback" not in p.stderr, (p.returncode, len(p.stdout), os.listdir(tmp), p.stderr[-300:]))
+                  p.stdout == png(64, 64) and os.listdir(tmp) == [] and p.returncode == 0
+                  and b"ttt -C unit-a unload " in p.stderr and b"Traceback" not in p.stderr, (p.returncode, len(p.stdout), os.listdir(tmp), p.stderr[-300:]))
             check("…and the message names no file that is gone", b"ttt-image-" not in p.stderr, p.stderr[-300:])
         dev.stop()
 
@@ -742,7 +752,105 @@ def lead():
     check("ttt top --as x: the vendor CLI still gets both words", {"--as", "x"} <= set(h.vendor_argv()), (r, h.vendor_argv()))
 
 
-GROUPS = {g.__name__: g for g in (layout, html, hostile, dialog, image, words, survive, chain, minors, lead)}
+def lead2():
+    print("== the minors from the lead review of PR 31 ==")
+    h = Home()
+    dev = FakeDevice(running=[], errors={"/stop": ""}).start()
+    r = h.ttt("-R", "embed", "hi", env=h.legacy(dev))
+    check("-R and the unload fails after a good job: exit 0, the result, and the command to unload",
+          r[0] == 0 and r[1].strip() and "ttt unload " + EMB in r[2] and "Traceback" not in r[2],
+          (r[0], r[1][:40], r[2][-300:]))
+    dev.stop()
+
+    h = Home()
+    opened = stub(h, "xdg-open", "pass")
+    dev, env = unit(h)
+    run = os.path.join(h.root, "run")
+    os.makedirs(run)
+    open(os.path.join(run, "ttt"), "w").write("in the way")
+    env = dict(env, XDG_RUNTIME_DIR=run, TMPDIR=h.root)
+    r = h.ttt("dialog", "hi", "--via", "browser", env=env)
+    c = calls(opened, wait=3)
+    check("the page's folder cannot be made: another folder is used, and the page opens",
+          r[0] == 0 and r[1] == MD and "Traceback" not in r[2] and len(c) == 1
+          and os.path.isfile(c[0]["argv"][0]), (r, c))
+    forget(opened)
+    stub(h, "duckeye", "sys.stdout.buffer.write(b'\\xff\\xfe<p>x</p>')")
+    r = h.ttt("dialog", "hi", "--via", "browser", "--as", "rich", env=dict(env, XDG_RUNTIME_DIR=h.root))
+    c = calls(opened, wait=3)
+    check("duckeye prints bytes that are not text: no traceback, and a page still opens",
+          r[0] == 0 and "Traceback" not in r[2] and len(c) == 1 and os.path.isfile(c[0]["argv"][0]), (r, c))
+    dev.stop()
+
+    h = Home()
+    dev, env = unit(h)
+    env["PATH"] = without(h, "zenity")
+    broken = no_tk(h, "class TclError(Exception): pass\ndef Tk(*a, **k): raise TclError('no display')")
+    env["PYTHONPATH"] = broken + os.pathsep + env["PYTHONPATH"]
+    r = h.ttt("dialog", "hi", env=env)
+    check("no --via, and tkinter is installed but cannot open a window: the terminal, exit 0",
+          r[0] == 0 and r[1] == MD and "using text" in r[2] and "tkinter could not" not in r[2], r)
+    r = h.ttt("dialog", "hi", "--via", "tk", env=env)
+    check("--via tk with a tkinter that cannot open a window: exit 3", r[0] == 3 and "tk" in r[2], r)
+    dev.stop()
+
+    h = Home()
+    dev, env, logs, out = painter(h)
+    p = subprocess.run([td.TTT, "-C", "unit-a", "image", "x", "--out", "-x.png", "--via", "chafa", "--open"],
+                       env=env, cwd=h.root, capture_output=True, text=True)
+    seen = [c["argv"][-1] for n in ("chafa", "xdg-open") for c in calls(logs[n], wait=3)]
+    check("--out -x.png: the viewer and the opener get a name that is no option",
+          p.returncode == 0 and len(seen) == 2 and not any(a.startswith("-") for a in seen), (p, seen))
+    dev.stop()
+
+    h = Home()
+    run = os.path.join(h.root, "run")
+    os.makedirs(os.path.join(run, "ttt"))
+    old = os.path.join(run, "ttt", "answer-old.html")
+    keep = os.path.join(run, "ttt", "notes.txt")
+    for path in (old, keep):
+        open(path, "w").write("x")
+        os.utime(path, (time.time() - 3 * 86400,) * 2)
+    r = show(h, bare(h, XDG_RUNTIME_DIR=run), "html")
+    check("a page from days ago is removed when a new one is made; other files stay",
+          r[0] == 0 and os.path.isfile(r[1].strip()) and not os.path.exists(old) and os.path.exists(keep),
+          (r, os.listdir(os.path.join(run, "ttt"))))
+    tmp = os.path.join(h.root, "tmp")
+    os.makedirs(tmp)
+    env = {k: v for k, v in bare(h, TMPDIR=tmp).items() if k != "XDG_RUNTIME_DIR"}
+    pages = [show(h, env, "html")[1].strip() for _ in (1, 2)]
+    check("with no XDG_RUNTIME_DIR: one folder for every page, only its owner can read it",
+          all(pages) and os.path.dirname(pages[0]) == os.path.dirname(pages[1]) and len(os.listdir(tmp)) == 1
+          and stat.S_IMODE(os.stat(os.path.dirname(pages[0])).st_mode) == 0o700, (pages, os.listdir(tmp)))
+
+    h = Home()
+    dev, env, logs, out = painter(h)
+    vendor = os.path.join(h.bin, "tiiny")
+    text = open(vendor).read()
+    open(vendor, "w").write(text.replace("cp ", "sleep 8; cp ", 1))
+    tmp = os.path.join(h.root, "tmp")
+    os.makedirs(tmp)
+    p = subprocess.Popen([td.TTT, "-C", "unit-a", "image", "x", "--out", "-"], env=dict(env, TMPDIR=tmp),
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    until = time.time() + 10
+    while not os.path.exists(h.tiiny_log) and time.time() < until:
+        time.sleep(0.1)
+    def ours():
+        return [f for f in os.listdir(tmp) if f.startswith("ttt-image")]
+
+    made = ours()
+    os.killpg(p.pid, signal.SIGTERM)
+    p.communicate(timeout=20)
+    check("image --out - stopped by SIGTERM during the render: its file is removed",
+          made and ours() == [] and p.returncode != 0, (made, ours(), p.returncode))
+    dev.stop()
+
+    h = Home()
+    got = h.ttt("__complete", "prompt", "--dialog", "--via", "", env=h.env())[1].split("\n")[:-1]
+    check("Tab after prompt --dialog --via: the four places", got == ["zenity", "terminal", "browser", "tk"], got)
+
+
+GROUPS = {g.__name__: g for g in (layout, html, hostile, dialog, image, words, survive, chain, minors, lead, lead2)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:

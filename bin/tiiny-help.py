@@ -47,7 +47,9 @@ HELP = {
     "prompt": (["ttt prompt [TEXT]"],
                "Text in, text out, for pipes. Reads stdin when there is no argument." + FAST, [
                    ("--template FILE", "Put the text where FILE says {{input}}."),
-                   ("--dialog", "Ask and answer as ttt dialog does, with its --as and --via.")]),
+                   ("--dialog", "Ask and answer as ttt dialog does, with its --as and --via."),
+                   ("--as plain|rich", "With --dialog: see ttt dialog."),
+                   ("--via zenity|terminal|browser|tk", "With --dialog: see ttt dialog.")]),
     "dialog": (["ttt dialog [TEXT]"],
                "Like prompt, for a person: it asks when you give no text, and it shows the "
                "answer. Stdout still gets the answer as the model wrote it, so a dialog "

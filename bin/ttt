@@ -795,8 +795,9 @@ PYEOF
 import os,shutil,subprocess,sys,tempfile, tiinylib as t
 prompt=os.environ["PROMPT"]; transparent=os.environ.get("TRANSPARENT")=="1"; out=os.environ["OUT"]
 if os.environ["IMG_STDOUT"]=="1":      # --out -: the file is ours, and a failed run leaves none
-    import atexit
+    import atexit, signal
     atexit.register(lambda: os.path.exists(out) and os.remove(out))
+    signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))   # so that atexit runs
 model=os.environ["MODEL"]
 # --transparent needs a keyable flat plate; add one if the prompt doesn't ask for a bg
 if transparent and "background" not in prompt.lower():
@@ -1552,13 +1553,15 @@ PYEOF
       OPENER="${TTT_OPENER:-xdg-open}"
       case "$VIA_ARG" in
         "") if [ -n "$_display" ] && command -v zenity >/dev/null 2>&1; then VIA=zenity
-            elif [ -n "$_display" ] && "$PY" -c 'import tkinter' 2>/dev/null; then VIA=tk
+            elif [ -n "$_display" ] && "$PY" -c 'import tkinter; tkinter.Tk().destroy()' >/dev/null 2>&1; then VIA=tk
             else VIA=terminal; note "ttt $cmd: no zenity or no display — using text instead"; fi;;
         zenity) command -v zenity >/dev/null 2>&1 || missing "zenity for --via zenity" "install it, or use --via terminal"
                 [ -n "$_display" ] || missing "a display for --via zenity" "there is none here; use --via terminal"
                 VIA=zenity;;
         tk) "$PY" -c 'import tkinter' 2>/dev/null \
               || missing "tkinter for --via tk" "install the python3-tk package, or use another --via"
+            [ -z "$_display" ] || "$PY" -c 'import tkinter; tkinter.Tk().destroy()' >/dev/null 2>&1 \
+              || missing "a tkinter that can open a window for --via tk" "this display refused it; use another --via"
             [ -n "$_display" ] || missing "a display for --via tk" "there is none here; use --via terminal"
             VIA=tk;;
         browser) command -v "$OPENER" >/dev/null 2>&1 \
@@ -1620,8 +1623,10 @@ PYEOF
       zenity:rich) { show layout || printf '%s\n' "$ANSWER"; } | zenity --text-info --title="ttt — $PMODEL" --width=760 --height=520 --font=monospace 2>/dev/null || true;;
       tk:plain) show tk-text --title "ttt — $PMODEL" || true;;
       tk:rich) show tk-text --title "ttt — $PMODEL" --rich || true;;
-      browser:plain) "$PY" "$HERE/tiiny-show.py" open "$OPENER" "$(show html --plain)" || true;;
-      browser:rich) "$PY" "$HERE/tiiny-show.py" open "$OPENER" "$(show html)" || true;;
+      browser:*)
+        if [ "$SHOW_AS" = plain ]; then PAGE="$(show html --plain)" || PAGE=""; else PAGE="$(show html)" || PAGE=""; fi
+        if [ -n "$PAGE" ]; then "$PY" "$HERE/tiiny-show.py" open "$OPENER" "$PAGE" || true
+        else echo "ttt $cmd: could not make the page; the answer is above" >&2; fi;;
     esac
     ;;
 
