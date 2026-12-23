@@ -103,11 +103,11 @@ def turns():
               r[0] == 0 and "waiting for another request" in r[2]
               and "no chat model" not in r[2], r)
         dev.stop()
-    dev = FakeDevice(running=[]).start()
+    dev = FakeDevice(running=[], installed=[TTS]).start()  # and none to load
     began = time.time()
     r = h.ttt("ask", "hi", env=h.legacy(dev))
-    check("with nobody ahead, no chat model is still an error at once",
-          r[0] == 1 and "no chat model loaded" in r[2] and time.time() - began < 5, r)
+    check("with nobody ahead, no chat model and none to load is still an error at once",
+          r[0] == 1 and "no fast model on" in r[2] and time.time() - began < 5, r)
     dev.stop()
 
 
@@ -118,14 +118,14 @@ JOBS = (("embed", EMB, ["embed", "x"], "[0.5, 0.25]"),
 
 
 def gives_back():
-    print("== embed, asr, say, rerank: what the device unloaded is loaded again ==")
+    print("== embed, asr, say, rerank: with -R, what the device unloaded is loaded again ==")
     for name, model, argv, _ in JOBS:
         h = Home()
         h.write("a.wav", "x")
         # The job's model needs more than what is free, so the chat model goes.
         dev = FakeDevice(running=[CHAT, IMG], installed=[CHAT, IMG, model],
                          npu={CHAT: 49, IMG: 32, model: 24}).start()
-        r = h.ttt(*argv, env=h.legacy(dev))
+        r = h.ttt(*argv, "-R", env=h.legacy(dev))
         check("%s: works, and the chat model is back" % name,
               r[0] == 0 and sorted(dev.running) == sorted([CHAT, IMG]), (r, dev.running))
         r = h.ttt("ask", "hi", env=h.legacy(dev))
@@ -147,14 +147,14 @@ def keeps_the_result():
         h.write("a.wav", "x")
         dev = FakeDevice(running=[CHAT], installed=[CHAT, model], refuse=(CHAT,),
                          npu={CHAT: 90, model: 24}).start()
-        r = h.ttt(*argv, env=h.legacy(dev))
+        r = h.ttt(*argv, "-R", env=h.legacy(dev))
         saved = os.path.exists(os.path.join(h.root, "out.wav"))
         check("%s: the result is there, exit 1, and it names the command to run" % name,
               r[0] == 1 and "ttt load" in r[2] and CHAT in r[2] and "Traceback" not in r[2]
               and (saved if out is None else out in r[1]), r)
         if name == "say":
             dev.running = [CHAT]
-            r = h.ttt("say", "x", env=h.legacy(dev))
+            r = h.ttt("say", "x", "-R", env=h.legacy(dev))
             check("say: without --out, the error says where the audio is",
                   r[0] == 1 and "the audio was written to " in r[2], r)
         dev.stop()

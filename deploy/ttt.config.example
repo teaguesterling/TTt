@@ -6,6 +6,20 @@
 # the value are stripped. A key already set in the environment is left untouched
 # (so an exported env var or a CLI flag always wins over the file).
 
+# --- which models stay loaded -------------------------------------------------
+# A model that a command loads stays loaded. If the device unloaded other models
+# to fit it, ttt names them. Set this to unload the new model and load the others
+# again after every command instead (the same as -R on each one). It is slower.
+# --keep on one command overrides it for that run.
+#TTT_RESTORE=1
+
+# --- quiet and verbose --------------------------------------------------------
+# TTT_QUIET=1 hides progress lines and confirmations (the same as -q). Errors and
+# warnings still print. TTT_VERBOSE=1 shows the unit, the model and each request
+# (the same as -v). For one run against a line here: TTT_QUIET=0 ttt …
+#TTT_QUIET=1
+#TTT_VERBOSE=1
+
 # --- ocr: image -> text -------------------------------------------------------
 # engine: 'tiiny'  = a vision model ON THE DEVICE (default; more accurate, but it
 #                    is a chat model, so it evicts the resident chat model);

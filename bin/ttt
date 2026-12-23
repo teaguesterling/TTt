@@ -9,22 +9,6 @@
 set -euo pipefail
 # ttt is often installed as a symlink; its helpers sit beside the real file.
 HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
-# Global flags, accepted before or after the subcommand. Everything after a
-# `tiiny` subcommand belongs to the vendor CLI and is left untouched.
-_args=()
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --config|-C|--device)
-      [ -n "${2:-}" ] || { echo "ttt: $1 needs a value" >&2; exit 2; }
-      if [ "$1" = --device ]; then export TTT_DEVICE="$2"; else export TTT_SELECT_CONFIG="$2"; fi
-      shift 2;;
-    --config=*) export TTT_SELECT_CONFIG="${1#*=}"; shift;;
-    --device=*) export TTT_DEVICE="${1#*=}"; shift;;
-    tiiny) if [ ${#_args[@]} -eq 0 ]; then _args=("$@"); break; fi; _args+=("$1"); shift;;
-    *) _args+=("$1"); shift;;
-  esac
-done
-set -- ${_args[@]+"${_args[@]}"}
 # Interpreter: prefer a venv beside the script (the workstation's layout, where
 # lackpy and squackit live), else fall back to system python3. The device commands only need
 # python3 for JSON; `ttt do` / `ttt ask` additionally need lackpy/squackit and
@@ -38,6 +22,47 @@ else
 fi
 # Nothing runs from the directory you are in, and an old python3 is refused.
 . "$HERE/pysafe.sh" "$PY" || exit 3
+# Completion leaves first: the words of a half-typed command line are not flags
+# for this run, and a Tab press must not wait on a device or the vendor CLI.
+case "${1:-}" in
+  __complete) exec "$PY" "$HERE/tiiny-help.py" --complete "${@:2}";;
+  completion) exec "$PY" "$HERE/tiiny-help.py" --completion "${@:2}";;
+esac
+# Global flags, accepted before or after the subcommand. Everything after a
+# `tiiny` subcommand belongs to the vendor CLI and is left untouched.
+_args=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --config|-C|--device)
+      [ -n "${2:-}" ] || { echo "ttt: $1 needs a value" >&2; exit 2; }
+      if [ "$1" = --device ]; then export TTT_DEVICE="$2"; else export TTT_SELECT_CONFIG="$2"; fi
+      _picked="$1"; [ "$1" = --config ] && _picked=-C
+      shift 2;;
+    -R|--restore) export TTT_RESTORE=1; shift;;
+    --keep) export TTT_RESTORE=0; shift;;   # for one run, against TTT_RESTORE=1
+    # status, top and models hand their extra arguments to the vendor CLI, which
+    # has a --verbose of its own: after one of those names, these two are not ours.
+    -q|--quiet|-v|--verbose)
+      case "${_args[0]:-}" in
+        status|top|models) _args+=("$1");;
+        *) case "$1" in -q|--quiet) export TTT_QUIET=1;; *) export TTT_VERBOSE=1;; esac;;
+      esac
+      shift;;
+    # The rest is the command's, whatever it looks like. The mark stays in, so the
+    # command's own parser also stops there; before the command it has no work left.
+    --) [ ${#_args[@]} -eq 0 ] && shift; _args+=("$@"); break;;
+    --config=*) export TTT_SELECT_CONFIG="${1#*=}"; _picked=-C; shift;;
+    --device=*) export TTT_DEVICE="${1#*=}"; _picked=--device; shift;;
+    tiiny) if [ ${#_args[@]} -eq 0 ]; then _args=("$@"); break; fi; _args+=("$1"); shift;;
+    *) _args+=("$1"); shift;;
+  esac
+done
+set -- ${_args[@]+"${_args[@]}"}
+# How the unit was picked, for `ttt doctor`. A flag wins; a ttt that ttt started
+# keeps what its parent said.
+if [ -n "${_picked:-}" ]; then export TTT_PICKED_BY="$_picked"
+elif [ -z "${TTT_PICKED_BY:-}" ] && [ -n "${TTT_DEVICE:-}" ]; then export TTT_PICKED_BY=TTT_DEVICE
+fi
 # Optional config: ~/.config/ttt/config — plain KEY=VALUE lines (no shell exec),
 # defining per-operation defaults like TTT_OCR_ENGINE / TTT_OCR_MODEL. A value
 # already present in the environment WINS (so an exported env var or a --flag
@@ -54,6 +79,17 @@ if [ -f "$TTT_CONFIG" ]; then
     export "$_k=$_v"
   done < "$TTT_CONFIG"
 fi
+# -q hides notices: progress and confirmations of a command that still succeeds.
+# Errors, warnings and usage always print. -v adds the unit, the model and each
+# request on stderr (tiinylib.trace). Both may come from the config file.
+for _k in TTT_QUIET TTT_VERBOSE; do
+  case "$(printf %s "${!_k:-}" | tr '[:upper:]' '[:lower:]')" in
+    1|true|yes|on) export "$_k=1";;
+    ''|0|false|no|off) export "$_k=0";;
+    *) echo "ttt: $_k must be 1 or 0, not '${!_k}'" >&2; exit 2;;
+  esac
+done
+note() { [ "$TTT_QUIET" = 1 ] || printf '%s\n' "$*" >&2; }
 LACKPY="$HERE/.venv/bin/lackpy"
 [ -x "$LACKPY" ] || LACKPY="$(command -v lackpy 2>/dev/null || echo "$LACKPY")"
 WOOLLAMA="http://127.0.0.1:47600/v1/chat/completions"
@@ -279,6 +315,7 @@ Device
   fits NAME     would a model fit?
   load NAME     load a model
   unload NAME   unload a model
+  state         save or load the set
   unlock        unlock after a reboot
   disk          space the models take
   usage         tokens, last 7 days
@@ -287,6 +324,7 @@ Device
   logs          the device's log
   api PATH      raw API call
   tiiny ARGS    run the vendor CLI
+  completion    Tab completion, bash
 
 Options
   -C, --config NAME|FILE
@@ -295,12 +333,23 @@ Options
       the same, by name
   --smart
       use a reasoning model
+  -R, --restore
+      put back the models that
+      the device unloaded
+  -q, --quiet
+      hide progress lines
+  -v, --verbose
+      show each request
 
 Environment
   TTT_DEVICE
       the device to use (-C wins)
   TIINY_AUTH_KEY
       key, instead of asking tiiny
+  TTT_RESTORE=1
+      -R on every command
+  TTT_QUIET=1
+      -q on every command
   TTT_VIA_WOOLLAMA=1
       code/review/judge via woollama
 
@@ -325,13 +374,29 @@ else
   for a in "$@"; do case "$a" in -h|--help) help_for "$cmd";; esac; done
 fi
 
+# With no chat model loaded, a chat command loads the one its role means
+# (tiinylib.require_chat_model). --smart, parsed below, makes it `smart`.
+# The role is ttt's to set: a value from the environment or the config file is
+# dropped. With TTT_VIA_WOOLLAMA=1, code, review, judge and decide go to the
+# router, which loads its own models; every other command still asks the device.
+unset TTT_CHAT_ROLE
+case "$cmd" in
+  code|review) [ "${TTT_VIA_WOOLLAMA:-}" = 1 ] || export TTT_CHAT_ROLE=coder;;
+  judge|decide) [ "${TTT_VIA_WOOLLAMA:-}" = 1 ] || export TTT_CHAT_ROLE=fast;;
+  ask|prompt|dialog|duckeye|rerank) export TTT_CHAT_ROLE=fast;;
+esac
+
 # These take their own flags, so they leave before ttt's flag parser.
 if [ "$cmd" = tiiny ]; then tlx "$HERE/tiinylib.py" tiiny "$@"; fi
 if [ "$cmd" = decide ]; then exec "$PY" "$HERE/tiiny-decide.py" "$@"; fi
-if [ "$cmd" = classify ]; then tlx "$HERE/tiiny-routes.py" classify "$@"; fi
+if [ "$cmd" = state ]; then tlx "$HERE/tiinylib.py" state "$@"; fi
+if [ "$cmd" = classify ]; then
+  case " $* " in *" --model-list "*) need_device; tlx "$HERE/tiinylib.py" model-list classify;; esac
+  tlx "$HERE/tiiny-routes.py" classify "$@"
+fi
 
 # collect optional flags
-PATH_ARG="$PWD"; SMART=0; TRANSPARENT=0; OUT_ARG=""; PX_ARG=""; FILE_ARG=""; ALL=0; ENGINE_ARG=""; MODEL_ARG=""; STAMPS=0; KEEP=0; ARGS=()
+PATH_ARG="$PWD"; SMART=0; TRANSPARENT=0; OUT_ARG=""; PX_ARG=""; FILE_ARG=""; ALL=0; ENGINE_ARG=""; MODEL_ARG=""; STAMPS=0; ARGS=(); LIST_ARG=""
 ERRORS=0; N_ARG=""; POST_ARG=""; SESSION_ARG=""; VOICE_ARG=""; LANG_ARG=""; PLAY=0; SECS_ARG=""; DIALOG=0; TEXT_ARG=""; TEMPLATE_ARG=""; FULL=0; DRYRUN=0; ANSWER=0; ALLOWWHERE=0
 LIBRARIAN=0; TOPK_ARG=""; RAW=0; CHARS_ARG=""; CORPUS_ARG=""; CODE=0; PATH_SET=0; JSON=0; ALIASES=0
 while [ $# -gt 0 ]; do
@@ -374,17 +439,34 @@ while [ $# -gt 0 ]; do
     --code=*) CODE=1; PATH_ARG="${1#*=}"; PATH_SET=1; shift;;
     --smart) SMART=1; shift;;
     --transparent) TRANSPARENT=1; shift;;
-    --keep) KEEP=1; shift;;
     --out) OUT_ARG="$2"; shift 2;;
     --px) PX_ARG="$2"; shift 2;;
     --file) FILE_ARG="$2"; shift 2;;
     --all|--available) ALL=1; shift;;
     --timestamps) STAMPS=1; shift;;
     --engine) ENGINE_ARG="$2"; shift 2;;
-    --model) MODEL_ARG="$2"; shift 2;;
+    --model) MODEL_ARG="$2"; export TTT_MODEL_FLAG=1; shift 2;;
+    --voice-list) LIST_ARG=voice; shift;;
+    --model-list) LIST_ARG=model; shift;;
+    --engine-list) LIST_ARG=engine; shift;;
+    --) shift; ARGS+=("$@"); break;;      # the rest is text, also a word like --play
     *) ARGS+=("$1"); shift;;
   esac
 done
+
+# A list flag prints the choices for this command and runs nothing: no payload,
+# no model loaded. The voices and the engines need no device.
+if [ -n "$LIST_ARG" ]; then
+  case "$LIST_ARG:$cmd" in
+    voice:say) tlx "$HERE/tiinylib.py" voice-list;;
+    engine:ocr) printf 'tiiny\nrapidocr\n'; exit 0;;
+    model:say) _role=tts;;
+    model:image|model:embed|model:ocr|model:asr|model:music|model:rerank) _role="$cmd";;
+    *) echo "ttt $cmd: no --$LIST_ARG here" >&2; exit 2;;
+  esac
+  need_device
+  tlx "$HERE/tiinylib.py" model-list "$_role"
+fi
 
 # --smart only means something if a reasoning model is actually loaded on the
 # device. (The device holds several models at once, bounded by NPU RAM, but the
@@ -397,10 +479,12 @@ case "$cmd" in
     need_device;;
 esac
 
+if [ "$SMART" = 1 ] && [ -n "${TTT_CHAT_ROLE:-}" ]; then export TTT_CHAT_ROLE=smart; fi
 if [ "$SMART" = 1 ] && [ -n "$KEY" ]; then
   case "$cmd" in
     ask|code|review)
-      LM="$(require_model "$cmd" 2>/dev/null)" || LM=""
+      # Not silenced: this can load a model, and that takes minutes.
+      LM="$(require_model "$cmd")" || exit 1
       if [ -n "$LM" ] && ! is_thinking "$LM"; then
         echo "note: --smart wants reasoning, but the device has '$LM' loaded (Instruct)." >&2
         echo "      run 'ttt load smart' first for real reasoning; proceeding on the loaded model." >&2
@@ -433,8 +517,10 @@ case "$cmd" in
       if [ -n "$CHARS_ARG" ]; then LARGS+=(--chars "$CHARS_ARG"); fi
       if [ -n "$CORPUS_ARG" ]; then LARGS+=(--corpus "$CORPUS_ARG"); fi
       if [ "$RAW" = 1 ]; then LARGS+=(--raw); fi
-      LM="$(require_model "ask --librarian")" || exit 1
-      TIINY_ROUTE="$LM" TIINY_IP="$IP" TIINY_AUTH_KEY="$KEY" TTT_KEY_SOURCE="$TL_KEY_SOURCE" \
+      # No chat model is picked here. The librarian first borrows the embedder,
+      # and on a full unit that unloads the chat model: it asks for one after
+      # that step, and --raw asks for none. TIINY_ROUTE, when set, names it.
+      TIINY_ROUTE="${TIINY_ROUTE:-}" TIINY_IP="$IP" TIINY_AUTH_KEY="$KEY" TTT_KEY_SOURCE="$TL_KEY_SOURCE" \
         exec "$LPY" "$HERE/tiiny-librarian.py" "$ASK_Q" "${LARGS[@]}"
     fi
     # --code, or an explicit --path (which in `ask` only ever meant code), drives
@@ -481,7 +567,7 @@ raw=sys.argv[1]; rc=int(os.environ["RC"]); err=os.environ["ERR"].strip()
 try:
     d=json.loads(raw); ok=bool(d.get("success")) and rc==0
     print(("✓ " if ok else "✗ ")+json.dumps(d.get("output")))
-    if d.get("note"): print("ttt do: "+d["note"], file=sys.stderr)
+    if d.get("note") and os.environ.get("TTT_QUIET")!="1": print("ttt do: "+d["note"], file=sys.stderr)
     why=d.get("error") or err
 except Exception:
     ok=rc==0; why=err
@@ -521,7 +607,7 @@ PYEOF
     # small files, degrades on large ones. Fast is the reliable default.
     [ "$SMART" = 1 ] && { ROUTE="${TTT_WOOLLAMA_ROUTE:-tiiny-chat}/default"; MAXTOK=8192; }
     [ "${TTT_VIA_WOOLLAMA:-}" = 1 ] || ROUTE=""    # direct to the device
-    echo "reviewing $(basename "$F")… (streaming live; --smart can take a few min)" >&2
+    note "reviewing $(basename "$F")… (streaming live; --smart can take a few min)"
     FILE="$F" ROUTE="$ROUTE" MAXTOK="$MAXTOK" SMART="$SMART" tlx - <<'PYEOF'
 import os, tiinylib as t
 path=os.environ["FILE"]
@@ -596,7 +682,7 @@ PYEOF
     ;;
 
   image)
-    IMG_PROMPT="$(payload_text 'ttt image "<prompt>" | FILE | -   [--transparent] [--px N] [--model ID] [--out FILE] [--keep]')"
+    IMG_PROMPT="$(payload_text 'ttt image "<prompt>" | FILE | -   [--transparent] [--px N] [--model ID] [--out FILE] [-R]')"
     ARGS=("$IMG_PROMPT")
     OUT="${OUT_ARG:-./ttt-image-$(date +%H%M%S).png}"
     if [ "$TRANSPARENT" = 1 ] || [ -n "$PX_ARG" ]; then
@@ -606,7 +692,7 @@ PYEOF
     IMG_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_IMAGE_MODEL:-image}}")" || exit 1
     # Checked before loading: the load may unload your chat model.
     command -v tiiny >/dev/null || missing "the vendor tiiny CLI" "it renders the picture; put it on PATH"
-    PROMPT="${ARGS[0]}" TRANSPARENT="$TRANSPARENT" PX="$PX_ARG" OUT="$OUT" MODEL="$IMG_MODEL" KEEP="$KEEP" \
+    PROMPT="${ARGS[0]}" TRANSPARENT="$TRANSPARENT" PX="$PX_ARG" OUT="$OUT" MODEL="$IMG_MODEL" \
       tlx - <<'PYEOF'
 import os,shutil,subprocess,sys,tempfile, tiinylib as t
 prompt=os.environ["PROMPT"]; transparent=os.environ.get("TRANSPARENT")=="1"; out=os.environ["OUT"]
@@ -616,7 +702,7 @@ if transparent and "background" not in prompt.lower():
     prompt=prompt+", flat solid green screen background, no shadow"
 # Z-Image's text encoder caps ~77 tokens; overlong prompts return HTTP 500 (code 150004)
 if "z-image" in model.lower() and len(prompt)>260:
-    sys.stderr.write(f"warning: prompt is {len(prompt)} chars; the device may 500 over ~260. Trimming.\n")
+    t.warn(f"warning: prompt is {len(prompt)} chars; the device may 500 over ~260. Trimming.")
     prompt=prompt[:260]
 
 def finish():
@@ -684,8 +770,8 @@ def go():
             d=t.resolve()
             # One lock over load, render and restore: no request of ours lands
             # while the chat model is out.
-            with d.lock(), d.borrowed(model, keep=os.environ["KEEP"]=="1"):
-                print("generating 512x512 with %s (about 30s)…" % model, file=sys.stderr, flush=True)
+            with d.lock(), d.borrowed(model):
+                t.note("generating 512x512 with %s (about 30s)…" % model)
                 code=subprocess.run(argv, stdout=sys.stderr, stdin=subprocess.DEVNULL,
                                     timeout=300).returncode
                 if not code and os.path.isfile(shot) and os.path.getsize(shot):
@@ -732,11 +818,11 @@ def show(d):
     data=sorted(d["data"], key=lambda x: x.get("index",0))
     tok=d.get("usage",{}).get("total_tokens")
     if isinstance(payload,list):            # batch -> JSONL, one vector per line (aligned to inputs)
-        sys.stderr.write(f"dim={len(data[0]['embedding'])}  count={len(data)}  tokens={tok}\n")
+        t.note(f"dim={len(data[0]['embedding'])}  count={len(data)}  tokens={tok}")
         for it in data: print(json.dumps(it["embedding"]))
     else:
         v=data[0]["embedding"]
-        sys.stderr.write(f"dim={len(v)}  tokens={tok}\n")
+        t.note(f"dim={len(v)}  tokens={tok}")
         print(json.dumps(v))
     sys.stdout.flush()
 
@@ -780,10 +866,9 @@ def go():
     try:
         if model not in d.chat_models():
             d.require_installed(model)
-            print(f"ttt ocr: loading {model} on the device (evicts the current chat model; ~30-60s)…",
-                  file=sys.stderr, flush=True)
+            t.note(f"ttt ocr: loading {model} on the device (evicts the current chat model; ~30-60s)…")
             d.ensure_chat_model(model)
-        print(f"ttt ocr: reading on device ({model})…", file=sys.stderr, flush=True)
+        t.note(f"ttt ocr: reading on device ({model})…")
         # the model may emit reasoning first — only the final `content` is kept
         return d.stream(messages, model, 4096, timeout=300)
     except t.DeviceError as e:
@@ -798,11 +883,11 @@ text,finish=t.run("ocr", go)
 text=text.strip()
 if out:
     with open(out,"w",encoding="utf-8") as fh: fh.write(text+("\n" if text else ""))
-    sys.stderr.write(f"ttt ocr: engine=tiiny model={model} -> {out} ({len(text)} chars)\n")
+    t.note(f"ttt ocr: engine=tiiny model={model} -> {out} ({len(text)} chars)")
 else:
     if text: print(text)
-    sys.stderr.write(f"ttt ocr: engine=tiiny model={model} ({len(text)} chars)\n")
-if finish=="length": sys.stderr.write("ttt ocr: hit the token cap — image may be text-heavy; rerun with a smaller crop.\n")
+    t.note(f"ttt ocr: engine=tiiny model={model} ({len(text)} chars)")
+if finish=="length": t.warn("ttt ocr: hit the token cap — image may be text-heavy; rerun with a smaller crop.")
 PYEOF
         ;;
       rapidocr)
@@ -824,13 +909,13 @@ lines=[r[1] for r in (result or [])]
 text="\n".join(lines)
 if out:
     with open(out,"w",encoding="utf-8") as fh: fh.write(text+("\n" if text else ""))
-    sys.stderr.write(f"ttt ocr: {len(lines)} line(s), engine=rapidocr -> {out}\n")
+    if os.environ.get("TTT_QUIET")!="1": sys.stderr.write(f"ttt ocr: {len(lines)} line(s), engine=rapidocr -> {out}\n")
 else:
     if text: print(text)
-    sys.stderr.write(f"ttt ocr: {len(lines)} line(s), engine=rapidocr\n")
+    if os.environ.get("TTT_QUIET")!="1": sys.stderr.write(f"ttt ocr: {len(lines)} line(s), engine=rapidocr\n")
 PYEOF
         ;;
-      *) echo "ttt ocr: unknown engine '$ENGINE' (expected: tiiny | rapidocr)" >&2; exit 2;;
+      *) echo "ttt ocr: unknown engine '$ENGINE' (expected: tiiny | rapidocr; see --engine-list)" >&2; exit 2;;
     esac
     ;;
 
@@ -889,7 +974,7 @@ def transcribe(device):
             if e.kind in ("auth", "locked", "unreachable"):    # every window would fail alike
                 raise
             # a failed window is UNMEASURED, not empty
-            print("ttt asr: window at %ds failed: %s" % (int(t), e), file=sys.stderr)
+            t_lib.warn("ttt asr: window at %ds failed: %s" % (int(t), e))
             failed += 1
             continue
         if not txt:
@@ -901,7 +986,7 @@ def transcribe(device):
     if out:
         with open(out, "w", encoding="utf-8") as f:
             f.write(text + "\n")
-        print("ttt asr: wrote %s (%d chars)" % (out, len(text)), file=sys.stderr)
+        t_lib.note("ttt asr: wrote %s (%d chars)" % (out, len(text)))
     else:
         print(text, flush=True)
     return failed
@@ -1029,7 +1114,7 @@ def speak(d):
              "language":e_["SAY_LANG"]}, timeout=180)
     except t.DeviceError as e:
         if e.status!=400: raise
-        raise t.DeviceError(f"device rejected the request — voices are F1-F5 and M1-M5: {e}",
+        raise t.DeviceError(f"device rejected the request — is the voice one of this model's? (see --voice-list): {e}",
                             e.kind, e.status) from None
 
 def go():
@@ -1060,7 +1145,7 @@ PYEOF
       # Played: the temporary file has done its job. Else its path is the result.
       if [ "$PLAY" = 1 ]; then rm -f "$SAY_OUT"; else echo "$SAY_OUT"; fi
     else
-      echo "wrote $SAY_OUT" >&2
+      note "wrote $SAY_OUT"
     fi
     ;;
 
@@ -1075,14 +1160,14 @@ PYEOF
     # So: preview first (fast, gives you something to hear), then --full
     # resumes THAT session to the full length. Everything the model takes goes
     # inside `config`; a top-level key is rejected as an extra input.
-    MUS_TEXT="$(payload_text 'ttt music "<description>" | FILE | -   [--seconds N] [--full] [--play] [--out FILE] [--keep]')"
+    MUS_TEXT="$(payload_text 'ttt music "<description>" | FILE | -   [--seconds N] [--full] [--play] [--out FILE] [-R]')"
     if [ -z "$MUS_TEXT" ]; then echo "ttt music: nothing to generate from" >&2; exit 1; fi
     MUS_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_MUSIC_MODEL:-music}}")" || exit 1
     MUS_SECS="${SECS_ARG:-10}"
     MUS_OUT="${OUT_ARG:-}"
     if [ -z "$MUS_OUT" ]; then MUS_OUT="$(mktemp -t ttt-music-XXXXXX.wav)"; TMP_MUS=1; else TMP_MUS=0; fi
     MUS_TEXT="$MUS_TEXT" MUS_MODEL="$MUS_MODEL" MUS_SECS="$MUS_SECS" MUS_OUT="$MUS_OUT" \
-    MUS_FULL="$FULL" KEEP="$KEEP" tl - <<'PYEOF'
+    MUS_FULL="$FULL" tl - <<'PYEOF'
 import base64, os, sys, tiinylib as t
 
 model, secs = os.environ["MUS_MODEL"], float(os.environ["MUS_SECS"])
@@ -1119,8 +1204,7 @@ def render(d):
         # resume needs BOTH the session and the config; with only the session it
         # answers "config.lyrics, config.caption, config.instruction, or prompt
         # field is required".
-        print("preview done (%.0fs); resuming to full length…" % (r.get("duration") or 0),
-              file=sys.stderr, flush=True)
+        t.note("preview done (%.0fs); resuming to full length…" % (r.get("duration") or 0))
         longer = post("/v1/music/generate/resume", dict(ask, session_id=sid))
         if not longer.get("error") and longer.get("audio_data"):
             r = longer
@@ -1133,16 +1217,15 @@ def go():
     written = False
     try:
         # One lock over load, render and restore, as for `image`.
-        with d.lock(), d.borrowed(model, keep=os.environ["KEEP"] == "1"):
-            print("generating %gs (about %gs of work)…" % (secs, secs * 8),
-                  file=sys.stderr, flush=True)
+        with d.lock(), d.borrowed(model):
+            t.note("generating %gs (about %gs of work)…" % (secs, secs * 8))
             r = render(d)
             raw = base64.b64decode(r["audio_data"])
             with open(out, "wb") as f:
                 f.write(raw)
             written = True
-            print("%.1fs, %s Hz, %s channels, %d bytes" % (r.get("duration") or 0,
-                  r.get("sample_rate"), r.get("channels"), len(raw)), file=sys.stderr, flush=True)
+            t.note("%.1fs, %s Hz, %s channels, %d bytes" % (r.get("duration") or 0,
+                  r.get("sample_rate"), r.get("channels"), len(raw)))
     except t.DeviceError as e:
         if not written:
             raise
@@ -1162,7 +1245,7 @@ PYEOF
     if [ "$TMP_MUS" = 1 ]; then
       if [ "$PLAY" = 1 ]; then rm -f "$MUS_OUT"; else echo "$MUS_OUT"; fi
     else
-      echo "wrote $MUS_OUT" >&2
+      note "wrote $MUS_OUT"
     fi
     ;;
 
@@ -1176,14 +1259,14 @@ PYEOF
       missing "a recorder (parecord, pw-record or arecord)" "sudo apt install pulseaudio-utils"
     fi
     WAV="$(mktemp -t ttt-listen-XXXXXX.wav)"
-    echo "recording ${SECS}s from the default microphone… (ctrl-c to stop early)" >&2
+    note "recording ${SECS}s from the default microphone… (ctrl-c to stop early)"
     case "$rec" in
       parecord) timeout "$SECS" parecord --rate=16000 --channels=1 --format=s16le --file-format=wav "$WAV" || true;;
       pw-record) timeout "$SECS" pw-record --rate=16000 --channels=1 --format=s16 "$WAV" || true;;
       arecord)  timeout "$SECS" arecord -q -f S16_LE -r 16000 -c 1 -t wav "$WAV" || true;;
     esac
     if [ ! -s "$WAV" ]; then echo "ttt listen: recorded nothing — check the default input device" >&2; rm -f "$WAV"; exit 1; fi
-    echo "transcribing…" >&2
+    note "transcribing…"
     if [ -n "$OUT_ARG" ]; then "$HERE/ttt" asr "$WAV" --out "$OUT_ARG"; else "$HERE/ttt" asr "$WAV"; fi
     rm -f "$WAV"
     ;;
@@ -1223,7 +1306,7 @@ def reranker():
 d, model, unlisted = t.run("rerank", reranker)
 if model:
     def ranked():
-        print("ttt rerank: using %s (the device's rerank endpoint)" % model, file=sys.stderr)
+        t.note("ttt rerank: using %s (the device's rerank endpoint)" % model)
         reply = d.fetch_json("/v1/rerank", {"model": model, "query": os.environ["RQ"],
                                             "documents": cands}, timeout=120)
         try:
@@ -1254,7 +1337,7 @@ def go():
     chat_model = d.require_chat_model()
     why = ("could not list the installed models (%s), so no reranker" % unlisted
            if unlisted else "no reranker installed")
-    print("ttt rerank: %s; ranking with a prompt to %s" % (why, chat_model), file=sys.stderr)
+    t.warn("ttt rerank: %s; ranking with a prompt to %s" % (why, chat_model))
     # Thinking off: with 64 tokens a reasoning model spends the lot in
     # reasoning_content and returns content="" — which parses to no digits and
     # silently leaves the candidates in their ORIGINAL order. A rerank that
@@ -1284,7 +1367,7 @@ order += [i for i in range(len(cands)) if i not in seen]   # anything it dropped
 for rank, i in enumerate(order, 1):
     print("%d. %s" % (rank, cands[i]))
 if len(seen) < len(cands):
-    print("(%d of %d ranked; the rest kept their original order)" % (len(seen), len(cands)), file=sys.stderr)
+    t.warn("(%d of %d ranked; the rest kept their original order)" % (len(seen), len(cands)))
 PYEOF
     ;;
 
@@ -1446,7 +1529,7 @@ for e in reversed(items):
     # single failing request.
     rc=0
     tl - <<'PYEOF' || rc=1
-import socket, sys, tiinylib as t
+import os, socket, sys, tiinylib as t
 
 def line(label, text):
     print("%-29s %s" % (label, text), flush=True)
@@ -1454,6 +1537,20 @@ def line(label, text):
 def go():
     d=t.resolve()
     rc=0
+    # Who and what, before the checks: the first thing to read in a pasted report.
+    conf=d.vendor_config or t._expand(t.VENDOR_DEFAULT)
+    line("user", (t.vendor_account(conf) if os.path.exists(conf) else "")
+         or "unreadable — the vendor CLI did not name the account")
+    how=os.environ.get("TTT_PICKED_BY") or ("the only one known" if d.selected
+        else "TIINY_HOST" if os.environ.get("TIINY_HOST") else "the vendor's default config")
+    line("device", "%s (picked by %s)" % (d.name or d.addr, how))
+    try:
+        i=d.fetch_json("/api/v1/sys/device_info", timeout=8)
+        line("hardware", t.printable("%s %s, serial %s" % (i.get("device_model_name","?"),
+             i.get("device_model_version","?"), i.get("sn","?"))))
+    except t.DeviceError:
+        line("hardware", "unreadable")
+    line("key", "from %s" % (d.key_source or "an unknown source"))
     if d.direct:
         line("name %s" % d.addr, "(direct address%s)" % (", device %s" % d.name if d.name else ""))
     else:

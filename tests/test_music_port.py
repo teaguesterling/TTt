@@ -61,11 +61,11 @@ def fallback():
 
 
 def displaced():
-    print("== `music` puts back what the device unloaded for it ==")
+    print("== `music -R` puts back what the device unloaded for it ==")
     # The unit itself on 8800, so only the load handling differs between versions.
     for label, knobs, ok in (("a render", {}, True), ("a failed render", {"music": "fail"}, False)):
         h, dev = unit(running=[CHAT], npu=TIGHT, port=8800, **knobs)
-        r, got = music(h)
+        r, got = music(h, "-R")
         check("after %s the chat model is back and the music model is out" % label,
               (r[0] == 0) is ok and dev.running == [CHAT] and "no room" in r[2]
               and "loaded %s again" % CHAT in r[2], (r, dev.running))
@@ -73,7 +73,7 @@ def displaced():
     h, dev = unit(running=[CHAT], npu=TIGHT, port=8800)
     r, got = music(h, "--keep")
     check("--keep leaves the music model loaded and says how to get the rest back",
-          r[0] == 0 and dev.running == [MUSIC] and "--keep" in r[2]
+          r[0] == 0 and dev.running == [MUSIC] and "stays loaded" in r[2]
           and "load %s" % CHAT in r[2], (r, dev.running))
     dev.stop()
 

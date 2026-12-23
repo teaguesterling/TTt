@@ -68,13 +68,16 @@ class Home:
                '  [ -n "$k" ] || { echo "not logged in" >&2; exit 1; }\n'
                '  echo "Provider: tiiny"; echo "API Credentials: $k"; exit 0\n'
                'fi\n'
+               'if [ "$1 $3 $4" = "--config auth info" ] && [ ! -f %s ]; then\n'
+               '  echo "Username: tester"; echo "Email: t@example.invalid"; exit 0\n'
+               'fi\n'
                'case " $* " in *" run image "*)\n'
                '  prev=; for a in "$@"; do [ "$prev" = -o ] && printf PNGfake > "$a"; prev="$a"; done;;\n'
                'esac\n'
                'printf "%%s\\n" "$@" > %s\necho stub-tiiny\n'
                'if [ -f %s ]; then exit $(cat %s); fi\n'
-               % tuple(map(shlex.quote, (self.tiiny_log, self.root + "/tiiny.exit",
-                                         self.root + "/tiiny.exit"))))
+               % tuple(map(shlex.quote, (self.root + "/tiiny.exit", self.tiiny_log,
+                                         self.root + "/tiiny.exit", self.root + "/tiiny.exit"))))
         # 2 s of silence as raw PCM16, whatever the input.
         script(os.path.join(self.bin, "ffmpeg"), "#!/bin/sh\nhead -c 64000 /dev/zero\n")
         guard = os.path.join(self.root, "guard")
@@ -341,8 +344,9 @@ def working():
     check("`ttt rerank` orders the candidates", r[0] == 0 and r[1].startswith("1. y"), r)
     dev.running[:] = []
     r = h.ttt("ask", "hi", env=env)
-    check("with a good key and nothing loaded, `ask` says so",
-          r[0] != 0 and "no chat model loaded" in r[2], r)
+    check("with a good key and nothing loaded, `ask` loads a chat model and says so",
+          r[0] == 0 and "no chat model loaded; loading" in r[2] and dev.running, r)
+    dev.running[:] = []
     dev.locked = True
     r = h.ttt("unlock", env=env)
     check("`ttt unlock` unlocks", r[0] == 0 and dev.locked is False, r)

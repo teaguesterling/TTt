@@ -141,8 +141,8 @@ def ask_device(messages, route, max_tokens, smart=False):
     via_router = os.environ.get("TTT_VIA_WOOLLAMA") == "1"
     try:
         device = tiinylib.router() if via_router else tiinylib.resolve()
-        model = route or device.require_chat_model()
-        print(f"deciding on {model}…", file=sys.stderr)
+        model = route or device.require_chat_model("smart" if smart and not via_router else None)
+        tiinylib.note(f"deciding on {model}…")
         text, finish = device.stream(messages, model, max_tokens,
                                      think=None if via_router or smart else False)
     except tiinylib.DeviceError as e:

@@ -5,22 +5,31 @@ Layout for a narrow (phone) terminal: the command or flag on its own line, its
 description indented below. Never two columns. The one-screen index is usage()
 in `ttt`.
 """
+import re
 import shutil
 import sys
 import textwrap
 
-SMART = ("--smart", "Use a reasoning model. Load one first: ttt load smart")
+SMART = ("--smart", "Use a reasoning model. When no chat model is loaded, it loads one "
+                    "(smart). When another chat model is loaded, load one first: ttt load smart")
 JSON = ("--json", "Machine-readable output.")
 OUT = ("--out FILE", "Where to write the result.")
 PLAY = ("--play", "Play the audio when it is ready.")
-MODEL = ("--model ID", "Use this model, not the default one.")
+MODEL = ("--model ID", "Use this model, not the default one. --model-list prints the "
+                       "models for this command that are installed, and stops.")
 STDIN = "TEXT can be an argument, - for stdin, --text TEXT, or --file FILE."
+RESTORE = ("-R, --restore", "Afterwards, unload this model and load again what the device "
+                            "unloaded for it. TTT_RESTORE=1 does this every time.")
+STAYS = (" The model it loads stays loaded. If the device unloads other models to fit it, "
+         "ttt names them.")
+LOADS = " When no chat model is loaded, it loads one (%s)."
+FAST, CODER = LOADS % "fast", LOADS % "coder"
 VENDOR = "Runs the vendor CLI on the selected device and exits with its code."
 
 # command: (usage lines, description, [(flag, description)])
 HELP = {
     "ask": (["ttt ask TEXT"],
-            "Ask the loaded chat model a question. " + STDIN, [
+            "Ask the loaded chat model a question. " + STDIN + FAST, [
                 ("--code [DIR]", "Ask about the code in DIR (default: this directory). "
                                  "Needs squackit, a python with fastmcp (squackit's, "
                                  "or TTT_CODE_PY), and bwrap. squackit runs in a jail, "
@@ -36,22 +45,22 @@ HELP = {
                 ("--raw", "With --librarian: show the passages only."),
                 SMART]),
     "prompt": (["ttt prompt [TEXT]"],
-               "Text in, text out, for pipes. Reads stdin when there is no argument.", [
+               "Text in, text out, for pipes. Reads stdin when there is no argument." + FAST, [
                    ("--template FILE", "Put the text where FILE says {{input}}."),
                    ("--dialog", "Ask and answer in windows (needs zenity).")]),
     "dialog": (["ttt dialog [TEXT]"],
                "Like prompt, with an entry window and an answer window. Needs zenity and "
-               "a display; without them it uses the terminal.", [
+               "a display; without them it uses the terminal." + FAST, [
                    ("--template FILE", "Put the text where FILE says {{input}}.")]),
-    "code": (["ttt code TEXT"], "Ask the device to write code. " + STDIN, [SMART]),
+    "code": (["ttt code TEXT"], "Ask the device to write code. " + STDIN + CODER, [SMART]),
     "review": (["ttt review FILE"],
                "A first-pass code review of one file: real defects, with line numbers. "
-               "FILE can be - for stdin.", [SMART]),
+               "FILE can be - for stdin." + CODER, [SMART]),
     "judge": (["ttt judge RUBRIC CANDIDATE"],
-              "Grade CANDIDATE against each item of RUBRIC.", [SMART]),
+              "Grade CANDIDATE against each item of RUBRIC." + FAST, [SMART]),
     "decide": (['ttt decide QUESTION --option A --option B'],
                "The device picks one option and scores all of them. Exit code 0: a valid "
-               "record. 1: device error. 2: bad reply or bad arguments.", [
+               "record. 1: device error. 2: bad reply or bad arguments." + FAST, [
                    ("--option TEXT", "One choice. Give 2 to 10."),
                    ("--criteria TEXT", "Something to judge by. Repeat as needed."),
                    JSON,
@@ -60,15 +69,24 @@ HELP = {
                    ("--route NAME", "Ask this model, not the loaded one. Needed with "
                                     "TTT_VIA_WOOLLAMA=1."),
                    SMART]),
-    "classify": (["ttt classify QUESTION [TEXT]"],
+    "classify": (["ttt classify QUESTION [TEXT...]"],
                  "Ask a decision model (d3) about TEXT. With no --option or --level the "
-                 "answer is yes or no. The first line is the answer; the rest are "
-                 "probabilities. Loads d3-lite if no d3 model is loaded, and keeps it, "
-                 "unless the NPU was full: then it unloads d3-lite and loads back "
-                 "what the device evicted. " + STDIN, [
+                 "answer is yes or no. For one TEXT the first line is the answer; the rest "
+                 "are probabilities. For more than one, each line is the answer, a tab, "
+                 "and the item; the model loads once. TEXT can be - for stdin. "
+                 "Loads d3-lite if no d3 model is loaded." + STAYS, [
+                     ("--text TEXT", "One item. Give it again for more."),
+                     ("--file FILE", "The whole file is one item. Give it again for more. "
+                                     "Its line shows the path."),
+                     ("--batch FILE", "Each line of FILE that is not empty is an item. "
+                                      "FILE can be - for stdin."),
+                     ("--batch-format NAME", "lines (default), jsonl (each line a JSON string, "
+                                             "or an object with a text field) or yaml (a line "
+                                             "that is --- parts the items; an item can be "
+                                             "many lines, and its text is not parsed)."),
                      ("--option LABEL[=MEANING]", "Pick one. Give two or more."),
                      ("--level TEXT", "Score on a scale. Give 2 to 10, lowest first."),
-                     MODEL, JSON]),
+                     MODEL, JSON, RESTORE]),
     "fits": (["ttt fits NAME"],
              "Would NAME load beside the loaded models? Names what the device would "
              "unload. Changes nothing. Exit code 0: it fits, or is loaded. 1: it does "
@@ -82,12 +100,13 @@ HELP = {
              "Starts and stops nothing.", [JSON]),
     "rerank": (["ttt rerank QUERY CANDIDATE..."],
                "Order the candidates by relevance to QUERY. Uses the device's reranker if "
-               "one is installed, else a prompt to the chat model; stderr says which.", [
+               "one is installed, else a prompt to the chat model; stderr says which."
+               + STAYS + FAST, [
                    ("--file FILE", "Read the candidates from FILE, one per line."),
-                   MODEL]),
+                   MODEL, RESTORE]),
     "duckeye": (["ttt duckeye REQUEST"],
                 "The device writes a duckeye command for your request, and ttt runs it "
-                "without a shell. Needs duckeye.", [
+                "without a shell. Needs duckeye." + FAST, [
                     ("--path DIR", "Look in DIR."),
                     ("--dry-run", "Show the command; do not run it."),
                     ("--answer", "Answer from the command's output."),
@@ -101,40 +120,40 @@ HELP = {
            'in the directory it reads. Needs lackpy.', [
                ("--path DIR", "Work in DIR.")]),
     "image": (["ttt image TEXT"],
-              "Make a picture from a description. If the image model does not fit beside "
-              "the loaded models, the device unloads some, and ttt loads them again "
-              "afterwards. Needs the vendor tiiny CLI, which uses the key in its vendor "
+              "Make a picture from a description." + STAYS + " Needs the vendor tiiny CLI, which uses the key in its vendor "
               "config file: TIINY_AUTH_KEY does not reach it.", [
-        ("--keep", "Leave the image model loaded; do not reload what the device unloaded."),
+        RESTORE,
         ("--transparent", "Transparent background. Needs Pillow."),
         ("--px N", "An N by N pixel sprite. Needs Pillow."),
         MODEL, OUT]),
-    "ocr": (["ttt ocr IMAGE"], "Read the text in a picture. IMAGE can be - for stdin.", [
+    "ocr": (["ttt ocr IMAGE"], "Read the text in a picture. IMAGE can be - for stdin. With the tiiny engine it "
+            "makes a model that reads images the loaded chat model; -R does not change it "
+            "back.", [
         ("--engine NAME", "tiiny (the device, default) or rapidocr (this computer's CPU; "
-                          "needs rapidocr_onnxruntime)."),
+                          "needs rapidocr_onnxruntime). --engine-list prints "
+                          "the two names, and stops."),
         MODEL, OUT]),
     "embed": (["ttt embed TEXT..."],
-              "Text to an embedding vector. With several texts, one JSON line each.", [
-                  ("--file FILE", "Embed each line of FILE."), MODEL]),
+              "Text to an embedding vector. With several texts, one JSON line each." + STAYS, [
+                  ("--file FILE", "Embed each line of FILE."), MODEL, RESTORE]),
     "say": (["ttt say TEXT"], "Text to speech on the device. Reads stdin when there is no "
-                              "argument.", [
-        ("--voice NAME", "Voice (default F1)."),
+                              "argument." + STAYS, [
+        ("--voice NAME", "Voice (default F1). --voice-list prints the voices of the "
+                         "default model, and stops."),
         ("--lang CODE", "Language (default auto)."),
-        MODEL, PLAY, OUT]),
+        MODEL, PLAY, OUT, RESTORE]),
     "asr": (["ttt asr AUDIO"],
             "Speech to text, from any audio or video file that ffmpeg can read. AUDIO can "
-            "be - for stdin. If the speech model does not fit beside the loaded models, "
-            "ttt loads back what the device unloaded. Needs ffmpeg.", [
-                ("--timestamps", "Include times."), MODEL, OUT]),
+            "be - for stdin." + STAYS + " Needs ffmpeg.", [
+                ("--timestamps", "Include times."), MODEL, OUT, RESTORE]),
     "listen": (["ttt listen"],
                "Record from the microphone, then turn it to text. Needs a recorder "
                "(parecord, pw-record or arecord) and ffmpeg.", [
                    ("--seconds N", "How long to record (default 8)."), OUT]),
-    "music": (["ttt music TEXT"], "Make music from a description.", [
+    "music": (["ttt music TEXT"], "Make music from a description." + STAYS, [
         ("--seconds N", "Length (default 10)."),
         ("--full", "A track three times as long, with --seconds of preview."),
-        MODEL, PLAY, OUT,
-        ("--keep", "Leave the music model loaded, and do not reload what it displaced.")]),
+        MODEL, PLAY, OUT, RESTORE]),
     "status": (["ttt status"], "Device health. " + VENDOR, [JSON]),
     "top": (["ttt top"], "NPU use and loaded models. " + VENDOR, [JSON]),
     "models": (["ttt models"], "The models loaded now. " + VENDOR, [
@@ -149,12 +168,24 @@ HELP = {
     "unload": (["ttt unload NAME"], "Unload a model. NAME is a model ID, an alias, or the part of an ID "
                "after the / if only one model has it. "
                + VENDOR, [("--all", "Unload every model."), JSON]),
+    "state": (["ttt state", "ttt state save", "ttt state load [FILE]"],
+              "The set of loaded models. Alone, it prints their IDs. save writes them to "
+              "a file for this device; load stops every model that is not in the file and "
+              "loads every model that is. FILE can be - for stdin. Exit code 3: no saved "
+              "file, or a listed model is not installed (nothing is stopped then).", [
+                  ("--out FILE", "With save: write to FILE (- for stdout).")]),
     "unlock": (["ttt unlock"],
                "Unlock the device's storage after a reboot. Until then, requests fail "
                "with HTTP 502.", []),
+    "completion": (["ttt completion bash"],
+                   "Print a completion script for bash: Tab then completes commands, flags, "
+                   "unit names, roles, voices and files. It reads local files only, so it "
+                   "does not wait on the device. Turn it on in a shell, or in your bashrc, "
+                   "with:  source <(ttt completion bash)", []),
     "doctor": (["ttt doctor"],
                "Check the whole path to the device, and that a chat model is loaded. Says "
-               "what is wrong.", []),
+               "what is wrong. The first lines name the account (from the vendor CLI), the "
+               "unit and how it was picked, the hardware, and where the key came from.", []),
     "logs": (["ttt logs [TEXT]"],
              "Search the device's own service log, for the cause behind a 500 or 502. "
              "Needs a direct route to the device.", [
@@ -169,7 +200,8 @@ HELP = {
               "--config. For its own help: ttt tiiny help", []),
 }
 
-COMMON = ("Any command takes -C NAME|FILE (or --device NAME) to pick the device. "
+COMMON = ("Any command takes -C NAME|FILE (or --device NAME) to pick the device, "
+          "-q to hide progress lines, and -v to show each request. "
           "Exit codes: 0 ok, 1 failed, 2 bad usage, 3 something is missing.")
 
 
@@ -191,7 +223,123 @@ def render(cmd, width):
     return "\n".join(out)
 
 
+# --- completion ----------------------------------------------------------------
+# The flags come from HELP, so help and completion cannot disagree.
+
+GLOBAL = ["-C", "--config", "--device", "-R", "--restore", "--keep", "-q", "--quiet",
+          "-v", "--verbose"]
+PICKS = {"--engine": ["tiiny", "rapidocr"], "--batch-format": ["lines", "jsonl", "yaml"]}
+LISTS = {"--model": "--model-list", "--voice": "--voice-list", "--engine": "--engine-list"}
+FILES, DIRS = "__files__", "__dirs__"   # for the shell to fill in
+PLAIN = re.compile(r"[A-Za-z0-9._:/@+=-]+")
+
+SCRIPT = r'''# bash completion for ttt. Turn it on with:  source <(ttt completion bash)
+_ttt() {
+  local cur="${COMP_WORDS[COMP_CWORD]}" out w files=0 dirs=0
+  local -a words=()
+  out="$(ttt __complete "${COMP_WORDS[@]:1:COMP_CWORD}" 2>/dev/null)" || return 0
+  while IFS= read -r w; do
+    case "$w" in
+      __files__) files=1;;
+      __dirs__) dirs=1;;
+      "") ;;
+      *) words+=("$w");;
+    esac
+  done <<<"$out"
+  # The candidates are data: unit names and aliases come from files. They are
+  # matched as plain text. `compgen -W` would expand them as shell words, and so
+  # run a name like $(…).
+  COMPREPLY=()
+  for w in ${words[@]+"${words[@]}"}; do
+    [[ "$w" == "$cur"* ]] && COMPREPLY+=("$w")
+  done
+  if [ "$files" = 1 ]; then mapfile -t -O "${#COMPREPLY[@]}" COMPREPLY < <(compgen -f -- "$cur"); fi
+  if [ "$dirs" = 1 ]; then mapfile -t -O "${#COMPREPLY[@]}" COMPREPLY < <(compgen -d -- "$cur"); fi
+  if [ "$files$dirs" != 00 ]; then compopt -o filenames 2>/dev/null || true; fi
+}
+complete -F _ttt ttt
+'''
+
+
+def flags_of(cmd):
+    """{flag: the word for its value, or ""} for one command, list flags included."""
+    out = {}
+    for flag, _ in HELP[cmd][2]:
+        spellings = flag.split(", ")
+        value = spellings[-1].partition(" ")[2].strip("[]")
+        for sp in spellings:
+            out[sp.split()[0]] = value
+    for flag, lister in LISTS.items():
+        if flag in out:
+            out[lister] = ""
+    return out
+
+
+def lib():
+    import os
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import tiinylib
+    return tiinylib
+
+
+def complete(words):
+    """Candidates for the last of `words`, the one being typed. Local files only."""
+    cur, before = (words[-1], words[:-1]) if words else ("", [])
+    cmd, skip = None, False
+    for w in before:
+        if skip:
+            skip = False
+        elif w in ("-C", "--config", "--device"):
+            skip = True
+        elif not w.startswith("-"):
+            cmd = w
+            break
+    prev = before[-1] if before else ""
+    if prev == "--device":
+        return lib().known_devices()
+    if prev in ("-C", "--config"):
+        return lib().known_devices() + [FILES]
+    flags = flags_of(cmd) if cmd in HELP else {}
+    if flags.get(prev):
+        if prev == "--voice":
+            return list(lib().VOICES)
+        if prev == "--model":
+            t = lib()
+            return list(t.LISTED_ROLES) + t.user_aliases()
+        if prev in PICKS:
+            return PICKS[prev]
+        word = flags[prev].split()[0]
+        return [FILES] if word in ("FILE", "IMAGE", "AUDIO") else [DIRS] if word == "DIR" else []
+    if cur.startswith("-"):
+        return list(flags) + GLOBAL
+    if cmd is None:
+        return sorted(HELP)
+    if cmd in HELP and any(w in u.split() for u in HELP[cmd][0] for w in ("FILE", "IMAGE", "AUDIO")):
+        return [FILES]
+    return []
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--complete"]:
+        try:
+            # A name that is not a plain word is not offered: a shell reads the list.
+            found = [w for w in complete(sys.argv[2:]) if PLAIN.fullmatch(w)]
+            if found:
+                print("\n".join(found))
+        except Exception:  # a Tab press never prints a trace
+            pass
+        sys.exit(0)
+    if sys.argv[1:2] == ["--completion"]:
+        shell = sys.argv[2] if len(sys.argv) > 2 else ""
+        if shell in ("-h", "--help"):
+            print(render("completion", shutil.get_terminal_size((80, 24)).columns))
+            sys.exit(0)
+        if shell != "bash":
+            print("ttt completion: there is a script for bash only (ttt completion bash)",
+                  file=sys.stderr)
+            sys.exit(2)
+        print(SCRIPT, end="")
+        sys.exit(0)
     name = sys.argv[1] if len(sys.argv) > 1 else ""
     if name not in HELP:
         print("ttt: unknown command: %s (see ttt --help)" % name, file=sys.stderr)
