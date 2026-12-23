@@ -33,6 +33,7 @@ OCR = "Qwen/Qwen3.6-35B-A3B-Turbo"
 TYPES = {CHAT: "Text Generation", CHAT2: "Text Generation", OCR: "Image-Text-to-Text",
          ASR: "ASR", TTS: "Text-to-Speech", EMB: "Text Embedding", IMG: "Text-to-Image"}
 CHAT_TYPES = ("Text Generation", "Image-Text-to-Text")
+SPEECH = b""  # the audio `say` and `music` return, when a test sets it
 INSTALLED = tuple(TYPES)  # what a FakeDevice has unless told otherwise
 # Other models a test can install.
 RERANK = "Qwen/Qwen3-Reranker-0.6B"
@@ -182,7 +183,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         if path == "/v1/audio/speech":
             if (body or {}).get("voice") == "Z9":  # a voice the model does not have
                 return self.send(400, {"error": {"message": "unknown voice"}})
-            return self.send(200, b"RIFFfake", "audio/wav")
+            return self.send(200, SPEECH or b"RIFFfake", "audio/wav")
         if path.startswith("/v1/music/generate/") and d.music:
             if body["model"] not in d.running:
                 return self.send(404, {"error": {"code": 404, "type": "model_not_found"}})
@@ -190,7 +191,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return self.send(200, {"error": "render failed"})
             return self.send(200, {"session_id": "s1", "duration": 5.0, "sample_rate": 48000,
                                    "channels": 2,
-                                   "audio_data": base64.b64encode(b"RIFFmusic").decode()})
+                                   "audio_data": base64.b64encode(SPEECH or b"RIFFmusic").decode()})
         if path == "/api/v1/model-logs/sessions" and d.logs:
             return self.send(200, {"items": [{"session_id": "s1", "status": "running"}]})
         if path == "/api/v1/model-logs/sessions/s1/entries" and d.logs:

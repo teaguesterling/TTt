@@ -33,7 +33,10 @@ together:
   meaning `~/.local/tiiny/<name>.json`. Wins over `TTT_DEVICE`.
 - `TTT_DEVICE=<name>` (or `--device <name>`): a `[[device]]` in
   `ttt/devices.toml` in your config directory, else `~/.local/tiiny/<name>.json`.
-- Neither: the vendor default, `~/.local/tiiny/config.json`. `TIINY_IP` or
+- `ttt config default <name>`: the same as `TTT_DEVICE`, kept in the ttt config
+  file, for when neither is given. `ttt config` lists the units it knows, and
+  `ttt config add <name>` names the one `tiiny` is logged in to now.
+- None of these: the vendor default, `~/.local/tiiny/config.json`. `TIINY_IP` or
   `TIINY_HOST` override its address.
 
 The key comes from `tiiny --config <file> auth key`, so `tiiny` must be on
@@ -63,13 +66,14 @@ ttt image  "<prompt>" [--transparent] [--px N] [--out F] [-R]
 ttt embed  "<text>" … | --file F                 1024-dim local embeddings
 ttt ocr    <image> [--engine tiiny|rapidocr] [--model ID] [--out F]  image → text
 ttt asr    <audio> [--model ID] [--out F]        speech → text (~6x real time)
-ttt say    "<text>" [--voice F1] [--lang L] [--play] [--out F]   text → speech
+ttt say    "<text>" [--voice F1] [--lang L] [--play [--volume N]] [--out F]   text → speech
 ttt listen [--seconds N] [--out F]               microphone → text
-ttt music  "<description>" [--seconds N] [--full] [--play] [--out F] [-R]
+ttt music  "<description>" [--seconds N] [--full] [--play [--volume N]] [--out F] [-R]
 ttt rerank "<query>" <candidate> … | --file F    order candidates by relevance
 ttt prompt ["<text>"] [--template FILE]          ask the device; text in, text out
 ttt dialog ["<text>"] [--template FILE]          the same, in a zenity window
 ttt duckeye "<request>" [--path DIR] [--dry-run] [--answer]
+ttt config [add NAME | default NAME | remove NAME]   name devices, pick the default
 ttt load   <alias|ID>                            load a model (aliases below)
 ttt unload <alias|ID> | --all                    free NPU again
 ttt state  [save [--out F] | load [F]]           print, save or load the loaded set
