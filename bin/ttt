@@ -206,10 +206,11 @@ manage() {
 }
 
 # Can tkinter open a window here? It opens one and closes it. A display that
-# does not answer (a dead ssh -X, say) ends the check after 5 s: the alarm
-# stops the process.
+# does not answer (a dead ssh -X, say) ends the check after 15 s: the alarm
+# stops the process. 15 s, because a slow remote display took 11 s (measured
+# with 300 ms of delay). The group keeps bash's "Alarm clock" line off stderr.
 tk_opens() {
-  "$PY" -c 'import signal, tkinter; signal.alarm(5); tkinter.Tk().destroy()' >/dev/null 2>&1
+  { "$PY" -c 'import signal, tkinter; signal.alarm(15); tkinter.Tk().destroy()'; } >/dev/null 2>&1
 }
 
 # A command that needs something optional says what, and exits 3.
