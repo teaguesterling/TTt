@@ -376,7 +376,44 @@ def minors():
           "It does nothing" not in page and "`--keep`" in page and "one run" in page)
 
 
-GROUPS = {g.__name__: g for g in (keeps, autoload, state, help_, review, minors)}
+def librarian():
+    print("== ask --librarian on a full unit: the chat model comes after the embedding ==")
+    import test_phase2b as p2
+    for flags, after in (((), [EMB, CHAT]), (("-R",), [CHAT])):
+        h = Home()
+        # The chat model and the embedder do not fit together, and an unloaded model is a 404.
+        dev = FakeDevice(running=[CHAT], installed=[CHAT, EMB], npu={CHAT: 95, EMB: 10},
+                         reply="Boil it [1].", strict_chat=True).start()
+        h.write("tiib/corpus.py", p2.CORPUS_PY)
+        py = os.path.join(h.root, "py-with-duckdb")
+        td.script(py, '#!/bin/sh\n[ "$2" = "import duckdb" ] && exit 0\nexec %s "$@"\n' % sys.executable)
+        extra = dict(TIIBRARIAN_PY=py, TIIBRARIAN_HOME=os.path.join(h.root, "tiib"),
+                     TIIBRARIAN_VORTEX_SHARDS="/x.vortex", TIIBRARIAN_SL_DB="/x.duckdb")
+        r = h.ttt(*flags, "ask", "--librarian", "water", env=h.legacy(dev, **extra))
+        check("%s: the answer comes, though the embedder displaced the chat model"
+              % (" ".join(flags) or "default"), r[0] == 0 and "Boil it" in r[1], r)
+        check("…and a chat model is loaded at the end", CHAT in dev.running, dev.running)
+        n = len(dev.requests)
+        r = h.ttt(*flags, "ask", "--librarian", "--raw", "water", env=h.legacy(dev, **extra))
+        chats = [q for q in dev.requests[n:] if q["path"].endswith("/chat/completions")]
+        check("--raw sends no chat request", r[0] == 0 and not chats, (r, chats))
+        dev.stop()
+    h = Home()
+    dev = FakeDevice(running=[], installed=[EMB], npu={EMB: 10}, strict_chat=True).start()
+    h.write("tiib/corpus.py", p2.CORPUS_PY)
+    py = os.path.join(h.root, "py-with-duckdb")
+    td.script(py, '#!/bin/sh\n[ "$2" = "import duckdb" ] && exit 0\nexec %s "$@"\n' % sys.executable)
+    extra = dict(TIIBRARIAN_PY=py, TIIBRARIAN_HOME=os.path.join(h.root, "tiib"),
+                 TIIBRARIAN_VORTEX_SHARDS="/x.vortex", TIIBRARIAN_SL_DB="/x.duckdb")
+    r = h.ttt("ask", "--librarian", "--raw", "water", env=h.legacy(dev, **extra))
+    check("--raw needs no chat model: it works with none installed", r[0] == 0 and r[1].strip(), r)
+    r = h.ttt("ask", "--librarian", "water", env=h.legacy(dev, **extra))
+    check("with no chat model installed, the summary is an error with a cause, not a trace",
+          r[0] == 1 and "Traceback" not in r[2] and "not installed" in r[2], r)
+    dev.stop()
+
+
+GROUPS = {g.__name__: g for g in (keeps, autoload, state, help_, review, minors, librarian)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
