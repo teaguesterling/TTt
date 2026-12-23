@@ -205,6 +205,13 @@ manage() {
   tlx "$HERE/tiinylib.py" manage "$@" ${j[@]+"${j[@]}"}
 }
 
+# Can tkinter open a window here? It opens one and closes it. A display that
+# does not answer (a dead ssh -X, say) ends the check after 5 s: the alarm
+# stops the process.
+tk_opens() {
+  "$PY" -c 'import signal, tkinter; signal.alarm(5); tkinter.Tk().destroy()' >/dev/null 2>&1
+}
+
 # A command that needs something optional says what, and exits 3.
 missing() { echo "ttt $cmd: needs $1 — $2" >&2; exit 3; }
 
@@ -1472,14 +1479,14 @@ PYEOF
       OPENER="${TTT_OPENER:-xdg-open}"
       case "$VIA_ARG" in
         "") if [ -n "$_display" ] && command -v zenity >/dev/null 2>&1; then VIA=zenity
-            elif [ -n "$_display" ] && "$PY" -c 'import tkinter; tkinter.Tk().destroy()' >/dev/null 2>&1; then VIA=tk
+            elif [ -n "$_display" ] && tk_opens; then VIA=tk
             else VIA=terminal; note "ttt $cmd: no zenity or no display — using text instead"; fi;;
         zenity) command -v zenity >/dev/null 2>&1 || missing "zenity for --via zenity" "install it, or use --via terminal"
                 [ -n "$_display" ] || missing "a display for --via zenity" "there is none here; use --via terminal"
                 VIA=zenity;;
         tk) "$PY" -c 'import tkinter' 2>/dev/null \
               || missing "tkinter for --via tk" "install the python3-tk package, or use another --via"
-            [ -z "$_display" ] || "$PY" -c 'import tkinter; tkinter.Tk().destroy()' >/dev/null 2>&1 \
+            [ -z "$_display" ] || tk_opens \
               || missing "a tkinter that can open a window for --via tk" "this display refused it; use another --via"
             [ -n "$_display" ] || missing "a display for --via tk" "there is none here; use --via terminal"
             VIA=tk;;
