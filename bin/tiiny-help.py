@@ -235,6 +235,14 @@ COMMON = ("Any command takes -C NAME|FILE (or --device NAME) to pick the device,
           "Exit codes: 0 ok, 1 failed, 2 bad usage, 3 something is missing.")
 
 
+# Short examples under a command's flags. Keep each line short: it must fit a phone.
+EXAMPLES = {
+    "ask": ['ttt ask "why is the sky blue?"',
+            'echo "2+2?" | ttt ask -',
+            'ttt ask --smart "plan a trip"'],
+}
+
+
 def render(cmd, width):
     usage, text, flags = HELP[cmd]
     width = max(width, 20)
@@ -249,6 +257,8 @@ def render(cmd, width):
     out += wrap(text, "  ")
     for flag, desc in flags:
         out += [""] + wrap(flag) + wrap(desc, "  ")
+    if cmd in EXAMPLES:
+        out += ["", "Examples"] + ["  " + ex for ex in EXAMPLES[cmd]]
     out += [""] + wrap(COMMON)
     return "\n".join(out)
 
