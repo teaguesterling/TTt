@@ -13,6 +13,7 @@ import select
 import stat
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # `python3 -I` drops the script's directory
@@ -38,11 +39,16 @@ def stub(h, name, body):
     return log
 
 
-def calls(log):
-    try:
-        return [json.loads(line) for line in open(log)]
-    except OSError:
-        return []
+def calls(log, wait=0.0):
+    """The recorded calls. `wait`: how long to wait for the first one (a detached program)."""
+    until = time.time() + wait
+    while True:
+        try:
+            return [json.loads(line) for line in open(log)]
+        except OSError:
+            if time.time() >= until:
+                return []
+            time.sleep(0.05)
 
 
 def forget(log):
@@ -229,7 +235,7 @@ def dialog():
           rc == 0 and term.count("**two**") == 1 and "\x1b[" not in term, (rc, term))
 
     r = h.ttt("dialog", "hi", "--via", "browser", "--as", "rich", env=env)
-    c = calls(opened)
+    c = calls(opened, wait=3)
     page = open(c[0]["argv"][-1]).read() if len(c) == 1 and os.path.isfile(c[0]["argv"][-1]) else ""
     check("--via browser: the opener gets one HTML file of ttt's, and stdout the raw answer",
           r[0] == 0 and r[1] == MD and "<h1>Plan</h1>" in page
@@ -237,7 +243,7 @@ def dialog():
           and not calls(zen), (r, c, page[-200:]))
     forget(opened)
     r = h.ttt("dialog", "hi", "--via", "browser", env=env)
-    c = calls(opened)
+    c = calls(opened, wait=3)
     page = open(c[0]["argv"][-1]).read() if len(c) == 1 else ""
     check("--via browser with --as plain: the page is the text as written",
           r[0] == 0 and "<pre>" in page and "**two**" in page, (r, page[-300:]))
@@ -331,7 +337,9 @@ def image():
     dev, env, logs, out = painter(h)
     art = ["-C", "unit-a", "image", "a red apple", "--out", out]
 
-    def used():
+    def used(opener=False):
+        if opener:
+            calls(logs["xdg-open"], wait=3)
         got = {n: [c["argv"] for c in calls(log)] for n, log in logs.items() if calls(log)}
         for log in logs.values():
             forget(log)
@@ -355,13 +363,13 @@ def image():
               r[0] == 0 and r[1] == out + "\n" and mark in r[2] and used() == want, r)
     r = h.ttt(*art, "--via=open", env=env)
     check("--via open: the opener gets the file", r[0] == 0 and r[1] == out + "\n"
-          and used() == {"xdg-open": [[out]]}, r)
+          and used(True) == {"xdg-open": [[out]]}, r)
     r = h.ttt(*art, "--open", env=env)
     check("--open, in a pipe: the opener gets the file, and no viewer runs",
-          r[0] == 0 and used() == {"xdg-open": [[out]]}, r)
+          r[0] == 0 and used(True) == {"xdg-open": [[out]]}, r)
     r = h.ttt(*art, "--open", "--via", "chafa", env=env)
     check("--open with --via chafa: both", r[0] == 0
-          and used() == {"chafa": [[out]], "xdg-open": [[out]]}, r)
+          and used(True) == {"chafa": [[out]], "xdg-open": [[out]]}, r)
 
     p = subprocess.run([td.TTT, "-C", "unit-a", "image", "a red apple", "--out", "-"], env=env,
                        cwd=h.root, capture_output=True, timeout=60)
@@ -481,7 +489,141 @@ def hostile():
           head[:400])
 
 
-GROUPS = {g.__name__: g for g in (layout, html, hostile, dialog, image, words)}
+def fake_rich(h, how):
+    """A `rich` on PYTHONPATH that breaks: "print" raises in Console.print, "import" exits."""
+    d = os.path.join(h.root, "fake-" + how, "rich")
+    os.makedirs(d)
+    open(os.path.join(d, "__init__.py"), "w").write("raise SystemExit(7)\n" if how == "import" else "")
+    open(os.path.join(d, "markdown.py"), "w").write("class Markdown:\n    def __init__(self, t): pass\n")
+    open(os.path.join(d, "console.py"), "w").write(
+        "class Console:\n    def __init__(self, **k): pass\n"
+        "    def print(self, *a): raise RuntimeError('rich is broken')\n")
+    return os.path.dirname(d)
+
+
+def survive():
+    print("== a person always gets the answer: a layout engine that breaks costs the layout only ==")
+    h = Home()
+    env = bare(h)
+    env["PYTHONPATH"] = fake_rich(h, "print") + os.pathsep + env["PYTHONPATH"]
+    r = show(h, env, "layout")
+    check("the rich module raises: the text as written, one notice, exit 0",
+          r[0] == 0 and r[1] == MD and "Traceback" not in r[2]
+          and len(r[2].strip().split("\n")) == 1 and r[2].strip(), r)
+
+    for how in ("print", "import"):
+        h = Home()
+        zen = stub(h, "zenity", "pass")
+        dev, env = unit(h)
+        env["PYTHONPATH"] = fake_rich(h, how) + os.pathsep + env["PYTHONPATH"]
+        r = h.ttt("dialog", "hi", "--as", "rich", env=env)
+        c = calls(zen)
+        check("rich breaks (%s), zenity: the window shows the answer as written, exit 0" % how,
+              r[0] == 0 and r[1] == MD and len(c) == 1 and c[0]["stdin"].strip() == MD.strip()
+              and "Traceback" not in r[2], (r, c))
+        r = h.ttt("dialog", "hi", "--as", "rich", "--via", "terminal", env=env)
+        check("rich breaks (%s), terminal in a pipe: the answer, exit 0" % how,
+              r[0] == 0 and r[1] == MD and "Traceback" not in r[2], r)
+        rc, term, piped = on_tty(h, ["dialog", "hi", "--as", "rich", "--via", "terminal"], env)
+        check("rich breaks (%s), on a terminal: the answer is on the screen, exit 0" % how,
+              rc == 0 and "**two**" in term and "Traceback" not in term, (rc, term))
+        dev.stop()
+
+    h = Home()
+    prose = ("Put metadata in the <head> element, and a <title> in it.\n\nSecond paragraph, "
+             "with a <select> and an <svg> named.\n\n![a chart](https://example.invalid/c.png)\n\nLast line.\n")
+    r = show(h, bare(h, TTT_VERBOSE="1"), "html", text=prose)
+    page = open(r[1].strip()).read() if r[0] == 0 else ""
+    body = page.split("<body>", 1)[-1]
+    check("an answer that names HTML tags in prose is shown to its last line",
+          "Second paragraph" in body and "Last line." in body and "Put metadata" in body, (r, body[-400:]))
+    check("…and a picture leaves its description behind", "a chart" in body and "<img" not in body,
+          body[-400:])
+    stub(h, "duckeye", "sys.stdout.write('<p>before</p><script>never closed <p>the rest of the answer</p>')")
+    r = show(h, bare(h, TTT_VERBOSE="1"), "html", text="the whole answer, as written\n")
+    page = open(r[1].strip()).read() if r[0] == 0 else ""
+    check("a script tag that never closes: the page falls back to the text as written",
+          "engine=pre" in r[2] and "the whole answer, as written" in page and "<script" not in page,
+          (r, page[-300:]))
+
+    h = Home()
+    slow = stub(h, "xdg-open", "import time; time.sleep(6)")
+    dev, env = unit(h)
+    began = time.time()
+    r = h.ttt("dialog", "hi", "--via", "browser", env=env)
+    took = time.time() - began
+    check("--via browser does not wait for the opener to end",
+          r[0] == 0 and took < 4 and len(calls(slow, wait=3)) == 1, (r, took))
+    dev.stop()
+    h = Home()
+    dev, env, logs, out = painter(h)
+    slow = stub(h, "xdg-open", "import time; time.sleep(6)")
+    began = time.time()
+    r = h.ttt("-C", "unit-a", "image", "a red apple", "--out", out, "--open", env=env)
+    took = time.time() - began
+    check("image --open does not wait for the opener to end, and does not stop it",
+          r[0] == 0 and took < 4 and calls(slow, wait=3) and "could not" not in r[2], (r, took))
+    dev.stop()
+
+
+def without(h, *names):
+    """A PATH with the stubs and every system program but `names` (a folder of links)."""
+    d = os.path.join(h.root, "sysbin")
+    os.makedirs(d)
+    for name in os.listdir("/usr/bin"):
+        if name not in names:
+            os.symlink(os.path.join("/usr/bin", name), os.path.join(d, name))
+    return h.bin + os.pathsep + d
+
+
+def fake_tk(h):
+    """A `tkinter` on PYTHONPATH that records each window's text and returns at once."""
+    d = os.path.join(h.root, "fake-tk", "tkinter")
+    os.makedirs(d)
+    log = os.path.join(h.root, "tk.calls")
+    open(os.path.join(d, "__init__.py"), "w").write(
+        "import unittest.mock as _m\n"
+        "Tk = _m.MagicMock()\nLabel = _m.MagicMock()\nEntry = _m.MagicMock()\n")
+    open(os.path.join(d, "scrolledtext.py"), "w").write(
+        "import unittest.mock as _m\n"
+        "class ScrolledText(_m.MagicMock):\n"
+        "    def insert(self, where, text):\n"
+        "        open(%r, 'a').write(text)\n" % log)
+    return os.path.dirname(d), log
+
+
+def chain():
+    print("== with no --via, the dialog takes the first place that works: zenity, tkinter, terminal ==")
+    h = Home()
+    dev, env = unit(h)
+    env["PATH"] = without(h, "zenity")
+    tkpath, tklog = fake_tk(h)
+    r = h.ttt("dialog", "hi", env=env)
+    check("a display, no zenity, no tkinter: the terminal, exit 0, one notice",
+          r[0] == 0 and r[1] == MD and "using text" in r[2], r)
+    env["PYTHONPATH"] = tkpath + os.pathsep + env["PYTHONPATH"]
+    r = h.ttt("dialog", "hi", env=env)
+    shown = open(tklog).read() if os.path.exists(tklog) else ""
+    check("a display, no zenity, tkinter: a tkinter window shows the answer, and no notice",
+          r[0] == 0 and r[1] == MD and shown.strip() == MD.strip() and "using text" not in r[2], (r, shown))
+    env.pop("DISPLAY")
+    forget(tklog)
+    r = h.ttt("dialog", "hi", env=env)
+    check("no display: the terminal, also with tkinter installed",
+          r[0] == 0 and r[1] == MD and not os.path.exists(tklog) and "using text" in r[2], r)
+    dev.stop()
+    h = Home()
+    zen = stub(h, "zenity", "pass")
+    dev, env = unit(h)
+    tkpath, tklog = fake_tk(h)
+    env["PYTHONPATH"] = tkpath + os.pathsep + env["PYTHONPATH"]
+    r = h.ttt("dialog", "hi", env=env)
+    check("zenity and tkinter both here: zenity", r[0] == 0 and len(calls(zen)) == 1
+          and not os.path.exists(tklog), r)
+    dev.stop()
+
+
+GROUPS = {g.__name__: g for g in (layout, html, hostile, dialog, image, words, survive, chain)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
