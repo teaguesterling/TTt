@@ -398,6 +398,7 @@ fi
 # collect optional flags
 PATH_ARG="$PWD"; SMART=0; TRANSPARENT=0; OUT_ARG=""; PX_ARG=""; FILE_ARG=""; ALL=0; ENGINE_ARG=""; MODEL_ARG=""; STAMPS=0; ARGS=(); LIST_ARG=""
 ERRORS=0; N_ARG=""; POST_ARG=""; SESSION_ARG=""; VOICE_ARG=""; LANG_ARG=""; PLAY=0; SECS_ARG=""; DIALOG=0; TEXT_ARG=""; TEMPLATE_ARG=""; FULL=0; DRYRUN=0; ANSWER=0; ALLOWWHERE=0
+CHOICES=(); PICK_OTHER=0; PICK=0
 AS_ARG=""; VIA_ARG=""; OPEN=0; LIBRARIAN=0; TOPK_ARG=""; RAW=0; CHARS_ARG=""; CORPUS_ARG=""; CODE=0; PATH_SET=0; JSON=0; ALIASES=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -451,6 +452,12 @@ while [ $# -gt 0 ]; do
     --as=*|--via=*) [ -n "${1#*=}" ] || { echo "ttt $cmd: ${1%%=*} needs a value" >&2; exit 2; }
       if [ "${1%%=*}" = --as ]; then AS_ARG="${1#*=}"; else VIA_ARG="${1#*=}"; fi; shift;;
     --open) OPEN=1; shift;;
+    --choices) [ -n "${2:-}" ] || { echo "ttt $cmd: --choices needs a value" >&2; exit 2; }
+      CHOICES+=("$2"); shift 2;;
+    --choices=*) [ -n "${1#*=}" ] || { echo "ttt $cmd: --choices needs a value" >&2; exit 2; }
+      CHOICES+=("${1#*=}"); shift;;
+    --other) PICK_OTHER=1; shift;;
+    --pick) PICK=1; shift;;
     --voice-list) LIST_ARG=voice; shift;;
     --model-list) LIST_ARG=model; shift;;
     --engine-list) LIST_ARG=engine; shift;;
@@ -466,6 +473,53 @@ case "$cmd" in
   *) [ -z "$AS_ARG$VIA_ARG" ] || { echo "ttt $cmd: --as and --via are for ttt dialog and ttt image" >&2; exit 2; };;
 esac
 [ "$OPEN" = 0 ] || [ "$cmd" = image ] || { echo "ttt $cmd: --open is for ttt image" >&2; exit 2; }
+
+# Where a person picks one option: --via, or the first that works (zenity,
+# tkinter, the terminal). This runs before the device is asked anything.
+pick_place() {
+  local d="${DISPLAY:-}${WAYLAND_DISPLAY:-}"
+  case "$VIA_ARG" in
+    "") if [ -n "$d" ] && command -v zenity >/dev/null 2>&1; then PICK_VIA=zenity
+        elif [ -n "$d" ] && "$PY" -c 'import tkinter' 2>/dev/null; then PICK_VIA=tk
+        elif { : </dev/tty; } 2>/dev/null; then PICK_VIA=terminal
+        else echo "ttt $cmd: no display and no terminal to ask on" >&2; exit 2; fi;;
+    zenity) command -v zenity >/dev/null 2>&1 || missing "zenity for --via zenity" "install it, or use --via terminal"
+            [ -n "$d" ] || missing "a display for --via zenity" "there is none here; use --via terminal"
+            PICK_VIA=zenity;;
+    tk) "$PY" -c 'import tkinter' 2>/dev/null \
+          || missing "tkinter for --via tk" "install the python3-tk package, or use another --via"
+        [ -n "$d" ] || missing "a display for --via tk" "there is none here; use --via terminal"
+        PICK_VIA=tk;;
+    terminal) { : </dev/tty; } 2>/dev/null || missing "a terminal for --via terminal" "there is none here"
+              PICK_VIA=terminal;;
+    browser) echo "ttt $cmd: a browser page cannot return a choice; --via takes zenity, terminal or tk here" >&2; exit 2;;
+    *) echo "ttt $cmd: --via takes zenity, terminal or tk here, not '$VIA_ARG'" >&2; exit 2;;
+  esac
+}
+# pick_one TITLE: a JSON list of options on stdin -> the picked label on stdout
+# (--json: the option). Exit 1 when the person cancels.
+pick_one() {
+  local got
+  got="$("$PY" "$HERE/tiiny-show.py" pick --via "$PICK_VIA" --title "$1" $([ "$PICK_OTHER" = 1 ] && echo --other))" || exit $?
+  JSON="$JSON" "$PY" -c '
+import json, os, sys
+o = json.loads(sys.argv[1]); o.pop("index", None)
+print(json.dumps(o, ensure_ascii=False) if os.environ["JSON"] == "1" else o["label"])' "$got"
+}
+
+# ttt dialog --choices A --choices B "Question": the pick with no model.
+if [ ${#CHOICES[@]} -gt 0 ]; then
+  [ "$cmd" = dialog ] || { echo "ttt $cmd: --choices is for ttt dialog" >&2; exit 2; }
+  [ ${#CHOICES[@]} -ge 2 ] || { echo "ttt dialog: --choices needs at least two" >&2; exit 2; }
+  [ -z "$AS_ARG" ] || { echo "ttt dialog: --as lays out an answer; --choices has none" >&2; exit 2; }
+  pick_place
+  "$PY" -c 'import json, sys; print(json.dumps([{"label": a, "detail": ""} for a in sys.argv[1:]]))' "${CHOICES[@]}" \
+    | pick_one "${ARGS[0]:-Pick one}"
+  exit 0
+fi
+[ "$PICK_OTHER" = 0 ] || [ "$cmd" = options ] \
+  || { echo "ttt $cmd: --other goes with --choices (or with ttt options --pick)" >&2; exit 2; }
+[ "$PICK" = 0 ] || [ "$cmd" = options ] || { echo "ttt $cmd: --pick is for ttt options" >&2; exit 2; }
 
 # A list flag prints the choices for this command and runs nothing: no payload,
 # no model loaded. The voices and the engines need no device.
