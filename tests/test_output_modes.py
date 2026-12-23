@@ -628,7 +628,53 @@ def chain():
     dev.stop()
 
 
-GROUPS = {g.__name__: g for g in (layout, html, hostile, dialog, image, words, survive, chain)}
+def minors():
+    print("== small faults from the review: a flag with no value, a flag on the wrong command, leftovers ==")
+    h = Home()
+    stub(h, "zenity", "pass")
+    dev, env = unit(h)
+    n = len(dev.requests)
+    for argv in (["dialog", "hi", "--via"], ["dialog", "hi", "--as"], ["dialog", "hi", "--via", ""],
+                 ["dialog", "hi", "--via="], ["image", "x", "--via"]):
+        r = h.ttt(*argv, env=env)
+        flag = argv[2].rstrip("=")
+        check("%s: a flag with no value is exit 2 and names the flag" % " ".join(argv),
+              r[0] == 2 and flag in r[2] and "value" in r[2], r)
+    for argv, word in ((["dialog", "hi", "--open"], "--open"), (["say", "hi", "--open"], "--open"),
+                       (["ask", "x", "--via", "tk"], "--via"), (["code", "x", "--as", "rich"], "--as")):
+        r = h.ttt(*argv, env=env)
+        check("%s: the flag is for another command, exit 2" % " ".join(argv),
+              r[0] == 2 and word in r[2] and ("ttt image" in r[2] or "ttt dialog" in r[2]), r)
+    check("none of these asked the device anything", not dev.requests[n:], dev.requests[n:])
+    dev.stop()
+
+    h = Home()
+    dev = FakeDevice(running=[CHAT], installed=[CHAT, QIMG]).start()
+    h.unit("unit-a", dev)
+    vendor_painter(h, "fail")
+    env = dict(h.env(), PATH=h.bin + os.pathsep + "/usr/bin:/bin")
+    tmp = os.path.join(h.root, "tmp")
+    os.makedirs(tmp)
+    p = subprocess.run([td.TTT, "-C", "unit-a", "image", "a red apple", "--out", "-"],
+                       env=dict(env, TMPDIR=tmp), capture_output=True)
+    check("--out - when the device fails: no file is left behind",
+          p.returncode != 0 and os.listdir(tmp) == [] and p.stdout == b""
+          and b"HTTP 500" in p.stderr, (p.returncode, os.listdir(tmp), p.stderr[-200:]))
+    dev.stop()
+
+    for flags, after in (((), [CHAT, QIMG]), (("-R",), [CHAT])):
+        h = Home()
+        dev, env, logs, out = painter(h)
+        r = h.ttt(*flags, "-C", "unit-a", "image", "a red apple", "--out", out, "--via", "file", env=env)
+        check("image %s, nothing unloaded to fit the model: afterwards %s is loaded"
+              % (" ".join(flags) or "(no -R)", " and ".join(m.split("/")[-1] for m in after)),
+              r[0] == 0 and sorted(dev.running) == sorted(after), (dev.running, r))
+        if flags:
+            check("…and -R says that it unloaded the model", "unloaded " + QIMG in r[2], r)
+        dev.stop()
+
+
+GROUPS = {g.__name__: g for g in (layout, html, hostile, dialog, image, words, survive, chain, minors)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
