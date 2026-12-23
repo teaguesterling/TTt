@@ -694,7 +694,9 @@ class Device:
             self.ensure_service_model(model)
             yield
         finally:
-            if mine:               # this run loaded it, also on a unit with nothing loaded
+            # This run loaded it. With nothing loaded before and no -R there is
+            # nothing to say or to give back, so the device is not asked again.
+            if mine and (before or restore):
                 up = self.running()
                 self._give_back(model, [m for m in before if m not in up], chat, restore,
                                 model in up)
