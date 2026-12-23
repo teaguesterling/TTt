@@ -505,7 +505,7 @@ def extras():
 
 
 COMMANDS = ("ask prompt dialog code review judge decide rerank duckeye do image ocr embed say "
-            "asr listen music status top models load unload unlock doctor logs api tiiny").split()
+            "asr listen music config status top models load unload unlock doctor logs api tiiny").split()
 
 
 def help_():
