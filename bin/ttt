@@ -383,7 +383,7 @@ unset TTT_CHAT_ROLE
 case "$cmd" in
   code|review) [ "${TTT_VIA_WOOLLAMA:-}" = 1 ] || export TTT_CHAT_ROLE=coder;;
   judge|decide) [ "${TTT_VIA_WOOLLAMA:-}" = 1 ] || export TTT_CHAT_ROLE=fast;;
-  ask|prompt|dialog|duckeye|rerank) export TTT_CHAT_ROLE=fast;;
+  ask|prompt|dialog|options|duckeye|rerank) export TTT_CHAT_ROLE=fast;;
 esac
 
 # These take their own flags, so they leave before ttt's flag parser.
@@ -420,7 +420,7 @@ while [ $# -gt 0 ]; do
     --text) TEXT_ARG="$2"; shift 2;;
     --text=*) TEXT_ARG="${1#*=}"; shift;;
     --file=*) FILE_ARG="${1#*=}"; shift;;
-    --template) TEMPLATE_ARG="$2"; shift 2;;
+    --template|-T) TEMPLATE_ARG="$2"; shift 2;;
     --template=*) TEMPLATE_ARG="${1#*=}"; shift;;
     --voice) VOICE_ARG="$2"; shift 2;;
     --lang|--language) LANG_ARG="$2"; shift 2;;
@@ -542,7 +542,7 @@ fi
 # Resolve the device for the commands that talk to it. (ocr decides by engine.)
 case "$cmd" in
   code|review|judge) [ "${TTT_VIA_WOOLLAMA:-}" = 1 ] || need_device;;
-  ask|image|embed|asr|say|music|rerank|duckeye|prompt|dialog|unlock|logs|doctor|api)
+  ask|image|embed|asr|say|music|rerank|duckeye|prompt|dialog|options|unlock|logs|doctor|api)
     need_device;;
 esac
 
@@ -1494,6 +1494,22 @@ PYEOF
       exec "$PY" "$HERE/tiiny-duckeye.py" "$DQ" "${DARGS[@]}"
     ;;
 
+  options)
+    # The model lays out the choices for a question. Everything that needs no
+    # model is checked first.
+    case "$N_ARG" in ""|[2-9]) ;;
+      *) echo "ttt options: -n takes a number from 2 to 9, not '$N_ARG'" >&2; exit 2;; esac
+    if [ -n "$TEMPLATE_ARG" ] && [ ! -f "$TEMPLATE_ARG" ]; then
+      echo "ttt options: no such template: $TEMPLATE_ARG" >&2; exit 1
+    fi
+    QTEXT="$(payload_text 'ttt options "<question>" | -   [-n N] [-T FILE] [--json] [--pick [--other]]')"
+    OARGS=()
+    if [ -n "$N_ARG" ]; then OARGS+=(-n "$N_ARG"); fi
+    if [ -n "$TEMPLATE_ARG" ]; then OARGS+=(--template "$TEMPLATE_ARG"); fi
+    if [ "$JSON" = 1 ]; then OARGS+=(--json); fi
+    require_model "$cmd" >/dev/null || exit 1
+    tlx "$HERE/tiiny-options.py" "$QTEXT" ${OARGS[@]+"${OARGS[@]}"}
+    ;;
   prompt|dialog)
     # Plumbing first: text in, text out, chatter on stderr, so this composes.
     #
