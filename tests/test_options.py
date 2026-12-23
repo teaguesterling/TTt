@@ -32,6 +32,37 @@ ZENITY = ("import os\n"
           "sys.exit(int(os.environ.get('ZRC', '0')))")
 
 
+def tk_script(h):
+    """A `tkinter` on PYTHONPATH with a list that works. mainloop() presses the key
+    in TK_KEY; TK_SELECT is the row the person clicked first; TK_TYPED is in the entry."""
+    d = os.path.join(h.root, "tk-script", "tkinter")
+    os.makedirs(d, exist_ok=True)
+    open(os.path.join(d, "__init__.py"), "w").write(
+        "import os\n"
+        "class _W:\n"
+        "    def __init__(self, *a, **k): self.keys = {}\n"
+        "    def pack(self, **k): pass\n"
+        "    def title(self, t): pass\n"
+        "    def bind(self, key, f): self.keys[key] = f\n"
+        "    def focus_set(self): pass\n"
+        "    def destroy(self): pass\n"
+        "class Tk(_W):\n"
+        "    def mainloop(self): self.keys[os.environ['TK_KEY']](None)\n"
+        "class Label(_W): pass\n"
+        "class Entry(_W):\n"
+        "    def get(self): return os.environ.get('TK_TYPED', '')\n"
+        "class Listbox(_W):\n"
+        "    def __init__(self, *a, **k):\n"
+        "        _W.__init__(self); self.rows = []; self.sel = ()\n"
+        "    def insert(self, where, text): self.rows.append(text)\n"
+        "    def selection_set(self, i): self.sel = (i,)\n"
+        "    def activate(self, i): pass\n"
+        "    def curselection(self):\n"
+        "        s = os.environ.get('TK_SELECT')\n"
+        "        return (int(s),) if s else self.sel\n")
+    return os.path.dirname(d)
+
+
 def with_tty(argv, env, feed="", stdin="", cwd=None, wait=20):
     """Run argv in a new session whose terminal (/dev/tty) is a pty; stdout and stderr are pipes.
 
@@ -145,10 +176,20 @@ def pick():
     check("…and the object that comes back holds the label as it was given",
           rc == 0 and (js(out) or {}).get("label") == nasty[0]["label"], (rc, out))
 
-    tkpath, tklog = om.fake_tk(h)
-    r = no_tty(pick_cmd("--via", "tk"), dict(env, PYTHONPATH=tkpath + os.pathsep + env["PYTHONPATH"]), data)
-    check("tk: the window is built without an error (the fake picks nothing: exit 1)",
-          r[0] == 1 and "Traceback" not in r[2], r)
+    tkenv = dict(env, PYTHONPATH=tk_script(h) + os.pathsep + env["PYTHONPATH"])
+    r = no_tty(pick_cmd("--via", "tk"), dict(tkenv, TK_KEY="<Return>"), data)
+    check("tk: Enter with no other action picks the first row (the list has the focus and a selection)",
+          r[0] == 0 and r[2] == "" and (js(r[1]) or {}).get("index") == 0, r)
+    r = no_tty(pick_cmd("--via", "tk"), dict(tkenv, TK_KEY="<Return>", TK_SELECT="2"), data)
+    check("tk: the selected row comes back", r[0] == 0 and (js(r[1]) or {}).get("label") == THREE[2]["label"], r)
+    r = no_tty(pick_cmd("--via", "tk"), dict(tkenv, TK_KEY="<Escape>"), data)
+    check("tk: Escape is a cancel: exit 1, nothing on stdout", r[0] == 1 and r[1] == "" and r[2] == "", r)
+    r = no_tty(pick_cmd("--via", "tk", "--other"), dict(tkenv, TK_KEY="<Return>", TK_TYPED="Pizza"), data)
+    check("tk --other: a typed answer comes back marked",
+          r[0] == 0 and js(r[1]) == {"label": "Pizza", "detail": "", "other": True}, r)
+    broken = om.no_tk(h, "class TclError(Exception): pass\ndef Tk(*a, **k): raise TclError('no display')")
+    r = no_tty(pick_cmd("--via", "tk"), dict(env, PYTHONPATH=broken + os.pathsep + env["PYTHONPATH"]), data)
+    check("tk that cannot open a window: exit 3, not the exit 1 of a cancel", r[0] == 3 and r[1] == "", r)
     r = no_tty(pick_cmd("--via", "tk"), env, data)
     check("tk with no tkinter: exit 3", r[0] == 3 and "python3-tk" in r[2], r)
     for bad in ("[]", "{}", "not json", json.dumps([{"detail": "no label"}])):
@@ -319,6 +360,14 @@ def options():
     dev.stop()
 
     h = Home()
+    dev, env = om.unit(h, reply="[" * 100000 + "]" * 100000)
+    r = h.ttt("options", "dinner?", env=env)
+    check("an answer nested 100000 deep: an error with no traceback, after one more try",
+          r[0] == 1 and r[1] == "" and "Traceback" not in r[2] and len(chats(dev, 0)) == 2,
+          (r[0], r[1][:80], r[2][-300:], len(chats(dev, 0))))
+    dev.stop()
+
+    h = Home()
     dev, env = om.unit(h, reply=["I would pick tea.", ANSWER])
     r = h.ttt("options", "dinner?", env=env)
     check("a bad first answer, a good second: exit 0 after two requests",
@@ -412,7 +461,17 @@ def words():
           and "--choices" in manual, "manual")
 
 
-GROUPS = {g.__name__: g for g in (pick, choices, options, pickflow, words)}
+def vendor():
+    print("== status, top and models are the vendor CLI's: the new flags are its words there ==")
+    for words in (("status", "-T", "5"), ("status", "--template", "x"), ("top", "--pick"), ("models", "--other"),
+                  ("status", "--choices", "x")):
+        h = Home()
+        r = h.ttt(*words, env=h.env())
+        check("ttt %s: the vendor CLI gets %s" % (" ".join(words), " ".join(words[1:])),
+              h.vendor_argv()[-len(words):] == list(words), (r, h.vendor_argv()))
+
+
+GROUPS = {g.__name__: g for g in (pick, choices, options, pickflow, words, vendor)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
