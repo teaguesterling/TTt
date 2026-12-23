@@ -1217,6 +1217,7 @@ rapidocr
 - `--model-list` prints the models for that command that are installed on the unit, best first. In a terminal, each line also says "loaded" or "installed". Any other installed model id is accepted too.
 - `--voice-list` prints the voices of `Supertone/supertonic-3`, the default speech model. Another speech model has its own voices; the device refuses a voice that the loaded model does not have.
 - On a command without that choice, a list flag is an error (exit 2).
+- `--model` also works on `ask`, `prompt`, `dialog` and `options`. There it names the chat model that answers. If that model is installed and not loaded, ttt loads it and says so; the device unloads other models when there is no room. These four commands have no `--model-list`: `ttt models` prints the ids.
 
 ### Quiet and verbose
 

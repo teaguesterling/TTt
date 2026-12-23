@@ -19,6 +19,8 @@ VOLUME = ("--volume N", "With --play: how loud, 0 to 100, like your desktop's vo
                         "(default: TTT_VOLUME, else 100). The saved file is not changed.")
 MODEL = ("--model ID", "Use this model, not the default one. --model-list prints the "
                        "models for this command that are installed, and stops.")
+CHATMODEL = ("--model ID", "Ask this chat model, not the one that is loaded. If it is not "
+                           "loaded, ttt loads it. ttt models prints the ids.")
 STDIN = "TEXT can be an argument, - for stdin, --text TEXT, or --file FILE."
 RESTORE = ("-R, --restore", "Afterwards, unload this model and load again what the device "
                             "unloaded for it. TTT_RESTORE=1 does this every time.")
@@ -45,13 +47,14 @@ HELP = {
                 ("--chars N", "With --librarian: longest passage."),
                 ("--corpus FILE", "With --librarian: tiibrarian's paths file."),
                 ("--raw", "With --librarian: show the passages only."),
-                SMART]),
+                CHATMODEL, SMART]),
     "prompt": (["ttt prompt [TEXT]"],
                "Text in, text out, for pipes. Reads stdin when there is no argument." + FAST, [
                    ("--template FILE", "Put the text where FILE says {{input}}."),
                    ("--dialog", "Ask and answer as ttt dialog does, with its --as and --via."),
                    ("--as plain|rich", "With --dialog: see ttt dialog."),
-                   ("--via zenity|terminal|browser|tk", "With --dialog: see ttt dialog.")]),
+                   ("--via zenity|terminal|browser|tk", "With --dialog: see ttt dialog."),
+                   CHATMODEL]),
     "dialog": (["ttt dialog [TEXT]"],
                "Like prompt, for a person: it asks when you give no text, and it shows the "
                "answer. Stdout still gets the answer as the model wrote it, so a dialog "
@@ -69,7 +72,7 @@ HELP = {
                     "the dialog shows the choices and prints the one you pick. No model is "
                     "asked. Cancel is exit 1. --via takes zenity, terminal or tk here."),
                    ("--other", "With --choices: also take an answer that you type."),
-                   JSON]),
+                   CHATMODEL, JSON]),
     "options": (["ttt options QUESTION"],
                 "The model lays out 2 to 5 choices for a question: a label for each, and one "
                 "line on what it costs or gives. A pipe gets number, label and line with tabs "
@@ -85,7 +88,7 @@ HELP = {
                      "first that works: zenity, tkinter, the terminal."),
                     ("--json", "The list as JSON objects with label and detail. With --pick, "
                      "the picked object."),
-                    MODEL, SMART]),
+                    CHATMODEL, SMART]),
     "code": (["ttt code TEXT"], "Ask the device to write code. " + STDIN + CODER, [SMART]),
     "review": (["ttt review FILE"],
                "A first-pass code review of one file: real defects, with line numbers. "

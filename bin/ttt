@@ -610,6 +610,13 @@ case "$cmd" in
 esac
 
 if [ "$SMART" = 1 ] && [ -n "${TTT_CHAT_ROLE:-}" ]; then export TTT_CHAT_ROLE=smart; fi
+# --model on a command that asks the chat model names that model
+# (tiinylib.require_chat_model). Like the role, it is ttt's to set.
+unset TTT_CHAT_MODEL
+case "$cmd" in
+  ask|prompt|dialog|options) [ -z "$MODEL_ARG" ] || export TTT_CHAT_MODEL="$MODEL_ARG"
+    unset TTT_MODEL_FLAG;;      # these have no --model-list for a message to name
+esac
 if [ "$SMART" = 1 ] && [ -n "$KEY" ]; then
   case "$cmd" in
     ask|code|review)
