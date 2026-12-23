@@ -205,6 +205,14 @@ manage() {
   tlx "$HERE/tiinylib.py" manage "$@" ${j[@]+"${j[@]}"}
 }
 
+# Can tkinter open a window here? It opens one and closes it. A display that
+# does not answer (a dead ssh -X, say) ends the check after 15 s: the alarm
+# stops the process. 15 s, because a slow remote display took 11 s (measured
+# with 300 ms of delay). The group keeps bash's "Alarm clock" line off stderr.
+tk_opens() {
+  { "$PY" -c 'import signal, tkinter; signal.alarm(15); tkinter.Tk().destroy()'; } >/dev/null 2>&1
+}
+
 # A command that needs something optional says what, and exits 3.
 missing() { echo "ttt $cmd: needs $1 — $2" >&2; exit 3; }
 
@@ -400,7 +408,7 @@ fi
 # collect optional flags
 PATH_ARG="$PWD"; SMART=0; TRANSPARENT=0; OUT_ARG=""; PX_ARG=""; FILE_ARG=""; ALL=0; ENGINE_ARG=""; MODEL_ARG=""; STAMPS=0; ARGS=(); LIST_ARG=""
 ERRORS=0; N_ARG=""; POST_ARG=""; SESSION_ARG=""; VOICE_ARG=""; LANG_ARG=""; PLAY=0; VOLUME_ARG=""; SECS_ARG=""; DIALOG=0; TEXT_ARG=""; TEMPLATE_ARG=""; FULL=0; DRYRUN=0; ANSWER=0; ALLOWWHERE=0
-LIBRARIAN=0; TOPK_ARG=""; RAW=0; CHARS_ARG=""; CORPUS_ARG=""; CODE=0; PATH_SET=0; JSON=0; ALIASES=0
+AS_ARG=""; VIA_ARG=""; OPEN=0; LIBRARIAN=0; TOPK_ARG=""; RAW=0; CHARS_ARG=""; CORPUS_ARG=""; CODE=0; PATH_SET=0; JSON=0; ALIASES=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --dialog) DIALOG=1; shift;;
@@ -450,6 +458,11 @@ while [ $# -gt 0 ]; do
     --timestamps) STAMPS=1; shift;;
     --engine) ENGINE_ARG="$2"; shift 2;;
     --model) MODEL_ARG="$2"; export TTT_MODEL_FLAG=1; shift 2;;
+    --as|--via) [ -n "${2:-}" ] || { echo "ttt $cmd: $1 needs a value" >&2; exit 2; }
+      if [ "$1" = --as ]; then AS_ARG="$2"; else VIA_ARG="$2"; fi; shift 2;;
+    --as=*|--via=*) [ -n "${1#*=}" ] || { echo "ttt $cmd: ${1%%=*} needs a value" >&2; exit 2; }
+      if [ "${1%%=*}" = --as ]; then AS_ARG="${1#*=}"; else VIA_ARG="${1#*=}"; fi; shift;;
+    --open) OPEN=1; shift;;
     --voice-list) LIST_ARG=voice; shift;;
     --model-list) LIST_ARG=model; shift;;
     --engine-list) LIST_ARG=engine; shift;;
@@ -457,6 +470,18 @@ while [ $# -gt 0 ]; do
     *) ARGS+=("$1"); shift;;
   esac
 done
+
+# The flags that say how a result is shown belong to the commands that show one.
+# On another command they were once taken silently, so say it.
+case "$cmd" in
+  dialog|prompt|image) ;;
+  status|top|models)   # the vendor CLI's commands: the words are its own
+    if [ -n "$AS_ARG" ]; then ARGS+=(--as "$AS_ARG"); AS_ARG=""; fi
+    if [ -n "$VIA_ARG" ]; then ARGS+=(--via "$VIA_ARG"); VIA_ARG=""; fi
+    if [ "$OPEN" = 1 ]; then ARGS+=(--open); OPEN=0; fi;;
+  *) [ -z "$AS_ARG$VIA_ARG" ] || { echo "ttt $cmd: --as and --via are for ttt dialog and ttt image" >&2; exit 2; };;
+esac
+[ "$OPEN" = 0 ] || [ "$cmd" = image ] || { echo "ttt $cmd: --open is for ttt image" >&2; exit 2; }
 
 # A list flag prints the choices for this command and runs nothing: no payload,
 # no model loaded. The voices and the engines need no device.
@@ -719,6 +744,31 @@ PYEOF
     IMG_PROMPT="$(payload_text 'ttt image "<prompt>" | FILE | -   [--transparent] [--px N] [--model ID] [--out FILE] [-R]')"
     ARGS=("$IMG_PROMPT")
     OUT="${OUT_ARG:-./ttt-image-$(date +%H%M%S).png}"
+    # How the picture is shown. All of this is checked before the device is asked:
+    # a load can unload your chat model, and a picture takes about 30 s.
+    [ -z "$AS_ARG" ] || { echo "ttt image: --as is for ttt dialog; a picture takes --via" >&2; exit 2; }
+    OPENER="${TTT_OPENER:-xdg-open}"; IMG_VIA="$VIA_ARG"; IMG_STDOUT=0
+    if [ "$OUT_ARG" = "-" ]; then
+      [ -z "$VIA_ARG" ] && [ "$OPEN" = 0 ] \
+        || { echo "ttt image: --out - writes the picture to stdout; it does not go with --via or --open" >&2; exit 2; }
+      [ ! -t 1 ] || { echo "ttt image: --out - would write the bytes of the picture to this terminal; send them to a pipe or a file" >&2; exit 2; }
+      IMG_STDOUT=1; IMG_VIA=file; OUT="$(mktemp -t ttt-image-XXXXXX.png)"
+      trap 'rm -f "$OUT"' EXIT   # until the exec below; after it, the Python removes it
+    fi
+    if [ -z "$IMG_VIA" ]; then   # on a terminal, show it when that costs nothing
+      if [ -t 1 ] && [ -t 2 ] && command -v chafa >/dev/null 2>&1; then IMG_VIA=chafa; else IMG_VIA=file; fi
+    fi
+    case "$IMG_VIA" in
+      file) ;;
+      chafa|jp2a) command -v "$IMG_VIA" >/dev/null 2>&1 || missing "$IMG_VIA for --via $IMG_VIA" "install it, or use another --via";;
+      sixel) command -v chafa >/dev/null 2>&1 || command -v img2sixel >/dev/null 2>&1 \
+               || missing "chafa or img2sixel for --via sixel" "install one, or use another --via";;
+      open) OPEN=1; IMG_VIA=file;;
+      *) echo "ttt image: --via takes chafa, jp2a, sixel, open or file, not '$IMG_VIA'" >&2; exit 2;;
+    esac
+    if [ "$OPEN" = 1 ]; then
+      command -v "$OPENER" >/dev/null 2>&1 || missing "$OPENER for --open" "install it, or name another opener in TTT_OPENER"
+    fi
     if [ "$TRANSPARENT" = 1 ] || [ -n "$PX_ARG" ]; then
       "$PY" -c 'import PIL' 2>/dev/null \
         || missing "Pillow for --transparent/--px" "install it: $PY -m pip install pillow"
@@ -727,9 +777,14 @@ PYEOF
     # Checked before loading: the load may unload your chat model.
     command -v tiiny >/dev/null || missing "the vendor tiiny CLI" "it renders the picture; put it on PATH"
     PROMPT="${ARGS[0]}" TRANSPARENT="$TRANSPARENT" PX="$PX_ARG" OUT="$OUT" MODEL="$IMG_MODEL" \
+      IMG_VIA="$IMG_VIA" IMG_OPEN="$OPEN" IMG_STDOUT="$IMG_STDOUT" OPENER="$OPENER" SHOW="$HERE/tiiny-show.py" \
       tlx - <<'PYEOF'
 import os,shutil,subprocess,sys,tempfile, tiinylib as t
 prompt=os.environ["PROMPT"]; transparent=os.environ.get("TRANSPARENT")=="1"; out=os.environ["OUT"]
+if os.environ["IMG_STDOUT"]=="1":      # --out -: the file is ours, and a failed run leaves none
+    import atexit, signal
+    atexit.register(lambda: os.path.exists(out) and os.remove(out))
+    signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))   # so that atexit runs
 model=os.environ["MODEL"]
 # --transparent needs a keyable flat plate; add one if the prompt doesn't ask for a bg
 if transparent and "background" not in prompt.lower():
@@ -819,14 +874,26 @@ def go():
         except t.DeviceError as e:
             if not written:
                 raise
-            raise t.DeviceError("the picture was written to %s, but ttt %s" % (out, e),
+            where = out
+            if os.environ["IMG_STDOUT"]=="1":   # --out -: the picture is good, so deliver it
+                with open(out,"rb") as f: sys.stdout.buffer.write(f.read())
+                sys.stdout.buffer.flush()
+                where = "stdout"
+            raise t.DeviceError("the picture was written to %s, but ttt %s" % (where, e),
                                 e.kind) from None
         if code or shot!=out:
             raise t.DeviceError("`tiiny run image` %s" % ("exited %d" % code if code
                                 else "exited 0 but wrote no picture"), "reply")
 
 t.run("image", go)
-print(out)
+# The picture is on disk and the device is free again. Now show it.
+if os.environ["IMG_STDOUT"]=="1":
+    with open(out,"rb") as f: sys.stdout.buffer.write(f.read())
+else:
+    print(out, flush=True)
+    show=[sys.executable, os.environ["SHOW"], "image", "--via", os.environ["IMG_VIA"]]
+    if os.environ["IMG_OPEN"]=="1": show+=["--open", os.environ["OPENER"]]
+    subprocess.run(show+[out], stdin=subprocess.DEVNULL)
 PYEOF
     ;;
 
@@ -1414,13 +1481,37 @@ PYEOF
     # zenity entry and shows the answer in a window — for hotkeys and launchers.
     # The answer still goes to stdout either way, so a dialog can also be a
     # pipeline stage.
-    GUI=0
+    # --as says how the answer looks (plain: as the model wrote it; rich: laid
+    # out). --via says where a dialog shows it. With no --via: zenity when there
+    # is a display and zenity, else tkinter, else the terminal. Only a --via that the person
+    # named can fail; it does so here, before the device is asked anything.
+    VIA=""; SHOW_AS="${AS_ARG:-plain}"
     if [ "$cmd" = "dialog" ] || [ "$DIALOG" = 1 ]; then
-      if command -v zenity >/dev/null 2>&1 && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
-        GUI=1
-      else
-        echo "ttt $cmd: no zenity or no display — using text instead" >&2
-      fi
+      case "$SHOW_AS" in plain|rich) ;;
+        *) echo "ttt $cmd: --as takes plain or rich, not '$SHOW_AS'" >&2; exit 2;; esac
+      _display="${DISPLAY:-}${WAYLAND_DISPLAY:-}"
+      OPENER="${TTT_OPENER:-xdg-open}"
+      case "$VIA_ARG" in
+        "") if [ -n "$_display" ] && command -v zenity >/dev/null 2>&1; then VIA=zenity
+            elif [ -n "$_display" ] && tk_opens; then VIA=tk
+            else VIA=terminal; note "ttt $cmd: no zenity or no display — using text instead"; fi;;
+        zenity) command -v zenity >/dev/null 2>&1 || missing "zenity for --via zenity" "install it, or use --via terminal"
+                [ -n "$_display" ] || missing "a display for --via zenity" "there is none here; use --via terminal"
+                VIA=zenity;;
+        tk) "$PY" -c 'import tkinter' 2>/dev/null \
+              || missing "tkinter for --via tk" "install the python3-tk package, or use another --via"
+            [ -z "$_display" ] || tk_opens \
+              || missing "a tkinter that can open a window for --via tk" "this display refused it; use another --via"
+            [ -n "$_display" ] || missing "a display for --via tk" "there is none here; use --via terminal"
+            VIA=tk;;
+        browser) command -v "$OPENER" >/dev/null 2>&1 \
+                   || missing "$OPENER for --via browser" "install it, or name another opener in TTT_OPENER"
+                 VIA=browser;;
+        terminal) VIA=terminal;;
+        *) echo "ttt $cmd: --via takes zenity, terminal, browser or tk, not '$VIA_ARG'" >&2; exit 2;;
+      esac
+    elif [ -n "$AS_ARG$VIA_ARG" ]; then
+      echo "ttt prompt: --as and --via are for ttt dialog (or ttt prompt --dialog)" >&2; exit 2
     fi
     # --template is its OWN flag, not --file: the template and the payload are
     # independent, so `ttt prompt --template card.md --file question.txt` and
@@ -1433,9 +1524,15 @@ PYEOF
     fi
     # The dialog only asks when there is genuinely nothing to work from;
     # otherwise the payload rule applies and this stays a pipeline stage.
-    if [ "$GUI" = 1 ] && [ -z "${ARGS[0]:-}" ] && [ -z "$TEXT_ARG" ] && [ -z "$FILE_ARG" ] && [ -t 0 ]; then
-      QTEXT="$(zenity --entry --title="ttt" --width=420 \
-               --text="${TEMPLATE:+Fill the template — }Ask the Tiiny device:" 2>/dev/null || true)"
+    _label="${TEMPLATE:+Fill the template — }Ask the Tiiny device:"
+    if [ -n "$VIA" ] && [ -z "${ARGS[0]:-}" ] && [ -z "$TEXT_ARG" ] && [ -z "$FILE_ARG" ] && [ -t 0 ] \
+       && { [ "$VIA" != terminal ] || [ -n "$VIA_ARG" ]; }; then
+      # The entry. stdin is a terminal here, so the terminal form reads from it.
+      case "$VIA" in
+        zenity) QTEXT="$(zenity --entry --title="ttt" --width=420 --text="$_label" 2>/dev/null || true)";;
+        tk) QTEXT="$("$PY" "$HERE/tiiny-show.py" tk-entry --label "$_label" || true)";;
+        *) printf '%s ' "$_label" >&2; IFS= read -r QTEXT || true;;
+      esac
     else
       QTEXT="$(payload_text 'ttt prompt "<text>" | FILE | -   [--template FILE] [--dialog]')"
     fi
@@ -1450,10 +1547,27 @@ PYEOF
     # Same round trip as a general `ttt ask` — see device_chat, which also
     # refuses to pass off an empty reply from a thinking model as an answer.
     ANSWER="$(device_chat "$FULL" "$cmd")" || exit 1
-    printf '%s\n' "$ANSWER"
-    if [ "$GUI" = 1 ]; then
-      printf '%s' "$ANSWER" | zenity --text-info --title="ttt — $PMODEL" --width=760 --height=520 2>/dev/null || true
+    show() { printf '%s' "$ANSWER" | "$PY" "$HERE/tiiny-show.py" "$@"; }
+    # A person who reads this terminal sees the layout once; a pipe always gets
+    # the answer as the model wrote it.
+    if [ "$VIA" = terminal ] && [ "$SHOW_AS" = rich ] && [ -t 1 ]; then
+      show layout --colour || printf '%s' "$ANSWER"; echo
+    else
+      printf '%s\n' "$ANSWER"
+      if [ "$VIA" = terminal ] && [ "$SHOW_AS" = rich ] && [ -t 2 ]; then
+        { echo; show layout --colour || true; echo; } >&2
+      fi
     fi
+    case "$VIA:$SHOW_AS" in
+      zenity:plain) printf '%s' "$ANSWER" | zenity --text-info --title="ttt — $PMODEL" --width=760 --height=520 2>/dev/null || true;;
+      zenity:rich) { show layout || printf '%s\n' "$ANSWER"; } | zenity --text-info --title="ttt — $PMODEL" --width=760 --height=520 --font=monospace 2>/dev/null || true;;
+      tk:plain) show tk-text --title "ttt — $PMODEL" || true;;
+      tk:rich) show tk-text --title "ttt — $PMODEL" --rich || true;;
+      browser:*)
+        if [ "$SHOW_AS" = plain ]; then PAGE="$(show html --plain)" || PAGE=""; else PAGE="$(show html)" || PAGE=""; fi
+        if [ -n "$PAGE" ]; then "$PY" "$HERE/tiiny-show.py" open "$OPENER" "$PAGE" || true
+        else echo "ttt $cmd: could not make the page; the answer is above" >&2; fi;;
+    esac
     ;;
 
   logs)

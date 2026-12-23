@@ -49,11 +49,22 @@ HELP = {
     "prompt": (["ttt prompt [TEXT]"],
                "Text in, text out, for pipes. Reads stdin when there is no argument." + FAST, [
                    ("--template FILE", "Put the text where FILE says {{input}}."),
-                   ("--dialog", "Ask and answer in windows (needs zenity).")]),
+                   ("--dialog", "Ask and answer as ttt dialog does, with its --as and --via."),
+                   ("--as plain|rich", "With --dialog: see ttt dialog."),
+                   ("--via zenity|terminal|browser|tk", "With --dialog: see ttt dialog.")]),
     "dialog": (["ttt dialog [TEXT]"],
-               "Like prompt, with an entry window and an answer window. Needs zenity and "
-               "a display; without them it uses the terminal." + FAST, [
-                   ("--template FILE", "Put the text where FILE says {{input}}.")]),
+               "Like prompt, for a person: it asks when you give no text, and it shows the "
+               "answer. Stdout still gets the answer as the model wrote it, so a dialog "
+               "also works in a pipe." + FAST, [
+                   ("--template FILE", "Put the text where FILE says {{input}}."),
+                   ("--as plain|rich", "plain (the default) shows the answer as written. rich "
+                    "lays it out: headings, lists, tables, code. The layout comes from "
+                    "duckeye, else from the Python rich module."),
+                   ("--via zenity|terminal|browser|tk", "Where the answer is shown. With no "
+                    "--via: zenity when there is a display and zenity, else tkinter, else the terminal. "
+                    "browser makes one HTML page and opens it (xdg-open, or the program in "
+                    "TTT_OPENER). tk needs the python3-tk package. A --via that cannot work "
+                    "is an error; the default never is.")]),
     "code": (["ttt code TEXT"], "Ask the device to write code. " + STDIN + CODER, [SMART]),
     "review": (["ttt review FILE"],
                "A first-pass code review of one file: real defects, with line numbers. "
@@ -127,7 +138,14 @@ HELP = {
         RESTORE,
         ("--transparent", "Transparent background. Needs Pillow."),
         ("--px N", "An N by N pixel sprite. Needs Pillow."),
-        MODEL, OUT]),
+        MODEL,
+        ("--out FILE", "Where to write the picture. - writes it to stdout, and then nothing "
+         "is shown and no path is printed."),
+        ("--via chafa|jp2a|sixel|open|file", "How to show the picture when it is written. "
+         "file shows nothing. With no --via: chafa on a terminal when it is installed, "
+         "else file."),
+        ("--open", "Open the picture with the desktop's program for it (xdg-open, or the "
+         "program in TTT_OPENER).")]),
     "ocr": (["ttt ocr IMAGE"], "Read the text in a picture. IMAGE can be - for stdin. With the tiiny engine it "
             "makes a model that reads images the loaded chat model; -R does not change it "
             "back.", [
@@ -320,6 +338,8 @@ def complete(words):
             return list(t.LISTED_ROLES) + t.user_aliases()
         if prev in PICKS:
             return PICKS[prev]
+        if "|" in flags[prev]:              # the help spells the values out: plain|rich
+            return flags[prev].split("|")
         word = flags[prev].split()[0]
         return [FILES] if word in ("FILE", "IMAGE", "AUDIO") else [DIRS] if word == "DIR" else []
     if cur.startswith("-"):

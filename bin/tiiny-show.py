@@ -1,0 +1,360 @@
+#!/usr/bin/env python3
+"""How ttt shows an answer or a picture to a person.
+
+    tiiny-show.py layout [--colour]     text on stdin -> laid-out text on stdout
+    tiiny-show.py html [--plain]        text on stdin -> the path of one HTML page
+    tiiny-show.py tk-text --title T [--rich]   text on stdin -> a window
+    tiiny-show.py tk-entry --label L    a one-line entry window -> the text on stdout
+    tiiny-show.py open OPENER FILE      start the desktop's opener on FILE; do not wait
+    tiiny-show.py image --via NAME [--open OPENER] FILE     draw or open a picture
+
+Nothing here talks to the device. Every engine is optional and found at run time:
+duckeye first, then a Python module, then the text as it was written. A person
+always gets the answer; a missing or failing engine costs the layout only.
+"""
+import html
+import html.parser
+import io
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import tiinylib  # noqa: E402  (note, trace)
+
+CSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+PAGE = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ttt</title>
+<style>
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; }
+pre { overflow-x: auto; padding: .75rem; border: 1px solid #8884; border-radius: 4px; }
+table { border-collapse: collapse; } td, th { border: 1px solid #8886; padding: .25rem .5rem; }
+@media (prefers-color-scheme: dark) { body { background: #111; color: #ddd; } a { color: #8bf; } }
+</style></head><body>
+%s
+</body></html>
+"""
+
+
+def duckeye(text, to):
+    """duckeye's rendering of markdown `text`, or "" when it is absent, fails or is empty."""
+    exe = shutil.which("duckeye")
+    if not exe:
+        return ""
+    try:
+        p = subprocess.run([exe, "-f", "md", "-t", to, "-"], input=text, capture_output=True,
+                           text=True, timeout=20)
+    except (OSError, ValueError, subprocess.SubprocessError):   # ValueError: bytes that are not text
+        p = None
+    if p is None or p.returncode or not p.stdout.strip():
+        tiinylib.note("duckeye could not lay this out; showing it another way")
+        return ""
+    return p.stdout
+
+
+def layout(text, colour, width=100):
+    """(laid-out text, engine): engine is "duckeye", "rich" or "none" (text unchanged)."""
+    out = duckeye(text, "ansi")
+    if out:
+        return (out if colour else CSI.sub("", out)), "duckeye"
+    try:
+        from rich.console import Console
+        from rich.markdown import Markdown
+    except ImportError:
+        return text, "none"
+    try:
+        buf = io.StringIO()
+        Console(file=buf, width=width, force_terminal=colour,
+                color_system="standard" if colour else None).print(Markdown(text))
+    except Exception as e:     # the layout is a nicety; the answer is not
+        tiinylib.note("the rich module could not lay this out (%s); showing it as written"
+                      % type(e).__name__)
+        return text, "none"
+    return "\n".join(line.rstrip() for line in buf.getvalue().split("\n")), "rich"
+
+
+# What a rendered answer may hold. Everything else is left out: the answer comes
+# from a model, and a model repeats what it was given.
+TAGS = frozenset("h1 h2 h3 h4 h5 h6 p br hr blockquote pre code em strong b i u s del ins "
+                 "sub sup kbd mark ul ol li dl dt dd table thead tbody tfoot tr th td caption "
+                 "a span div".split())
+VOID = frozenset(("br", "hr"))
+SKIP = frozenset(("script", "style"))    # their text is code, so it is not shown either
+ATTRS = {"a": ("href", "title"), "td": ("colspan", "rowspan", "align"),
+         "th": ("colspan", "rowspan", "align", "scope"), "ol": ("start",), "code": ("class",)}
+LINK = re.compile(r"(https?://|mailto:|#)", re.I)
+
+
+class Tamer(html.parser.HTMLParser):
+    """Write a converter's HTML again from an allowlist of tags and attributes."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.out, self.open, self.skip = [], [], 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in SKIP:
+            self.skip += 1
+        if self.skip:
+            return
+        if tag == "img":                     # no picture is loaded; its description stays
+            alt = dict(attrs).get("alt") or ""
+            self.out.append(html.escape("[%s]" % alt, quote=False) if alt else "")
+            return
+        if tag not in TAGS:
+            return
+        kept = []
+        for name, value in attrs:
+            value = value or ""
+            if name not in ATTRS.get(tag, ()) and name != "id":
+                continue
+            if name == "href" and not LINK.match(value.strip()):
+                continue
+            if name in ("id", "class") and not re.fullmatch(r"[\w -]{1,80}", value):
+                continue
+            kept.append(' %s="%s"' % (name, html.escape(value, quote=True)))
+        self.out.append("<%s%s>" % (tag, "".join(kept)))
+        if tag not in VOID:
+            self.open.append(tag)
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag in SKIP:
+            self.skip -= 1
+
+    def handle_endtag(self, tag):
+        if tag in SKIP:
+            self.skip = max(0, self.skip - 1)
+            return
+        if self.skip or tag not in self.open:
+            return
+        while self.open:                     # close what is open inside it, too
+            inner = self.open.pop()
+            self.out.append("</%s>" % inner)
+            if inner == tag:
+                break
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.out.append(html.escape(data, quote=False))
+
+    def result(self):
+        self.close()
+        if self.skip:                        # a script or style that never closes hides the rest
+            raise ValueError("an unclosed script or style tag")
+        return "".join(self.out) + "".join("</%s>" % t for t in reversed(self.open))
+
+
+def tame(body):
+    """A converter's HTML, written again with the allowed tags and attributes only."""
+    parser = Tamer()
+    parser.feed(body)
+    return parser.result()
+
+
+def to_html(text, plain=False):
+    """(a whole HTML document, engine): engine is "duckeye", "markdown" or "pre"."""
+    if plain:
+        return PAGE % ("<pre>%s</pre>" % html.escape(text)), "pre"
+    body, engine = duckeye(text, "html"), "duckeye"
+    if not body:
+        try:
+            import markdown
+            body, engine = markdown.markdown(text, extensions=["tables", "fenced_code"]), "markdown"
+        except ImportError:
+            return PAGE % ("<pre>%s</pre>" % html.escape(text)), "pre"
+        except Exception as e:      # a converter that breaks costs the layout, not the page
+            tiinylib.note("the markdown module could not lay this out (%s); showing it as written"
+                          % type(e).__name__)
+            return PAGE % ("<pre>%s</pre>" % html.escape(text)), "pre"
+    try:
+        return PAGE % tame(body), engine
+    except ValueError as e:
+        tiinylib.note("the page could not be laid out safely (%s); showing the text as written" % e)
+        return PAGE % ("<pre>%s</pre>" % html.escape(text)), "pre"
+
+
+def runtime_dir():
+    """ttt's own directory for files of one session: only the owner reads it."""
+    base = os.environ.get("XDG_RUNTIME_DIR")
+    places = [os.path.join(base, "ttt")] if base and os.path.isdir(base) else []
+    places.append(os.path.join(tempfile.gettempdir(), "ttt-%d" % os.getuid()))
+    for path in places:             # one folder for every page, so old pages can be found
+        try:
+            os.makedirs(path, mode=0o700, exist_ok=True)
+            st = os.lstat(path)
+            if stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid():
+                os.chmod(path, 0o700)
+                return path
+        except OSError:
+            continue
+    return tempfile.mkdtemp(prefix="ttt-")
+
+
+def sweep(folder, days=1):
+    """Remove ttt's own pages in `folder` that are older than `days`."""
+    limit = time.time() - days * 86400
+    for name in os.listdir(folder):
+        path = os.path.join(folder, name)
+        try:
+            if name.startswith("answer-") and name.endswith(".html") and os.lstat(path).st_mtime < limit:
+                os.remove(path)
+        except OSError:
+            pass
+
+
+def html_file(text, plain=False):
+    """Write the page for `text`; return its path. mkstemp makes it 0600."""
+    doc, engine = to_html(text, plain)
+    folder = runtime_dir()
+    sweep(folder)
+    fd, path = tempfile.mkstemp(prefix="answer-", suffix=".html", dir=folder)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(doc)
+    tiinylib.trace("engine=%s" % engine)
+    return path
+
+
+def tk_text(title, text):
+    """A window with `text` in a monospace font, scrollable. Returns when it is closed."""
+    import tkinter
+    from tkinter import scrolledtext
+    root = tkinter.Tk()
+    root.title(title)
+    box = scrolledtext.ScrolledText(root, width=96, height=30, wrap="word", font=("monospace", 11))
+    box.insert("1.0", text)
+    box.configure(state="disabled")
+    box.pack(fill="both", expand=True)
+    root.bind("<Escape>", lambda e: root.destroy())
+    root.mainloop()
+
+
+def tk_entry(title, label):
+    """One line from the person, or None when they close the window."""
+    import tkinter
+    root = tkinter.Tk()
+    root.title(title)
+    got = []
+    tkinter.Label(root, text=label).pack(padx=12, pady=(12, 4))
+    entry = tkinter.Entry(root, width=60)
+    entry.pack(padx=12, pady=(0, 12))
+    entry.focus_set()
+    entry.bind("<Return>", lambda e: (got.append(entry.get()), root.destroy()))
+    root.bind("<Escape>", lambda e: root.destroy())
+    root.mainloop()
+    return got[0] if got else None
+
+
+def viewer(via):
+    """The command that draws a picture for `via`, without the file; [] for none."""
+    if via == "chafa":
+        return ["chafa"]
+    if via == "jp2a":
+        return ["jp2a", "--colors"]
+    if via == "sixel":
+        return ["chafa", "-f", "sixels"] if shutil.which("chafa") else ["img2sixel"]
+    return []
+
+
+def show_image(path, via, opener=""):
+    """Draw `path` on stderr and/or open it. The picture exists: a failure here is a warning."""
+    if path.startswith("-"):        # a name like -x.png must not read as an option
+        path = "./" + path
+    if opener:
+        start(opener, path)
+    for argv, out in ((viewer(via), sys.stderr),):
+        if not argv:
+            continue
+        try:
+            code = subprocess.run(argv + [path], stdin=subprocess.DEVNULL, stdout=out,
+                                  stderr=out, timeout=60).returncode
+        except (OSError, subprocess.SubprocessError) as e:
+            code = "%s" % type(e).__name__
+        if code:
+            tiinylib.warn("ttt image: %s could not show the picture (%s); it is at %s"
+                          % (argv[0], code, path))
+
+
+def start(opener, path):
+    """Hand `path` to the desktop's opener and do not wait: a viewer can stay open for hours."""
+    try:
+        subprocess.Popen([opener, path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError as e:
+        tiinylib.warn("ttt: %s could not open %s (%s)" % (opener, path, type(e).__name__))
+
+
+def option(argv, name, default=""):
+    return argv[argv.index(name) + 1] if name in argv[:-1] else default
+
+
+def main(argv):
+    # Nothing here talks to the device. A viewer or a browser can stay open for
+    # hours, so no child of this helper gets the device key.
+    for name in ("TIINY_AUTH_KEY", "TTT_KEY_SOURCE"):
+        os.environ.pop(name, None)
+    what = argv[0] if argv else ""
+    if what == "open":                       # open OPENER FILE
+        start(argv[1], argv[2])
+        return 0
+    if what == "image":
+        show_image(argv[-1], option(argv, "--via", "file"), option(argv, "--open"))
+        return 0
+    if what == "tk-entry":
+        try:
+            got = tk_entry("ttt", option(argv, "--label", "Ask the Tiiny device:"))
+        except ImportError:
+            print("tiiny-show: no tkinter in this Python; install the python3-tk package",
+                  file=sys.stderr)
+            return 3
+        except Exception as e:
+            print("tiiny-show: tkinter could not open a window (%s)" % e, file=sys.stderr)
+            return 1
+        if got is None:
+            return 1
+        print(got)
+        return 0
+    if what not in ("layout", "html", "tk-text"):
+        print("usage: tiiny-show.py layout [--colour] | html [--plain] | tk-text --title T "
+              "[--rich]   (text on stdin)", file=sys.stderr)
+        return 2
+    text = sys.stdin.read()
+    if not text.strip():
+        print("tiiny-show: no text to show", file=sys.stderr)
+        return 2
+    if what == "html":
+        try:
+            print(html_file(text, "--plain" in argv[1:]))
+        except Exception as e:
+            print("tiiny-show: could not make the page (%s: %s)" % (type(e).__name__, e), file=sys.stderr)
+            return 1
+        return 0
+    if what == "tk-text":
+        if "--rich" in argv[1:]:
+            text = layout(text, False)[0]
+        try:
+            tk_text(option(argv, "--title", "ttt"), text)
+        except ImportError:
+            print("tiiny-show: no tkinter in this Python; install the python3-tk package",
+                  file=sys.stderr)
+            return 3
+        except Exception as e:
+            print("tiiny-show: tkinter could not open a window (%s)" % e, file=sys.stderr)
+            return 1
+        return 0
+    out, engine = layout(text, "--colour" in argv[1:])
+    tiinylib.trace("engine=%s" % engine)
+    sys.stdout.write(out)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

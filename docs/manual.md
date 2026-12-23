@@ -1097,6 +1097,69 @@ Completion reads local files only. It does not ask the device or the vendor CLI,
 
 There is a script for bash only.
 
+### Dialog: how the answer is shown
+
+`ttt dialog` is `ttt prompt` for a person. Two flags say how the answer looks and where it goes.
+
+`--as plain` (the default) shows the answer as the model wrote it. `--as rich` lays it out: headings, lists, tables and code blocks. The layout comes from `duckeye` when it is installed, else from the Python `rich` module. With neither, you get the answer as written, and one notice says why.
+
+`--via` says where the answer is shown:
+
+| `--via` | The answer is shown | Needs |
+|---|---|---|
+| `zenity` | in zenity's text window; a rich answer is laid-out text in a monospace font | zenity and a display |
+| `terminal` | on the terminal, in colour when it is rich | nothing |
+| `browser` | as one HTML page | `xdg-open`, or the program that `TTT_OPENER` names |
+| `tk` | in a tkinter window | the `python3-tk` package and a display |
+
+With no `--via`, ttt takes the first that works: zenity, then tkinter, then the terminal. The two windows need a display. That default never fails. A `--via` that you name and that cannot work is an error (exit 3), and ttt says what is missing before it asks the device anything.
+
+- Stdout gets the answer as the model wrote it, so `ttt dialog "..." --as rich | tee notes.md` keeps the plain text. One exception: with `--as rich --via terminal` and stdout on a terminal, you see the layout once, not the raw text and then the layout.
+- zenity 4 has no HTML widget, so a zenity window cannot show real rich text. For that, use `--via browser`.
+- The HTML page is a file that only you can read, in `$XDG_RUNTIME_DIR/ttt/`. It runs no script.
+- When you give no text and stdin is a terminal, ttt asks for it in the same place: a zenity entry, a tkinter entry, or a prompt on the terminal.
+
+A run on a real unit, 2026-12-23 (the bold and colour do not show here):
+
+```text
+$ ttt dialog --as rich --via terminal "three tips for sharpening a knife, as a short list"
+  • Maintain the Angle: Keep a consistent 15–20 degree angle between the blade
+    and the sharpening stone throughout each stroke.
+  • Use Light Pressure: Let the weight of the tool or your hand do the work;
+    excessive force can damage the edge or scratch the stone unevenly.
+  • Finish with Hones: After using stones, run the blade through a leather strop
+    or honing rod to align the microscopic teeth and remove any remaining burrs.
+```
+
+More forms:
+
+```text
+$ ttt dialog --as rich "summarise this" < notes.md      # a zenity window, laid out
+$ ttt dialog --via browser --as rich "explain rsync --link-dest, with a table"
+```
+
+### Image: see the picture
+
+`ttt image` writes a PNG and prints its path. Three flags let you see it.
+
+- `--via chafa`, `--via jp2a`, `--via sixel` draw the picture in the terminal, on stderr. `sixel` uses `chafa -f sixels`, or `img2sixel` when there is no chafa; your terminal must support sixel.
+- `--open` (or `--via open`) opens the picture with the desktop's program for PNG files: `xdg-open`, or the program that `TTT_OPENER` names. It goes with another `--via`.
+- `--via file` shows nothing.
+- With no `--via`: on a terminal, ttt draws the picture with `chafa` when it is installed. In a pipe it shows nothing, so `ttt image "..." | xargs ...` still gets the path alone.
+- `--out -` writes the PNG to stdout. Nothing is shown and no path is printed: `ttt image "a red apple" --out - | chafa -`. ttt refuses to write it to a terminal.
+
+A run on a real unit, 2026-12-23:
+
+```text
+$ ttt image "a red apple on a wooden table" --via chafa --out apple.png
+loading Tongyi-MAI/Z-Image-Turbo on the device…
+generating 512x512 with Tongyi-MAI/Z-Image-Turbo (about 30s)…
+apple.png
+[the picture is drawn here, in block characters]
+```
+
+A viewer that you name and that is not installed is an error (exit 3) before the device is asked, because a picture takes about 30 s and can unload your chat model. A viewer that fails after the picture is written is a warning; the path is still printed.
+
 ### What can I choose?
 
 A flag that takes one of a set has a list flag beside it. A list flag prints the choices, one per line, and stops. It runs nothing and loads nothing.
