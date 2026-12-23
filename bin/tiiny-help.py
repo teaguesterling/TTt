@@ -68,11 +68,21 @@ HELP = {
                    ("--route NAME", "Ask this model, not the loaded one. Needed with "
                                     "TTT_VIA_WOOLLAMA=1."),
                    SMART]),
-    "classify": (["ttt classify QUESTION [TEXT]"],
+    "classify": (["ttt classify QUESTION [TEXT...]"],
                  "Ask a decision model (d3) about TEXT. With no --option or --level the "
-                 "answer is yes or no. The first line is the answer; the rest are "
-                 "probabilities. Loads d3-lite if no d3 model is loaded." + STAYS + " "
-                 + STDIN, [
+                 "answer is yes or no. For one TEXT the first line is the answer; the rest "
+                 "are probabilities. For more than one, each line is the answer, a tab, "
+                 "and the item; the model loads once. TEXT can be - for stdin. "
+                 "Loads d3-lite if no d3 model is loaded." + STAYS, [
+                     ("--text TEXT", "One item. Give it again for more."),
+                     ("--file FILE", "The whole file is one item. Give it again for more. "
+                                     "Its line shows the path."),
+                     ("--batch FILE", "Each line of FILE that is not empty is an item. "
+                                      "FILE can be - for stdin."),
+                     ("--batch-format NAME", "lines (default), jsonl (each line a JSON string, "
+                                             "or an object with a text field) or yaml (a line "
+                                             "that is --- parts the items; an item can be "
+                                             "many lines, and its text is not parsed)."),
                      ("--option LABEL[=MEANING]", "Pick one. Give two or more."),
                      ("--level TEXT", "Score on a scale. Give 2 to 10, lowest first."),
                      MODEL, JSON, RESTORE]),

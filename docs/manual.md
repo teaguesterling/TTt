@@ -557,6 +557,51 @@ $ ttt -C mytiiny classify 'Is this a refund request?' 'My card was charged twice
 The text can also come from a pipe or `--file`. `ttt` sends text only, although
 the models can read images and video.
 
+#### Many texts in one run
+
+Give more than one text and `classify` answers each. The model loads once. Each
+line is the answer, a tab, and the item:
+
+````text
+$ ttt -C mytiiny classify 'Is this urgent?' 'the server is down' 'the lunch menu changed' 'the disk is at 99%'
+yes	the server is down
+no	the lunch menu changed
+no	the disk is at 99%
+[stderr]
+loading vllm-sr/d3-lite on the device…
+````
+
+*exit 0 · 9 s*
+
+| Input | What it is |
+|---|---|
+| `TEXT TEXT …` | one item each |
+| `--text TEXT`, given again for more | one item each |
+| `--file FILE`, given again for more | the whole file is one item; its line shows the path |
+| `--batch FILE` | each line of the file that is not empty is an item |
+| a pipe, or `-` | one item, as before |
+
+They add up in this order: `--text`, `--file`, `--batch`, then the arguments.
+
+`--batch-format` says how to read the batch:
+
+- `lines` (the default): one item per line.
+- `jsonl`: each line is a JSON string, or a JSON object with a `text` field. A line that is neither stops the run before any request, with its number.
+- `yaml`: a line that is `---` parts the items, so one item can be many lines. `ttt` does not parse the text of an item.
+
+````text
+$ printf 'ticket one\n---\nticket two\nwith a second line\n' | ttt -C mytiiny -q classify 'Is this a complaint?' --batch - --batch-format yaml
+no	ticket one
+no	ticket two with a second line
+````
+
+- One item with no `--batch` prints as before: the answer, then the probabilities.
+- A `--batch` always prints the list form, also for one line. A script then reads one format.
+- With `--option` the first column is the label. With `--level` it is the score.
+- `--json` prints one object per line, with the text under `input` and, for a `--file` item, the path under `file`.
+- If the device refuses one item, its line is `ERROR`, a tab, and the item. The cause goes to stderr, the other items still run, and the exit status is 1.
+- If the device itself fails, the run stops at once with the usual error.
+
 ## Pictures
 
 `image` makes a 512×512 picture. The image model does not fit beside the chat model, so the device unloads the chat model, and `ttt` says so. This run was captured with the behaviour that `-R` (`--restore`) now selects: after the picture, `ttt` swaps the models back. Without `-R` the image model stays loaded (see [Which models stay loaded](#which-models-stay-loaded)).
