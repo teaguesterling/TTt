@@ -402,7 +402,40 @@ def image():
     dev.stop()
 
 
-GROUPS = {g.__name__: g for g in (layout, html, dialog, image)}
+def words():
+    print("== help and completion know the new flags ==")
+    h = Home()
+    env = h.env(COLUMNS="200")
+    r = h.ttt("dialog", "--help", env=env)
+    check("dialog --help: --as and --via with their values, and zenity is no longer needed",
+          r[0] == 0 and "--as plain|rich" in r[1] and "--via zenity|terminal|browser|tk" in r[1]
+          and "Needs zenity" not in r[1] and "python3-tk" in r[1], r)
+    r = h.ttt("prompt", "--help", env=env)
+    check("prompt --help: --dialog no longer says it needs zenity",
+          r[0] == 0 and "needs zenity" not in r[1] and "ttt dialog" in r[1], r)
+    r = h.ttt("image", "--help", env=env)
+    check("image --help: --via with its values, --open, and - for --out",
+          r[0] == 0 and "--via chafa|jp2a|sixel|open|file" in r[1] and "--open" in r[1]
+          and "stdout" in r[1], r)
+
+    def comp(*w):
+        return h.ttt("__complete", *w, env=env)[1].split("\n")[:-1]
+
+    check("Tab after dialog --via: its four places",
+          comp("dialog", "--via", "") == ["zenity", "terminal", "browser", "tk"], comp("dialog", "--via", ""))
+    check("Tab after image --via: its five viewers",
+          comp("image", "x", "--via", "") == ["chafa", "jp2a", "sixel", "open", "file"],
+          comp("image", "x", "--via", ""))
+    check("Tab after --as: plain and rich", comp("dialog", "--as", "") == ["plain", "rich"],
+          comp("dialog", "--as", ""))
+    check("Tab offers the new flags", {"--as", "--via"} <= set(comp("dialog", "--"))
+          and {"--via", "--open"} <= set(comp("image", "--")), (comp("dialog", "--"), comp("image", "--")))
+    manual = open(os.path.join(os.path.dirname(os.path.dirname(td.TTT)), "docs", "manual.md")).read()
+    check("the manual has a section for each", "### Dialog: how the answer is shown" in manual
+          and "### Image: see the picture" in manual and "TTT_OPENER" in manual, "manual")
+
+
+GROUPS = {g.__name__: g for g in (layout, html, dialog, image, words)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
