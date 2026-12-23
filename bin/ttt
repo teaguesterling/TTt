@@ -1441,7 +1441,7 @@ PYEOF
     # pipeline stage.
     # --as says how the answer looks (plain: as the model wrote it; rich: laid
     # out). --via says where a dialog shows it. With no --via: zenity when there
-    # is a display and zenity, else the terminal. Only a --via that the person
+    # is a display and zenity, else tkinter, else the terminal. Only a --via that the person
     # named can fail; it does so here, before the device is asked anything.
     VIA=""; SHOW_AS="${AS_ARG:-plain}"
     if [ "$cmd" = "dialog" ] || [ "$DIALOG" = 1 ]; then
@@ -1450,7 +1450,8 @@ PYEOF
       _display="${DISPLAY:-}${WAYLAND_DISPLAY:-}"
       OPENER="${TTT_OPENER:-xdg-open}"
       case "$VIA_ARG" in
-        "") if command -v zenity >/dev/null 2>&1 && [ -n "$_display" ]; then VIA=zenity
+        "") if [ -n "$_display" ] && command -v zenity >/dev/null 2>&1; then VIA=zenity
+            elif [ -n "$_display" ] && "$PY" -c 'import tkinter' 2>/dev/null; then VIA=tk
             else VIA=terminal; note "ttt $cmd: no zenity or no display — using text instead"; fi;;
         zenity) command -v zenity >/dev/null 2>&1 || missing "zenity for --via zenity" "install it, or use --via terminal"
                 [ -n "$_display" ] || missing "a display for --via zenity" "there is none here; use --via terminal"
@@ -1506,20 +1507,20 @@ PYEOF
     # A person who reads this terminal sees the layout once; a pipe always gets
     # the answer as the model wrote it.
     if [ "$VIA" = terminal ] && [ "$SHOW_AS" = rich ] && [ -t 1 ]; then
-      show layout --colour; echo
+      show layout --colour || printf '%s' "$ANSWER"; echo
     else
       printf '%s\n' "$ANSWER"
       if [ "$VIA" = terminal ] && [ "$SHOW_AS" = rich ] && [ -t 2 ]; then
-        { echo; show layout --colour; echo; } >&2
+        { echo; show layout --colour || true; echo; } >&2
       fi
     fi
     case "$VIA:$SHOW_AS" in
       zenity:plain) printf '%s' "$ANSWER" | zenity --text-info --title="ttt — $PMODEL" --width=760 --height=520 2>/dev/null || true;;
-      zenity:rich) show layout | zenity --text-info --title="ttt — $PMODEL" --width=760 --height=520 --font=monospace 2>/dev/null || true;;
+      zenity:rich) { show layout || printf '%s\n' "$ANSWER"; } | zenity --text-info --title="ttt — $PMODEL" --width=760 --height=520 --font=monospace 2>/dev/null || true;;
       tk:plain) show tk-text --title "ttt — $PMODEL" || true;;
       tk:rich) show tk-text --title "ttt — $PMODEL" --rich || true;;
-      browser:plain) "$OPENER" "$(show html --plain)" >/dev/null 2>&1 || echo "ttt $cmd: $OPENER could not open the page" >&2;;
-      browser:rich) "$OPENER" "$(show html)" >/dev/null 2>&1 || echo "ttt $cmd: $OPENER could not open the page" >&2;;
+      browser:plain) "$PY" "$HERE/tiiny-show.py" open "$OPENER" "$(show html --plain)" || true;;
+      browser:rich) "$PY" "$HERE/tiiny-show.py" open "$OPENER" "$(show html)" || true;;
     esac
     ;;
 

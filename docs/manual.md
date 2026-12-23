@@ -1096,7 +1096,7 @@ There is a script for bash only.
 | `browser` | as one HTML page | `xdg-open`, or the program that `TTT_OPENER` names |
 | `tk` | in a tkinter window | the `python3-tk` package and a display |
 
-With no `--via`, ttt uses zenity when there is a display and zenity, and the terminal when there is not. That default never fails. A `--via` that you name and that cannot work is an error (exit 3), and ttt says what is missing before it asks the device anything.
+With no `--via`, ttt takes the first that works: zenity, then tkinter, then the terminal. The two windows need a display. That default never fails. A `--via` that you name and that cannot work is an error (exit 3), and ttt says what is missing before it asks the device anything.
 
 - Stdout gets the answer as the model wrote it, so `ttt dialog "..." --as rich | tee notes.md` keeps the plain text. One exception: with `--as rich --via terminal` and stdout on a terminal, you see the layout once, not the raw text and then the layout.
 - zenity 4 has no HTML widget, so a zenity window cannot show real rich text. For that, use `--via browser`.

@@ -5,6 +5,7 @@
     tiiny-show.py html [--plain]        text on stdin -> the path of one HTML page
     tiiny-show.py tk-text --title T [--rich]   text on stdin -> a window
     tiiny-show.py tk-entry --label L    a one-line entry window -> the text on stdout
+    tiiny-show.py open OPENER FILE      start the desktop's opener on FILE; do not wait
     tiiny-show.py image --via NAME [--open OPENER] FILE     draw or open a picture
 
 Nothing here talks to the device. Every engine is optional and found at run time:
@@ -67,9 +68,14 @@ def layout(text, colour, width=100):
         from rich.markdown import Markdown
     except ImportError:
         return text, "none"
-    buf = io.StringIO()
-    Console(file=buf, width=width, force_terminal=colour,
-            color_system="standard" if colour else None).print(Markdown(text))
+    try:
+        buf = io.StringIO()
+        Console(file=buf, width=width, force_terminal=colour,
+                color_system="standard" if colour else None).print(Markdown(text))
+    except Exception as e:     # the layout is a nicety; the answer is not
+        tiinylib.note("the rich module could not lay this out (%s); showing it as written"
+                      % type(e).__name__)
+        return text, "none"
     return "\n".join(line.rstrip() for line in buf.getvalue().split("\n")), "rich"
 
 
@@ -79,8 +85,7 @@ TAGS = frozenset("h1 h2 h3 h4 h5 h6 p br hr blockquote pre code em strong b i u 
                  "sub sup kbd mark ul ol li dl dt dd table thead tbody tfoot tr th td caption "
                  "a span div".split())
 VOID = frozenset(("br", "hr"))
-SKIP = frozenset("script style iframe object embed svg math template noscript title head "
-                 "textarea select option".split())   # their text is not shown either
+SKIP = frozenset(("script", "style"))    # their text is code, so it is not shown either
 ATTRS = {"a": ("href", "title"), "td": ("colspan", "rowspan", "align"),
          "th": ("colspan", "rowspan", "align", "scope"), "ol": ("start",), "code": ("class",)}
 LINK = re.compile(r"(https?://|mailto:|#)", re.I)
@@ -96,7 +101,13 @@ class Tamer(html.parser.HTMLParser):
     def handle_starttag(self, tag, attrs):
         if tag in SKIP:
             self.skip += 1
-        if self.skip or tag not in TAGS:
+        if self.skip:
+            return
+        if tag == "img":                     # no picture is loaded; its description stays
+            alt = dict(attrs).get("alt") or ""
+            self.out.append(html.escape("[%s]" % alt, quote=False) if alt else "")
+            return
+        if tag not in TAGS:
             return
         kept = []
         for name, value in attrs:
@@ -135,6 +146,8 @@ class Tamer(html.parser.HTMLParser):
 
     def result(self):
         self.close()
+        if self.skip:                        # a script or style that never closes hides the rest
+            raise ValueError("an unclosed script or style tag")
         return "".join(self.out) + "".join("</%s>" % t for t in reversed(self.open))
 
 
@@ -156,7 +169,11 @@ def to_html(text, plain=False):
             body, engine = markdown.markdown(text, extensions=["tables", "fenced_code"]), "markdown"
         except ImportError:
             return PAGE % ("<pre>%s</pre>" % html.escape(text)), "pre"
-    return PAGE % tame(body), engine
+    try:
+        return PAGE % tame(body), engine
+    except ValueError as e:
+        tiinylib.note("the page could not be laid out safely (%s); showing the text as written" % e)
+        return PAGE % ("<pre>%s</pre>" % html.escape(text)), "pre"
 
 
 def runtime_dir():
@@ -224,7 +241,9 @@ def viewer(via):
 
 def show_image(path, via, opener=""):
     """Draw `path` on stderr and/or open it. The picture exists: a failure here is a warning."""
-    for argv, out in ((viewer(via), sys.stderr), ([opener] if opener else [], subprocess.DEVNULL)):
+    if opener:
+        start(opener, path)
+    for argv, out in ((viewer(via), sys.stderr),):
         if not argv:
             continue
         try:
@@ -237,12 +256,24 @@ def show_image(path, via, opener=""):
                           % (argv[0], code, path))
 
 
+def start(opener, path):
+    """Hand `path` to the desktop's opener and do not wait: a viewer can stay open for hours."""
+    try:
+        subprocess.Popen([opener, path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError as e:
+        tiinylib.warn("ttt: %s could not open %s (%s)" % (opener, path, type(e).__name__))
+
+
 def option(argv, name, default=""):
     return argv[argv.index(name) + 1] if name in argv[:-1] else default
 
 
 def main(argv):
     what = argv[0] if argv else ""
+    if what == "open":                       # open OPENER FILE
+        start(argv[1], argv[2])
+        return 0
     if what == "image":
         show_image(argv[-1], option(argv, "--via", "file"), option(argv, "--open"))
         return 0
@@ -253,6 +284,9 @@ def main(argv):
             print("tiiny-show: no tkinter in this Python; install the python3-tk package",
                   file=sys.stderr)
             return 3
+        except Exception as e:
+            print("tiiny-show: tkinter could not open a window (%s)" % e, file=sys.stderr)
+            return 1
         if got is None:
             return 1
         print(got)
@@ -277,6 +311,9 @@ def main(argv):
             print("tiiny-show: no tkinter in this Python; install the python3-tk package",
                   file=sys.stderr)
             return 3
+        except Exception as e:
+            print("tiiny-show: tkinter could not open a window (%s)" % e, file=sys.stderr)
+            return 1
         return 0
     out, engine = layout(text, "--colour" in argv[1:])
     tiinylib.trace("engine=%s" % engine)

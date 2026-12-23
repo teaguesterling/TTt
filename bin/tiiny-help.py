@@ -57,7 +57,7 @@ HELP = {
                     "lays it out: headings, lists, tables, code. The layout comes from "
                     "duckeye, else from the Python rich module."),
                    ("--via zenity|terminal|browser|tk", "Where the answer is shown. With no "
-                    "--via: zenity when there is a display and zenity, else the terminal. "
+                    "--via: zenity when there is a display and zenity, else tkinter, else the terminal. "
                     "browser makes one HTML page and opens it (xdg-open, or the program in "
                     "TTT_OPENER). tk needs the python3-tk package. A --via that cannot work "
                     "is an error; the default never is.")]),
