@@ -19,7 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # `python3 -I` drops the script's directory
 import test_device as td  # noqa: E402
 import test_output_modes as om  # noqa: E402
-from fakedevice import CHAT, FakeDevice  # noqa: E402
+from fakedevice import CHAT, CHAT2, EMB, FakeDevice  # noqa: E402
 from test_device import Home, check  # noqa: E402
 
 SHOW = om.SHOW
@@ -521,6 +521,44 @@ def minors():
         dev.stop()
 
 
+def model():
+    print("== --model on a chat command: that model answers ==")
+    h = Home()
+    dev = FakeDevice(running=[CHAT, CHAT2], reply=ANSWER).start()
+    env = dict(h.legacy(dev), PATH=h.bin + os.pathsep + "/usr/bin:/bin")
+    for words in (("prompt", "hi"), ("options", "dinner?"), ("ask", "hi"), ("dialog", "hi", "--via", "terminal")):
+        n = len(dev.requests)
+        r = no_tty(ttt(h, *words, "--model", CHAT2), env, cwd=h.root)
+        got = [c["body"].get("model") for c in chats(dev, n)]
+        check("ttt %s --model, two chat models loaded: the named one is asked" % words[0],
+              r[0] == 0 and got and set(got) == {CHAT2}, (r[0], got, r[2][-200:]))
+    n = len(dev.requests)
+    r = no_tty(ttt(h, "prompt", "hi"), env, cwd=h.root)
+    got = [c["body"].get("model") for c in chats(dev, n)]
+    check("no --model: the loaded chat model, as before", r[0] == 0 and got == [CHAT], (r[0], got))
+    dev.stop()
+
+    h = Home()
+    dev = FakeDevice(running=[CHAT], reply=ANSWER).start()
+    env = dict(h.legacy(dev), PATH=h.bin + os.pathsep + "/usr/bin:/bin")
+    r = no_tty(ttt(h, "options", "dinner?", "--model", CHAT2), env, cwd=h.root)
+    got = [c["body"].get("model") for c in chats(dev)]
+    started = [q["path"] for q in dev.requests if q["path"].endswith("/start")]
+    check("--model names a chat model that is installed and not loaded: ttt loads it, says so, and asks it",
+          r[0] == 0 and got == [CHAT2] and len(started) == 1 and "loading" in r[2], (r[0], got, started, r[2][-200:]))
+    n = len(dev.requests)
+    r = no_tty(ttt(h, "prompt", "hi", "--model", "nobody/none"), env, cwd=h.root)
+    check("--model names a model that is not installed: exit 1, it says so, and nothing is asked or started",
+          r[0] == 1 and "not installed" in r[2] and "--model-list" in r[2] and not chats(dev, n)
+          and not [q for q in dev.requests[n:] if q["path"].endswith("/start")], (r, dev.requests[n:]))
+    n = len(dev.requests)
+    r = no_tty(ttt(h, "prompt", "hi", "--model", EMB), env, cwd=h.root)
+    check("--model names an embedding model: exit 1, \"not a chat model\", and nothing is started",
+          r[0] == 1 and "not a chat model" in r[2]
+          and not [q for q in dev.requests[n:] if q["path"].endswith("/start")], (r, dev.requests[n:]))
+    dev.stop()
+
+
 def vendor():
     print("== status, top and models are the vendor CLI's: the new flags are its words there ==")
     for words in (("status", "-T", "5"), ("status", "--template", "x"), ("top", "--pick"), ("models", "--other"),
@@ -531,7 +569,7 @@ def vendor():
               h.vendor_argv()[-len(words) + 1:] == list(words[1:]), (r, h.vendor_argv()))
 
 
-GROUPS = {g.__name__: g for g in (pick, choices, options, pickflow, words, vendor, minors)}
+GROUPS = {g.__name__: g for g in (pick, choices, options, pickflow, words, vendor, minors, model)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
