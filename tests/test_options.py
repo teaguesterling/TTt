@@ -203,6 +203,14 @@ def choices():
     rc, out, err, screen = with_tty(ttt(h, *ask), bare_env, "1\n", cwd=h.root)
     check("no display, a terminal: the list is on the terminal, and stdout holds the label only",
           rc == 0 and out == "Tea\n" and "Coffee" in screen and "Which?" in screen, (rc, out, err, screen))
+    broken = dict(env, PATH=om.without(h, "zenity"))
+    broken["PYTHONPATH"] = om.no_tk(h, "class TclError(Exception): pass\ndef Tk(*a, **k): raise TclError('no')") \
+        + os.pathsep + env["PYTHONPATH"]
+    rc, out, err, screen = with_tty(ttt(h, *ask), broken, "2\n", cwd=h.root)
+    check("a display, no zenity, a tkinter that cannot open a window: the terminal",
+          rc == 0 and out == "Coffee\n" and "Tea" in screen, (rc, out, err, screen))
+    r = no_tty(ttt(h, *ask, "--via", "tk"), broken, cwd=h.root)
+    check("--via tk with that tkinter: exit 3", r[0] == 3 and r[1] == "", r)
     check("none of this asked the device anything", not dev.requests[n:], dev.requests[n:])
     dev.stop()
 
