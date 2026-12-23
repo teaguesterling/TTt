@@ -1,6 +1,6 @@
 # CLI polish: design
 
-Date: 2026-12-23. Status: for approval. Stacked on the `model-state` branch (PR #28).
+Date: 2026-12-23. Status: approved 2026-12-23, except the key cache section, which waits for the owner's changes. Stacked on the `model-state` branch (PR #28).
 
 ## Intent
 
@@ -101,8 +101,9 @@ from the two rows; the call was not timed alone, because it prints the key.
 
 ### Python trim
 
-- Import `ssl`, `ipaddress`, `subprocess`, `glob` and `shlex` inside the
-  functions that use them, where `-X importtime` shows a gain.
+- Import `http.client` (31 ms; it pulls in `ssl` and `email`) inside the
+  functions that send a request, so the paths that send none do not pay for
+  it. Move other imports only where `-X importtime` shows a gain.
 - Do not start Python for work that bash already did in the same command. The
   builder measures the helper starts for `prompt`, `say` and `classify` before
   and after, and puts both tables in the PR.
@@ -120,10 +121,11 @@ from the two rows; the call was not timed alone, because it prints the key.
   the roles and the user's aliases; after `--voice`, `F1`–`F5` and `M1`–`M5`;
   after `--engine`, `tiiny` and `rapidocr`; after `--as` and other fixed sets,
   the set; after `--file` and `--out`, files.
-- `tiiny-help.py` gets a new table, `FLAGS`: for each command, each flag and
-  the kind of value it takes. Completion reads it. A test checks both ways
-  that the flags in `FLAGS[cmd]` are the flags named in the help text of
-  `cmd`, so help and completion cannot disagree.
+- Completion reads the flag list that `tiiny-help.py` already holds for each
+  command in `HELP` (for example `"--voice NAME"`). The word after the flag
+  (`NAME`, `ID`, `FILE`, `DIR`) gives the kind of value. No second table
+  exists, so help and completion cannot disagree. (Changed after approval:
+  the first text asked for a new `FLAGS` table; `HELP` already has the data.)
 
 ## Lists
 
