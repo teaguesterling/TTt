@@ -251,7 +251,7 @@ is what `options --pick` uses, and scripts can use it alone.
   terminal, so a dialog stays a pipeline stage. With `--as rich --via terminal`
   and stdout a terminal, stdout gets the layout in place of the raw answer.
 - The question entry uses the same `--via`: zenity, tk, or a terminal prompt.
-  `browser` shows answers only; its entry is the default one.
+  `browser` shows answers only; its entry is the terminal prompt.
 - Today `dialog` with no zenity prints a notice and uses text. That stays, and
   is now named `--via terminal`. An explicit `--via` that cannot work is an
   error (exit 3); the default never is.

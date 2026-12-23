@@ -18,9 +18,11 @@ import io
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import tiinylib  # noqa: E402  (note, trace)
@@ -50,7 +52,7 @@ def duckeye(text, to):
     try:
         p = subprocess.run([exe, "-f", "md", "-t", to, "-"], input=text, capture_output=True,
                            text=True, timeout=20)
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, ValueError, subprocess.SubprocessError):   # ValueError: bytes that are not text
         p = None
     if p is None or p.returncode or not p.stdout.strip():
         tiinylib.note("duckeye could not lay this out; showing it another way")
@@ -169,6 +171,10 @@ def to_html(text, plain=False):
             body, engine = markdown.markdown(text, extensions=["tables", "fenced_code"]), "markdown"
         except ImportError:
             return PAGE % ("<pre>%s</pre>" % html.escape(text)), "pre"
+        except Exception as e:      # a converter that breaks costs the layout, not the page
+            tiinylib.note("the markdown module could not lay this out (%s); showing it as written"
+                          % type(e).__name__)
+            return PAGE % ("<pre>%s</pre>" % html.escape(text)), "pre"
     try:
         return PAGE % tame(body), engine
     except ValueError as e:
@@ -179,19 +185,38 @@ def to_html(text, plain=False):
 def runtime_dir():
     """ttt's own directory for files of one session: only the owner reads it."""
     base = os.environ.get("XDG_RUNTIME_DIR")
-    if base and os.path.isdir(base):
-        path = os.path.join(base, "ttt")
-        os.makedirs(path, mode=0o700, exist_ok=True)
-        if os.stat(path).st_uid == os.getuid():
-            os.chmod(path, 0o700)
-            return path
+    places = [os.path.join(base, "ttt")] if base and os.path.isdir(base) else []
+    places.append(os.path.join(tempfile.gettempdir(), "ttt-%d" % os.getuid()))
+    for path in places:             # one folder for every page, so old pages can be found
+        try:
+            os.makedirs(path, mode=0o700, exist_ok=True)
+            st = os.lstat(path)
+            if stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid():
+                os.chmod(path, 0o700)
+                return path
+        except OSError:
+            continue
     return tempfile.mkdtemp(prefix="ttt-")
+
+
+def sweep(folder, days=1):
+    """Remove ttt's own pages in `folder` that are older than `days`."""
+    limit = time.time() - days * 86400
+    for name in os.listdir(folder):
+        path = os.path.join(folder, name)
+        try:
+            if name.startswith("answer-") and name.endswith(".html") and os.lstat(path).st_mtime < limit:
+                os.remove(path)
+        except OSError:
+            pass
 
 
 def html_file(text, plain=False):
     """Write the page for `text`; return its path. mkstemp makes it 0600."""
     doc, engine = to_html(text, plain)
-    fd, path = tempfile.mkstemp(prefix="answer-", suffix=".html", dir=runtime_dir())
+    folder = runtime_dir()
+    sweep(folder)
+    fd, path = tempfile.mkstemp(prefix="answer-", suffix=".html", dir=folder)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(doc)
     tiinylib.trace("engine=%s" % engine)
@@ -241,6 +266,8 @@ def viewer(via):
 
 def show_image(path, via, opener=""):
     """Draw `path` on stderr and/or open it. The picture exists: a failure here is a warning."""
+    if path.startswith("-"):        # a name like -x.png must not read as an option
+        path = "./" + path
     if opener:
         start(opener, path)
     for argv, out in ((viewer(via), sys.stderr),):
@@ -304,7 +331,11 @@ def main(argv):
         print("tiiny-show: no text to show", file=sys.stderr)
         return 2
     if what == "html":
-        print(html_file(text, "--plain" in argv[1:]))
+        try:
+            print(html_file(text, "--plain" in argv[1:]))
+        except Exception as e:
+            print("tiiny-show: could not make the page (%s: %s)" % (type(e).__name__, e), file=sys.stderr)
+            return 1
         return 0
     if what == "tk-text":
         if "--rich" in argv[1:]:

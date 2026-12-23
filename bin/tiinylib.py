@@ -704,12 +704,16 @@ class Device:
     def _give_back(self, borrowed, gone, chat, restore, loaded=True):
         """`loaded`: whether `borrowed` came up. The device can make room for a
         model that then fails to load."""
+        unit = "-C %s " % shlex.quote(self.name) if self.selected and self.name else ""
         if not gone:
             if restore and loaded:   # -R puts the device back: this run loaded the model
-                self.stop(borrowed)
-                note(printable("unloaded %s (this run loaded it)" % borrowed))
+                try:
+                    self.stop(borrowed)
+                    note(printable("unloaded %s (this run loaded it)" % borrowed))
+                except DeviceError as e:   # the job is done; this must not replace its result
+                    warn(printable("ttt: -R could not unload %s (%s). To unload it: ttt %sunload %s"
+                                   % (borrowed, e, unit, shlex.quote(borrowed))))
             return
-        unit = "-C %s " % shlex.quote(self.name) if self.selected and self.name else ""
         how = "; ".join("ttt %sload %s" % (unit, shlex.quote(m)) for m in gone)
         note(printable("the device unloaded %s" % ", ".join(gone)))
         if not restore:
