@@ -49,8 +49,9 @@ class FakeDevice:
     def __init__(self, key="key-a", running=(), reply="hello from the fake device",
                  locked=False, cut=False, delay=0.0, ipv6=False, gone=False, installed=None,
                  pending=0, npu=None, refuse=(), music=True, logs=False, port=0, mgmt=True,
-                 replies=None, finish="stop"):
+                 replies=None, finish="stop", slow=None):
         self.finish = finish
+        self.slow = slow  # (part of a path, seconds): such a request waits first
         self.mgmt, self.replies = mgmt, dict(replies or {})
         self.music, self.logs, self.port = music, logs, port
         self.npu, self.refuse = npu, refuse  # refuse: models whose start fails
@@ -130,6 +131,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         path = urllib.parse.urlsplit(self.path).path
         d.requests.append({"method": method, "path": path,
                            "auth": self.headers.get("Authorization", ""), "body": body})
+        if d.slow and d.slow[0] in path:
+            time.sleep(d.slow[1])
         if path == "/api/v1/connect":  # needs no token
             return self.send(200, {"data_state": "locked" if d.locked else "unlocked"})
         if path == "/api/v1/account/unlock_with_auth_key":
