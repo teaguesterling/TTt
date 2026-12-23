@@ -142,9 +142,10 @@ ttt image TEXT
   Where to write the result.
 
 Any command takes -C NAME|FILE (or
---device NAME) to pick the device. Exit
-codes: 0 ok, 1 failed, 2 bad usage, 3
-something is missing.
+--device NAME) to pick the device, -q to
+hide progress lines, and -v to show each
+request. Exit codes: 0 ok, 1 failed, 2
+bad usage, 3 something is missing.
 ````
 
 *exit 0 · 0.1 s*
@@ -572,6 +573,51 @@ $ ttt -C mytiiny classify 'Is this a refund request?' 'My card was charged twice
 The text can also come from a pipe or `--file`. `ttt` sends text only, although
 the models can read images and video.
 
+#### Many texts in one run
+
+Give more than one text and `classify` answers each. The model loads once. Each
+line is the answer, a tab, and the item:
+
+````text
+$ ttt -C mytiiny classify 'Is this urgent?' 'the server is down' 'the lunch menu changed' 'the disk is at 99%'
+yes	the server is down
+no	the lunch menu changed
+no	the disk is at 99%
+[stderr]
+loading vllm-sr/d3-lite on the device…
+````
+
+*exit 0 · 9 s*
+
+| Input | What it is |
+|---|---|
+| `TEXT TEXT …` | one item each |
+| `--text TEXT`, given again for more | one item each |
+| `--file FILE`, given again for more | the whole file is one item; its line shows the path |
+| `--batch FILE` | each line of the file that is not empty is an item |
+| a pipe, or `-` | one item, as before |
+
+They add up in this order: `--text`, `--file`, `--batch`, then the arguments.
+
+`--batch-format` says how to read the batch:
+
+- `lines` (the default): one item per line.
+- `jsonl`: each line is a JSON string, or a JSON object with a `text` field. A line that is neither stops the run before any request, with its number.
+- `yaml`: a line that is `---` parts the items, so one item can be many lines. `ttt` does not parse the text of an item.
+
+````text
+$ printf 'ticket one\n---\nticket two\nwith a second line\n' | ttt -C mytiiny -q classify 'Is this a complaint?' --batch - --batch-format yaml
+no	ticket one
+no	ticket two with a second line
+````
+
+- One item with no `--batch` prints as before: the answer, then the probabilities.
+- A `--batch` always prints the list form, also for one line. A script then reads one format.
+- With `--option` the first column is the label. With `--level` it is the score.
+- `--json` prints one object per line, with the text under `input` and, for a `--file` item, the path under `file`.
+- If the device refuses one item, its line is `ERROR`, a tab, and the item. The cause goes to stderr, the other items still run, and the exit status is 1.
+- If the device itself fails, the run stops at once with the usual error.
+
 ## Pictures
 
 `image` makes a 512×512 picture. The image model does not fit beside the chat model, so the device unloads the chat model, and `ttt` says so. This run was captured with the behaviour that `-R` (`--restore`) now selects: after the picture, `ttt` swaps the models back. Without `-R` the image model stays loaded (see [Which models stay loaded](#which-models-stay-loaded)).
@@ -726,9 +772,10 @@ ttt listen
   Where to write the result.
 
 Any command takes -C NAME|FILE (or
---device NAME) to pick the device. Exit
-codes: 0 ok, 1 failed, 2 bad usage, 3
-something is missing.
+--device NAME) to pick the device, -q to
+hide progress lines, and -v to show each
+request. Exit codes: 0 ok, 1 failed, 2
+bad usage, 3 something is missing.
 ````
 
 *exit 0 · 0.1 s*
@@ -961,9 +1008,10 @@ ttt unload NAME
   Machine-readable output.
 
 Any command takes -C NAME|FILE (or
---device NAME) to pick the device. Exit
-codes: 0 ok, 1 failed, 2 bad usage, 3
-something is missing.
+--device NAME) to pick the device, -q to
+hide progress lines, and -v to show each
+request. Exit codes: 0 ok, 1 failed, 2
+bad usage, 3 something is missing.
 ````
 
 *exit 0 · 0.1 s*
@@ -1031,6 +1079,67 @@ $ ttt -C mytiiny logs -n 8
 ````
 
 *exit 0 · 2.7 s*
+
+### Tab completion
+
+```text
+$ source <(ttt completion bash)
+```
+
+Put that line in your `.bashrc` to have it in every shell. Tab then completes:
+
+- the commands, and the flags of the command on the line;
+- unit names after `-C` and `--device` (and files after `-C`);
+- roles and your own aliases after `--model`, voices after `--voice`, engines after `--engine`;
+- files where a command or a flag takes a file.
+
+Completion reads local files only. It does not ask the device or the vendor CLI, so a Tab press does not wait. For that reason `--model` completes role names and aliases, not the model ids on the unit; `--model-list` prints those.
+
+There is a script for bash only.
+
+### What can I choose?
+
+A flag that takes one of a set has a list flag beside it. A list flag prints the choices, one per line, and stops. It runs nothing and loads nothing.
+
+| Flag | List flag | Commands | Needs the device |
+|---|---|---|---|
+| `--voice` | `--voice-list` | `say` | no |
+| `--engine` | `--engine-list` | `ocr` | no |
+| `--model` | `--model-list` | `say`, `image`, `embed`, `ocr`, `asr`, `music`, `rerank`, `classify` | yes |
+
+```text
+$ ttt ocr --engine-list
+tiiny
+rapidocr
+```
+
+- `--model-list` prints the models for that command that are installed on the unit, best first. In a terminal, each line also says "loaded" or "installed". Any other installed model id is accepted too.
+- `--voice-list` prints the voices of `Supertone/supertonic-3`, the default speech model. Another speech model has its own voices; the device refuses a voice that the loaded model does not have.
+- On a command without that choice, a list flag is an error (exit 2).
+
+### Quiet and verbose
+
+`ttt` writes three kinds of line to stderr.
+
+- A **notice** is progress or a confirmation for a command that still succeeds: "loading … on the device…", "… stays loaded", "wrote FILE". `-q` (`--quiet`) hides notices.
+- A **warning** says that the result can differ from the request, for example `--smart` with no reasoning model loaded. `-q` does not hide it.
+- An **error** always prints. `-q` never changes an exit status.
+
+`-v` (`--verbose`) adds lines that begin with `ttt:`. They name the unit and where its key came from, the model, and each request with its status and time. They never show the key.
+
+```text
+$ ttt -v prompt "hi"
+ttt: device pocket at pocket.tiiny, key from TIINY_AUTH_KEY
+ttt: GET /v1/models 200 12 ms
+ttt: model Qwen/Qwen3-8B (the loaded chat model)
+ttt: POST /v1/chat/completions 200 48 ms
+```
+
+This example shows the shape of the lines; it is not a capture from a device.
+
+- Both flags go before or after the command. `TTT_QUIET=1` and `TTT_VERBOSE=1` do the same from the environment or the ttt config file. `TTT_QUIET=0 ttt …` turns a config line off for one run.
+- `--` ends all flags: `ttt say -- -v` speaks the text "-v", and `ttt say -- --play` speaks "--play".
+- After `status`, `top` and `models`, and after `tiiny`, the two flags go to the vendor CLI, which has its own `--verbose`. Put them before the command name to give them to `ttt`.
 
 ### Which models stay loaded
 
@@ -1167,6 +1276,23 @@ $ ttt -C mytiiny logs --errors -n 5
 ````
 
 *exit 0 · 2.0 s*
+
+`doctor` begins with four lines that say who and what, before the checks:
+
+```text
+user                          <account name>
+device                        mytiiny (picked by -C)
+hardware                      <model> <version>, serial <serial number>
+key                           from `tiiny --config … auth key`
+```
+
+- `user` is the account user name of the unit. `ttt` asks the vendor CLI for it (`tiiny auth info`), which takes about 2 seconds. The e-mail address of the account is not shown.
+- `device` is the unit, and how it was picked: `-C`, `--device`, `TTT_DEVICE`, the only one known, `TIINY_HOST`, or the vendor's default config.
+- `hardware` comes from the unit. An older firmware without that route shows "unreadable".
+- `key` is where the key came from. The key is never shown.
+- A line that says "unreadable" does not make `doctor` fail.
+
+The transcript below is older than these four lines.
 
 A rejected key: `doctor` says the key was rejected and where the key came from.
 
