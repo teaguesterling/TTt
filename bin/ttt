@@ -106,15 +106,6 @@ require_model() { tl "$HERE/tiinylib.py" require-model "$1"; }
 # passed through as a model id. The lists are in tiinylib.py.
 resolve_model() { tl "$HERE/tiinylib.py" resolve-model "$cmd" "$1"; }
 
-# Load a NON-chat model (TTS, ASR, embeddings, images) beside the resident chat
-# model. These cost a few percent of the NPU; this never stops anything.
-ensure_service_model() {
-  MODEL_ID="$1" WHO="$cmd" tl - <<'PYEOF'
-import os, tiinylib as t
-t.run(os.environ["WHO"], lambda: t.resolve().ensure_service_model(os.environ["MODEL_ID"]))
-PYEOF
-}
-
 # --- where the payload comes from -------------------------------------------
 # One rule for every command, so these compose like any other Unix tool:
 #
@@ -723,7 +714,6 @@ PYEOF
     { [ ${#ARGS[@]} -gt 0 ] || [ -n "$FILE_ARG" ]; } || { echo "usage: ttt embed \"<text>\" [\"<t2>\" …]  |  ttt embed --file FILE" >&2; exit 1; }
     [ -n "$FILE_ARG" ] && [ ! -f "$FILE_ARG" ] && { echo "no such file: $FILE_ARG" >&2; exit 1; }
     EMB_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_EMBED_MODEL:-embed}}")" || exit 1
-    ensure_service_model "$EMB_MODEL" || exit 1
     # batch inputs: --file (one text per line) OR each positional arg = one input.
     # a single positional arg stays single-string mode (its output is one vector).
     INFILE=""
@@ -737,16 +727,25 @@ if infile:
 else:
     payload=os.environ["SINGLE"]          # single string
 body={"model":os.environ["EMB_MODEL"],"input":payload}
-d=t.run("embed", lambda: t.resolve().infer_json("/v1/embeddings", body, timeout=120))
-data=sorted(d["data"], key=lambda x: x.get("index",0))
-tok=d.get("usage",{}).get("total_tokens")
-if isinstance(payload,list):                # batch -> JSONL, one vector per line (aligned to inputs)
-    sys.stderr.write(f"dim={len(data[0]['embedding'])}  count={len(data)}  tokens={tok}\n")
-    for it in data: print(json.dumps(it["embedding"]))
-else:
-    v=data[0]["embedding"]
-    sys.stderr.write(f"dim={len(v)}  tokens={tok}\n")
-    print(json.dumps(v))
+
+def show(d):
+    data=sorted(d["data"], key=lambda x: x.get("index",0))
+    tok=d.get("usage",{}).get("total_tokens")
+    if isinstance(payload,list):            # batch -> JSONL, one vector per line (aligned to inputs)
+        sys.stderr.write(f"dim={len(data[0]['embedding'])}  count={len(data)}  tokens={tok}\n")
+        for it in data: print(json.dumps(it["embedding"]))
+    else:
+        v=data[0]["embedding"]
+        sys.stderr.write(f"dim={len(v)}  tokens={tok}\n")
+        print(json.dumps(v))
+    sys.stdout.flush()
+
+def go():
+    d=t.resolve()
+    with d.lock(), d.borrowed(body["model"]):
+        show(d.fetch_json("/v1/embeddings", body, timeout=120))  # before the restore, which can fail
+
+t.run("embed", go)
 PYEOF
     ;;
 
@@ -836,9 +835,9 @@ PYEOF
     ;;
 
   asr)
-    # audio -> text, on the device. Unlike `ocr`, this does NOT evict the chat
-    # model: the ASR model is ~7% of the NPU budget and sits alongside whatever
-    # else is resident. Measured ~5.9x real time over 226 minutes of speech
+    # audio -> text, on the device. The ASR model sits beside the chat model when
+    # there is room. When there is not, the device unloads something, and ttt
+    # loads it again afterwards. Measured ~5.9x real time over 226 minutes of speech
     # spanning 1- to 63-minute files, so an hour of audio costs about ten minutes.
     #
     # THREE THINGS THAT LOOK LIKE STYLE AND ARE NOT, each of which cost hours to
@@ -859,9 +858,7 @@ PYEOF
     command -v ffmpeg >/dev/null \
       || missing "ffmpeg (converts audio to the raw PCM16 the device expects)" "sudo apt install ffmpeg"
     ASR_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_ASR_MODEL:-asr}}")" || exit 1
-    # Beside the chat model, never instead of it.
-    ensure_service_model "$ASR_MODEL" || exit 1
-    AUD="$AUD" OUT="$OUT_ARG" STAMPS="$STAMPS" tlx - <<'PYEOF'
+    ASR_MODEL="$ASR_MODEL" AUD="$AUD" OUT="$OUT_ARG" STAMPS="$STAMPS" tlx - <<'PYEOF'
 import os, subprocess, sys, tiinylib as t_lib
 
 RATE, SEG = 16000, 120          # 120s per request: ~20s of work, well inside the 60s cap
@@ -871,41 +868,50 @@ pcm = subprocess.run(["ffmpeg", "-v", "error", "-i", aud, "-f", "s16le",
 if not pcm:
     sys.exit("ttt asr: ffmpeg produced no audio from %s" % aud)
 
-def recognise(chunk):
+def recognise(device, chunk):
     body = (b'--X\r\nContent-Disposition: form-data; name="audio"; filename="a.raw"\r\n'
             b"Content-Type: application/octet-stream\r\n\r\n" + chunk + b"\r\n--X--\r\n")
-    d = device.infer_json("/v1/asr/recognize", body,
+    d = device.fetch_json("/v1/asr/recognize", body, timeout=300,
                           headers={"Content-Type": "multipart/form-data; boundary=X"})
     alt = ((d.get("channel") or {}).get("alternatives") or [{}])[0]
     return alt.get("transcript", "")
 
-device = t_lib.run("asr", t_lib.resolve)
-step, lines, failed = SEG * RATE * 2, [], 0
-for off in range(0, len(pcm), step):
-    part = pcm[off:off + step]
-    if len(part) < RATE * 2:              # under a second of audio
-        continue
-    t = off / (RATE * 2.0)
-    try:
-        txt = recognise(part)
-    except t_lib.DeviceError as e:
-        if e.kind in ("auth", "locked", "unreachable"):    # every window would fail alike
-            sys.exit("ttt asr: %s" % e)
-        # a failed window is UNMEASURED, not empty
-        print("ttt asr: window at %ds failed: %s" % (int(t), e), file=sys.stderr)
-        failed += 1
-        continue
-    if not txt:
-        continue
-    lines.append("[%02d:%02d:%02d] %s" % (t // 3600, (t % 3600) // 60, t % 60, txt)
-                 if stamps else txt)
+def transcribe(device):
+    step, lines, failed = SEG * RATE * 2, [], 0
+    for off in range(0, len(pcm), step):
+        part = pcm[off:off + step]
+        if len(part) < RATE * 2:          # under a second of audio
+            continue
+        t = off / (RATE * 2.0)
+        try:
+            txt = recognise(device, part)
+        except t_lib.DeviceError as e:
+            if e.kind in ("auth", "locked", "unreachable"):    # every window would fail alike
+                raise
+            # a failed window is UNMEASURED, not empty
+            print("ttt asr: window at %ds failed: %s" % (int(t), e), file=sys.stderr)
+            failed += 1
+            continue
+        if not txt:
+            continue
+        lines.append("[%02d:%02d:%02d] %s" % (t // 3600, (t % 3600) // 60, t % 60, txt)
+                     if stamps else txt)
 
-text = ("\n" if stamps else " ").join(lines).strip()
-if out:
-    open(out, "w", encoding="utf-8").write(text + "\n")
-    print("ttt asr: wrote %s (%d chars)" % (out, len(text)), file=sys.stderr)
-else:
-    print(text)
+    text = ("\n" if stamps else " ").join(lines).strip()
+    if out:
+        with open(out, "w", encoding="utf-8") as f:
+            f.write(text + "\n")
+        print("ttt asr: wrote %s (%d chars)" % (out, len(text)), file=sys.stderr)
+    else:
+        print(text, flush=True)
+    return failed
+
+def go():
+    device = t_lib.resolve()
+    with device.lock(), device.borrowed(os.environ["ASR_MODEL"]):
+        return transcribe(device)         # prints before the restore, which can fail
+
+failed = t_lib.run("asr", go)
 if failed:
     sys.exit("ttt asr: %d window(s) failed; the transcript is incomplete" % failed)
 PYEOF
@@ -1011,22 +1017,33 @@ PYEOF
     SAY_LANG="${LANG_ARG:-${TTT_SAY_LANG:-auto}}"
     SAY_OUT="${OUT_ARG:-}"
     if [ -z "$SAY_OUT" ]; then SAY_OUT="$(mktemp -t ttt-say-XXXXXX.wav)"; TMP_SAY=1; else TMP_SAY=0; fi
-    ensure_service_model "$SAY_MODEL" || exit 1
     SAY_MODEL="$SAY_MODEL" SAY_TEXT="$SAY_TEXT" SAY_VOICE="$SAY_VOICE" SAY_LANG="$SAY_LANG" \
       SAY_OUT="$SAY_OUT" tl - <<'PYEOF'
 import os, tiinylib as t
 e_=os.environ
 
-def go():
+def speak(d):
     try:
-        audio=t.resolve().infer("/v1/audio/speech",
+        return d.fetch("/v1/audio/speech",
             {"model":e_["SAY_MODEL"],"input":e_["SAY_TEXT"],"voice":e_["SAY_VOICE"],
              "language":e_["SAY_LANG"]}, timeout=180)
     except t.DeviceError as e:
         if e.status!=400: raise
         raise t.DeviceError(f"device rejected the request — voices are F1-F5 and M1-M5: {e}",
                             e.kind, e.status) from None
-    with open(e_["SAY_OUT"],"wb") as f: f.write(audio)
+
+def go():
+    d=t.resolve()
+    written=False
+    try:
+        with d.lock(), d.borrowed(e_["SAY_MODEL"]):
+            audio=speak(d)
+            with open(e_["SAY_OUT"],"wb") as f: f.write(audio)
+            written=True                  # before the restore, which can fail
+    except t.DeviceError as e:
+        if not written: raise
+        raise t.DeviceError("the audio was written to %s, but ttt %s" % (e_["SAY_OUT"], e),
+                            e.kind) from None
 
 t.run("say", go)
 PYEOF
@@ -1206,9 +1223,8 @@ def reranker():
 d, model, unlisted = t.run("rerank", reranker)
 if model:
     def ranked():
-        d.ensure_service_model(model)
         print("ttt rerank: using %s (the device's rerank endpoint)" % model, file=sys.stderr)
-        reply = d.infer_json("/v1/rerank", {"model": model, "query": os.environ["RQ"],
+        reply = d.fetch_json("/v1/rerank", {"model": model, "query": os.environ["RQ"],
                                             "documents": cands}, timeout=120)
         try:
             rows = reply.get("results") or reply["data"]
@@ -1217,11 +1233,16 @@ if model:
                 raise ValueError
         except (AttributeError, KeyError, TypeError, ValueError):
             raise t.DeviceError("the rerank endpoint's reply was not a list of scores", "reply") from None
-        return sorted(scores, key=lambda i: -scores[i])
-    order = t.run("rerank", ranked)
-    order += [i for i in range(len(cands)) if i not in order]
-    for rank, i in enumerate(order, 1):
-        print("%d. %s" % (rank, cands[i]))
+        order = sorted(scores, key=lambda i: -scores[i])
+        order += [i for i in range(len(cands)) if i not in order]
+        for rank, i in enumerate(order, 1):
+            print("%d. %s" % (rank, cands[i]), flush=True)
+
+    def go():
+        with d.lock(), d.borrowed(model):
+            ranked()                      # prints before the restore, which can fail
+
+    t.run("rerank", go)
     sys.exit(0)
 
 listing = "\n".join("%d. %s" % (i + 1, c) for i, c in enumerate(cands))
@@ -1476,6 +1497,10 @@ def go():
             line("NPU", "unreadable")
     line("models loaded", "unknown" if running is None
          else ", ".join(running) or "(none — the device does not auto-load)")
+    # Without one, every text command fails, so this is a failed check too. Asked
+    # only when the device answered: otherwise the lines above name the fault.
+    if rc==0 and not d.chat_models():
+        line("chat model", "NONE — run 'ttt load fast'"); rc=1
     sys.exit(rc)
 
 t.run("doctor", go)

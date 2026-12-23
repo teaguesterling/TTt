@@ -123,8 +123,8 @@ HELP = {
         MODEL, PLAY, OUT]),
     "asr": (["ttt asr AUDIO"],
             "Speech to text, from any audio or video file that ffmpeg can read. AUDIO can "
-            "be - for stdin. The speech model loads beside the chat model, which stays "
-            "loaded. Needs ffmpeg.", [
+            "be - for stdin. If the speech model does not fit beside the loaded models, "
+            "ttt loads back what the device unloaded. Needs ffmpeg.", [
                 ("--timestamps", "Include times."), MODEL, OUT]),
     "listen": (["ttt listen"],
                "Record from the microphone, then turn it to text. Needs a recorder "
@@ -153,7 +153,8 @@ HELP = {
                "Unlock the device's storage after a reboot. Until then, requests fail "
                "with HTTP 502.", []),
     "doctor": (["ttt doctor"],
-               "Check the whole path to the device and say what is wrong.", []),
+               "Check the whole path to the device, and that a chat model is loaded. Says "
+               "what is wrong.", []),
     "logs": (["ttt logs [TEXT]"],
              "Search the device's own service log, for the cause behind a 500 or 502. "
              "Needs a direct route to the device.", [
