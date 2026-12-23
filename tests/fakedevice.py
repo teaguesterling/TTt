@@ -6,6 +6,7 @@
 
 Knobs: `locked` (everything but /api/v1/connect answers 502), `cut` (the SSE
 stream closes after the first piece), `delay` (seconds per chat reply),
+`finish` (the finish_reason of a chat reply that is not streamed),
 `installed` (model ids on the device; default all of TYPES), `pending` (how many
 /models/running polls a started model spends in `pending` first), `npu` ({model:
 percent of the NPU}; unlisted models take 10), `refuse` (models whose start gets
@@ -48,7 +49,8 @@ class FakeDevice:
     def __init__(self, key="key-a", running=(), reply="hello from the fake device",
                  locked=False, cut=False, delay=0.0, ipv6=False, gone=False, installed=None,
                  pending=0, npu=None, refuse=(), music=True, logs=False, port=0, mgmt=True,
-                 replies=None):
+                 replies=None, finish="stop"):
+        self.finish = finish
         self.mgmt, self.replies = mgmt, dict(replies or {})
         self.music, self.logs, self.port = music, logs, port
         self.npu, self.refuse = npu, refuse  # refuse: models whose start fails
@@ -297,7 +299,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         d.chat_spans.append((began, time.time()))
         if not body.get("stream"):
             return self.send(200, {"choices": [{"message": {"content": d.reply},
-                                                "finish_reason": "stop"}]})
+                                                "finish_reason": d.finish}]})
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()  # HTTP/1.0: closing the connection ends the body
