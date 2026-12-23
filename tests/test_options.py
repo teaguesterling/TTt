@@ -461,6 +461,66 @@ def words():
           and "--choices" in manual, "manual")
 
 
+def minors():
+    print("== the minors of the whole-branch review ==")
+    h = Home()
+    dev, env = om.unit(h, reply=ANSWER)
+    env["PATH"] = om.without(h, "zenity")
+    r = h.ttt("options", "--", "-n is the flag I ask about", env=env)
+    check("a question that starts with - (after --) is the question, not a flag",
+          r[0] == 0 and "-n is the flag I ask about" in said(dev) and "usage:" not in r[2], (r[0], r[2][-200:]))
+    big = "What shall we cook? " + "x" * 200000
+    n = len(dev.requests)
+    r = no_tty(ttt(h, "options", "-"), env, big, cwd=h.root)
+    check("a question of 200 KB on stdin: exit 0, and all of it is asked",
+          r[0] == 0 and "x" * 200000 in said(dev, n), (r[0], r[2][-200:]))
+    rc, out, err, screen = with_tty(ttt(h, "options", "-", "--pick"), env, "2\n", big, cwd=h.root)
+    check("…and with --pick: the pick works, and the title on the terminal is short",
+          rc == 0 and out == THREE[1]["label"] + "\n" and len(screen) < 2000, (rc, out, err[-200:], len(screen)))
+
+    two = ("dialog", "--choices", "Tea", "--choices", "Coffee")
+    rc, out, err, screen = with_tty(ttt(h, *two, "--", "--other"), env, "1\n", cwd=h.root)
+    check("a question that is the word --other (after --) is the title, and adds no free-text row",
+          rc == 0 and out == "Tea\n" and "--other" in screen and "type your own" not in screen, (rc, out, err, screen))
+    rc, out, err, screen = with_tty(ttt(h, *two, "--text", "Which drink?"), env, "1\n", cwd=h.root)
+    check("--text gives the question of the pick", rc == 0 and "Which drink?" in screen, (rc, err, screen))
+    rc, out, err, screen = with_tty(ttt(h, "dialog", "--choices", "a\nb\tc", "--choices", "d", "Q?"), env, "1\n",
+                                    cwd=h.root)
+    check("a choice with a newline or a tab comes back as one line", rc == 0 and out == "a b c\n", (rc, out, err))
+    r = no_tty(ttt(h, "dialog", "--choices", "  ", "--choices", "B", "Q?"), env, cwd=h.root)
+    check("a choice that is only spaces: exit 2, in the words of the command line",
+          r[0] == 2 and "--choices" in r[2] and "JSON" not in r[2], r)
+    rc, out, err, screen = with_tty(ttt(h, "dialog", "--choices", "\u202eevil", "--choices", "d", "Q?"), env, "1\n",
+                                    cwd=h.root)
+    check("a character that turns the text direction does not reach the terminal",
+          rc == 0 and "\u202e" not in screen and "evil" in screen, (rc, err, repr(screen)))
+    dev.stop()
+
+    h = Home()
+    zen = om.stub(h, "zenity", ZENITY)
+    dev, env = om.unit(h)
+    r = no_tty(ttt(h, "dialog", "--choices", "Tea", "--choices", "Coffee", "a <b>& c"), dict(env, ZPICK="1"),
+               cwd=h.root)
+    c = om.calls(zen)
+    check("zenity reads the list's text as markup: the question is escaped for it",
+          r[0] == 0 and c and "--text=a &lt;b&gt;&amp; c" in c[0]["argv"], (r, c))
+    dev.stop()
+
+    for what, reply, want in (
+            ("an object with notes and options: the options are the list",
+             json.dumps({"notes": ["x", "y"], "options": THREE}), [o["label"] for o in THREE]),
+            ("true, false and null in the list are no options",
+             json.dumps([True, False, None, "Tea", "Coffee"]), ["Tea", "Coffee"]),
+            ("a label of invisible characters only is no option, and a direction mark is taken out",
+             json.dumps(["\u200b\u200d", "\u202eTea", "Coffee"]), ["Tea", "Coffee"])):
+        h = Home()
+        dev, env = om.unit(h, reply=reply)
+        r = h.ttt("options", "q?", "--json", env=env)
+        got = [o.get("label") for o in js(r[1]) or []]
+        check(what, r[0] == 0 and got == want, (r[0], got, r[2][-200:]))
+        dev.stop()
+
+
 def vendor():
     print("== status, top and models are the vendor CLI's: the new flags are its words there ==")
     for words in (("status", "-T", "5"), ("status", "--template", "x"), ("top", "--pick"), ("models", "--other"),
@@ -471,7 +531,7 @@ def vendor():
               h.vendor_argv()[-len(words) + 1:] == list(words[1:]), (r, h.vendor_argv()))
 
 
-GROUPS = {g.__name__: g for g in (pick, choices, options, pickflow, words, vendor)}
+GROUPS = {g.__name__: g for g in (pick, choices, options, pickflow, words, vendor, minors)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
