@@ -203,6 +203,7 @@ def choices():
     rc, out, err, screen = with_tty(ttt(h, *ask), bare_env, "1\n", cwd=h.root)
     check("no display, a terminal: the list is on the terminal, and stdout holds the label only",
           rc == 0 and out == "Tea\n" and "Coffee" in screen and "Which?" in screen, (rc, out, err, screen))
+    os.remove(os.path.join(h.bin, "zenity"))     # the stub too: this machine has no zenity now
     broken = dict(env, PATH=om.without(h, "zenity"))
     broken["PYTHONPATH"] = om.no_tk(h, "class TclError(Exception): pass\ndef Tk(*a, **k): raise TclError('no')") \
         + os.pathsep + env["PYTHONPATH"]
