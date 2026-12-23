@@ -470,6 +470,10 @@ done
 # On another command they were once taken silently, so say it.
 case "$cmd" in
   dialog|prompt|image) ;;
+  status|top|models)   # the vendor CLI's commands: the words are its own
+    if [ -n "$AS_ARG" ]; then ARGS+=(--as "$AS_ARG"); AS_ARG=""; fi
+    if [ -n "$VIA_ARG" ]; then ARGS+=(--via "$VIA_ARG"); VIA_ARG=""; fi
+    if [ "$OPEN" = 1 ]; then ARGS+=(--open); OPEN=0; fi;;
   *) [ -z "$AS_ARG$VIA_ARG" ] || { echo "ttt $cmd: --as and --via are for ttt dialog and ttt image" >&2; exit 2; };;
 esac
 [ "$OPEN" = 0 ] || [ "$cmd" = image ] || { echo "ttt $cmd: --open is for ttt image" >&2; exit 2; }
@@ -881,7 +885,12 @@ def go():
         except t.DeviceError as e:
             if not written:
                 raise
-            raise t.DeviceError("the picture was written to %s, but ttt %s" % (out, e),
+            where = out
+            if os.environ["IMG_STDOUT"]=="1":   # --out -: the picture is good, so deliver it
+                with open(out,"rb") as f: sys.stdout.buffer.write(f.read())
+                sys.stdout.buffer.flush()
+                where = "stdout"
+            raise t.DeviceError("the picture was written to %s, but ttt %s" % (where, e),
                                 e.kind) from None
         if code or shot!=out:
             raise t.DeviceError("`tiiny run image` %s" % ("exited %d" % code if code

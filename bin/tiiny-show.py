@@ -409,6 +409,10 @@ def option(argv, name, default=""):
 
 
 def main(argv):
+    # Nothing here talks to the device. A viewer or a browser can stay open for
+    # hours, so no child of this helper gets the device key.
+    for name in ("TIINY_AUTH_KEY", "TTT_KEY_SOURCE"):
+        os.environ.pop(name, None)
     what = argv[0] if argv else ""
     if what == "open":                       # open OPENER FILE
         start(argv[1], argv[2])
