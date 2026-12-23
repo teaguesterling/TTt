@@ -165,7 +165,8 @@ HELP = {
                "with HTTP 502.", []),
     "doctor": (["ttt doctor"],
                "Check the whole path to the device, and that a chat model is loaded. Says "
-               "what is wrong.", []),
+               "what is wrong. The first lines name the account (from the vendor CLI), the "
+               "unit and how it was picked, the hardware, and where the key came from.", []),
     "logs": (["ttt logs [TEXT]"],
              "Search the device's own service log, for the cause behind a 500 or 502. "
              "Needs a direct route to the device.", [

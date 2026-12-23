@@ -288,6 +288,26 @@ def _vendor_units():
     return sorted(n for n in (os.path.basename(p)[:-5] for p in paths) if n != "config")
 
 
+def vendor_account(path):
+    """The account user name the vendor CLI reports for the unit in `path`, or "".
+
+    Only `doctor` asks: the call takes about 2 s. The e-mail address on the next
+    line of its answer is left out, since people paste doctor's output.
+    """
+    try:
+        r = subprocess.run(["tiiny", "--config", path, "auth", "info"], capture_output=True,
+                           text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if r.returncode:
+        return ""
+    for ln in r.stdout.splitlines():
+        label, _, value = ln.partition(":")
+        if label.strip().lower() == "username":
+            return printable(value.strip())
+    return ""
+
+
 def known_devices():
     return sorted(set(_registry()) | set(_vendor_units()))
 

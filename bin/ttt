@@ -17,6 +17,7 @@ while [ $# -gt 0 ]; do
     --config|-C|--device)
       [ -n "${2:-}" ] || { echo "ttt: $1 needs a value" >&2; exit 2; }
       if [ "$1" = --device ]; then export TTT_DEVICE="$2"; else export TTT_SELECT_CONFIG="$2"; fi
+      _picked="$1"; [ "$1" = --config ] && _picked=-C
       shift 2;;
     -R|--restore) export TTT_RESTORE=1; shift;;
     --keep) export TTT_RESTORE=0; shift;;   # for one run, against TTT_RESTORE=1
@@ -29,13 +30,18 @@ while [ $# -gt 0 ]; do
       esac
       shift;;
     --) shift; _args+=("$@"); break;;     # the rest is the command's, whatever it looks like
-    --config=*) export TTT_SELECT_CONFIG="${1#*=}"; shift;;
-    --device=*) export TTT_DEVICE="${1#*=}"; shift;;
+    --config=*) export TTT_SELECT_CONFIG="${1#*=}"; _picked=-C; shift;;
+    --device=*) export TTT_DEVICE="${1#*=}"; _picked=--device; shift;;
     tiiny) if [ ${#_args[@]} -eq 0 ]; then _args=("$@"); break; fi; _args+=("$1"); shift;;
     *) _args+=("$1"); shift;;
   esac
 done
 set -- ${_args[@]+"${_args[@]}"}
+# How the unit was picked, for `ttt doctor`. A flag wins; a ttt that ttt started
+# keeps what its parent said.
+if [ -n "${_picked:-}" ]; then export TTT_PICKED_BY="$_picked"
+elif [ -z "${TTT_PICKED_BY:-}" ] && [ -n "${TTT_DEVICE:-}" ]; then export TTT_PICKED_BY=TTT_DEVICE
+fi
 # Interpreter: prefer a venv beside the script (the workstation's layout, where
 # lackpy and squackit live), else fall back to system python3. The device commands only need
 # python3 for JSON; `ttt do` / `ttt ask` additionally need lackpy/squackit and
@@ -1491,7 +1497,7 @@ for e in reversed(items):
     # single failing request.
     rc=0
     tl - <<'PYEOF' || rc=1
-import socket, sys, tiinylib as t
+import os, socket, sys, tiinylib as t
 
 def line(label, text):
     print("%-29s %s" % (label, text), flush=True)
@@ -1499,6 +1505,20 @@ def line(label, text):
 def go():
     d=t.resolve()
     rc=0
+    # Who and what, before the checks: the first thing to read in a pasted report.
+    conf=d.vendor_config or t._expand(t.VENDOR_DEFAULT)
+    line("user", (t.vendor_account(conf) if os.path.exists(conf) else "")
+         or "unreadable — the vendor CLI did not name the account")
+    how=os.environ.get("TTT_PICKED_BY") or ("the only one known" if d.selected
+        else "TIINY_HOST" if os.environ.get("TIINY_HOST") else "the vendor's default config")
+    line("device", "%s (picked by %s)" % (d.name or d.addr, how))
+    try:
+        i=d.fetch_json("/api/v1/sys/device_info", timeout=8)
+        line("hardware", t.printable("%s %s, serial %s" % (i.get("device_model_name","?"),
+             i.get("device_model_version","?"), i.get("sn","?"))))
+    except t.DeviceError:
+        line("hardware", "unreadable")
+    line("key", "from %s" % (d.key_source or "an unknown source"))
     if d.direct:
         line("name %s" % d.addr, "(direct address%s)" % (", device %s" % d.name if d.name else ""))
     else:

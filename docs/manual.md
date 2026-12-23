@@ -1179,6 +1179,23 @@ $ ttt -C mytiiny logs --errors -n 5
 
 *exit 0 · 2.0 s*
 
+`doctor` begins with four lines that say who and what, before the checks:
+
+```text
+user                          <account name>
+device                        mytiiny (picked by -C)
+hardware                      <model> <version>, serial <serial number>
+key                           from `tiiny --config … auth key`
+```
+
+- `user` is the account user name of the unit. `ttt` asks the vendor CLI for it (`tiiny auth info`), which takes about 2 seconds. The e-mail address of the account is not shown.
+- `device` is the unit, and how it was picked: `-C`, `--device`, `TTT_DEVICE`, the only one known, `TIINY_HOST`, or the vendor's default config.
+- `hardware` comes from the unit. An older firmware without that route shows "unreadable".
+- `key` is where the key came from. The key is never shown.
+- A line that says "unreadable" does not make `doctor` fail.
+
+The transcript below is older than these four lines.
+
 A rejected key: `doctor` says the key was rejected and where the key came from.
 
 ````text
