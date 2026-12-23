@@ -15,6 +15,8 @@ SMART = ("--smart", "Use a reasoning model. When no chat model is loaded, it loa
 JSON = ("--json", "Machine-readable output.")
 OUT = ("--out FILE", "Where to write the result.")
 PLAY = ("--play", "Play the audio when it is ready.")
+VOLUME = ("--volume N", "With --play: how loud, 0 to 100, like your desktop's volume slider "
+                        "(default: TTT_VOLUME, else 100). The saved file is not changed.")
 MODEL = ("--model ID", "Use this model, not the default one. --model-list prints the "
                        "models for this command that are installed, and stops.")
 STDIN = "TEXT can be an argument, - for stdin, --text TEXT, or --file FILE."
@@ -180,7 +182,7 @@ HELP = {
         ("--voice NAME", "Voice (default F1). --voice-list prints the voices of the "
                          "default model, and stops."),
         ("--lang CODE", "Language (default auto)."),
-        MODEL, PLAY, OUT, RESTORE]),
+        MODEL, PLAY, VOLUME, OUT, RESTORE]),
     "asr": (["ttt asr AUDIO"],
             "Speech to text, from any audio or video file that ffmpeg can read. AUDIO can "
             "be - for stdin." + STAYS + " Needs ffmpeg.", [
@@ -192,7 +194,17 @@ HELP = {
     "music": (["ttt music TEXT"], "Make music from a description." + STAYS, [
         ("--seconds N", "Length (default 10)."),
         ("--full", "A track three times as long, with --seconds of preview."),
-        MODEL, PLAY, OUT, RESTORE]),
+        MODEL, PLAY, VOLUME, OUT, RESTORE]),
+    "config": (["ttt config", "ttt config add NAME", "ttt config default [NAME]",
+                "ttt config remove NAME"],
+               "The devices this computer knows, and which one ttt uses by default. Alone, "
+               "it lists them. add names the device tiiny is logged in to now; do it once "
+               "for each device, then pick one with -C NAME. default sets the one to use "
+               "without -C, or prints it. remove forgets a name. None of these contacts "
+               "a device.", [
+                   ("--from FILE", "With add: name the device in this vendor config file."),
+                   ("--force", "With add: replace a name that exists."),
+                   ("--none", "With default: go back to the device tiiny is logged in to.")]),
     "status": (["ttt status"], "Device health. " + VENDOR, [JSON]),
     "top": (["ttt top"], "NPU use and loaded models. " + VENDOR, [JSON]),
     "models": (["ttt models"], "The models loaded now. " + VENDOR, [

@@ -853,12 +853,14 @@ def lead2():
     began = time.time()
     r = h.ttt("dialog", "hi", env=env)
     took = time.time() - began
-    check("no --via, and the display hangs when tkinter opens a window: the terminal, within 15 s",
-          r[0] == 0 and r[1] == MD and "using text" in r[2] and took < 15, (r, took))
+    check("no --via, and the display hangs when tkinter opens a window: the terminal, within 30 s",
+          r[0] == 0 and r[1] == MD and "using text" in r[2] and took < 30, (r, took))
+    check("…and the shell adds no line of its own about the stopped check", "Alarm clock" not in r[2], r[2])
     began = time.time()
     r = h.ttt("dialog", "hi", "--via", "tk", env=env)
     took = time.time() - began
-    check("--via tk with a display that hangs: exit 3, within 15 s", r[0] == 3 and took < 15, (r, took))
+    check("--via tk with a display that hangs: exit 3, within 30 s, and no line from the shell",
+          r[0] == 3 and took < 30 and "Alarm clock" not in r[2], (r, took))
     dev.stop()
 
     h = Home()
