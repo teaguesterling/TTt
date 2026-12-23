@@ -48,7 +48,9 @@ while [ $# -gt 0 ]; do
         *) case "$1" in -q|--quiet) export TTT_QUIET=1;; *) export TTT_VERBOSE=1;; esac;;
       esac
       shift;;
-    --) shift; _args+=("$@"); break;;     # the rest is the command's, whatever it looks like
+    # The rest is the command's, whatever it looks like. The mark stays in, so the
+    # command's own parser also stops there; before the command it has no work left.
+    --) [ ${#_args[@]} -eq 0 ] && shift; _args+=("$@"); break;;
     --config=*) export TTT_SELECT_CONFIG="${1#*=}"; _picked=-C; shift;;
     --device=*) export TTT_DEVICE="${1#*=}"; _picked=--device; shift;;
     tiiny) if [ ${#_args[@]} -eq 0 ]; then _args=("$@"); break; fi; _args+=("$1"); shift;;
@@ -447,6 +449,7 @@ while [ $# -gt 0 ]; do
     --voice-list) LIST_ARG=voice; shift;;
     --model-list) LIST_ARG=model; shift;;
     --engine-list) LIST_ARG=engine; shift;;
+    --) shift; ARGS+=("$@"); break;;      # the rest is text, also a word like --play
     *) ARGS+=("$1"); shift;;
   esac
 done
