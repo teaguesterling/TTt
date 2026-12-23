@@ -730,8 +730,8 @@ def lead():
                            capture_output=True)
         if flags:
             check("image --out -, %s: the picture still reaches stdout, and no file is left" % name,
-                  p.stdout == png(64, 64) and os.listdir(tmp) == [] and p.returncode == 1
-                  and b"Traceback" not in p.stderr, (p.returncode, len(p.stdout), os.listdir(tmp), p.stderr[-300:]))
+                  p.stdout == png(64, 64) and os.listdir(tmp) == [] and p.returncode == 0
+                  and b"ttt -C unit-a unload " in p.stderr and b"Traceback" not in p.stderr, (p.returncode, len(p.stdout), os.listdir(tmp), p.stderr[-300:]))
             check("…and the message names no file that is gone", b"ttt-image-" not in p.stderr, p.stderr[-300:])
         dev.stop()
 
