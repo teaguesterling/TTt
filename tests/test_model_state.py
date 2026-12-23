@@ -268,7 +268,54 @@ def help_():
               "--restore" in page and "ttt state save" in page and "[--keep]" not in page, doc)
 
 
-GROUPS = {g.__name__: g for g in (keeps, autoload, state, help_)}
+def review():
+    print("== findings of the whole-branch review ==")
+    h = Home()
+    # 1: woollama carries code, review, judge and decide only; the rest still load a model.
+    for argv in (["ask", "hi"], ["prompt", "hi"]):
+        dev = FakeDevice(running=[], installed=ROLES).start()
+        r = h.ttt(*argv, env=h.legacy(dev, TTT_VIA_WOOLLAMA="1"))
+        check("TTT_VIA_WOOLLAMA=1 %s with nothing loaded still loads a chat model" % argv[0],
+              r[0] == 0 and dev.running == [CHAT], (r, dev.running))
+        dev.stop()
+    dev = FakeDevice(running=[], installed=ROLES).start()
+    r = h.ttt("doctor", env=h.legacy(dev, TTT_VIA_WOOLLAMA="1", TTT_CHAT_ROLE="smart"))
+    check("a TTT_CHAT_ROLE of your own never makes doctor load a model",
+          dev.running == [] and not posts(dev, "/start"), (r, dev.running))
+    dev.stop()
+
+    # 2: a load that fails half-way says what it stopped and how to finish.
+    dev = FakeDevice(running=[CHAT], installed=[CHAT, TTS, EMB], refuse=(TTS,)).start()
+    f = h.write("two.models", "%s\n%s\n" % (TTS, EMB))
+    r = h.ttt("state", "load", f, env=h.legacy(dev))
+    check("state load that fails half-way: exit 1, names what it stopped and what is missing, "
+          "and the commands to finish",
+          r[0] == 1 and "unloaded %s" % CHAT in r[2] and "ttt load %s" % TTS in r[2]
+          and "ttt load %s" % EMB in r[2] and "Traceback" not in r[2], (r, dev.running))
+    dev.stop()
+
+    # 3: a set that does not fit is not reported as loaded.
+    dev = FakeDevice(running=[D3], installed=[CHAT, D3], npu={CHAT: 95, D3: 10}).start()
+    f = h.write("big.models", "%s\n%s\n" % (D3, CHAT))
+    r = h.ttt("state", "load", f, env=h.legacy(dev))
+    check("state load of a set that does not fit: exit 1, and it names the model that is out",
+          r[0] == 1 and "no room" in r[2] and D3 in r[2].split("no room", 1)[1]
+          and "does not fit" in r[2], (r, dev.running))
+    dev.stop()
+
+    # 5: an empty stdin is a failed pipe, not a request to unload everything.
+    dev = FakeDevice(running=[CHAT, TTS]).start()
+    r = h.ttt("state", "load", "-", stdin="", env=h.legacy(dev))
+    check("state load - with nothing on stdin: bad usage (2), and nothing is stopped",
+          r[0] == 2 and dev.running == [CHAT, TTS] and not posts(dev, "/stop"), (r, dev.running))
+    f = h.write("none.models", "# nothing loaded\n")
+    r = h.ttt("state", "load", f, env=h.legacy(dev))
+    check("an empty saved FILE is still a set: it unloads every model",
+          r[0] == 0 and dev.running == [], (r, dev.running))
+    dev.stop()
+
+
+GROUPS = {g.__name__: g for g in (keeps, autoload, state, help_, review)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
