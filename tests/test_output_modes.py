@@ -8,6 +8,8 @@ zenity, xdg-open, chafa, jp2a, img2sixel) is a stub on PATH that records its cal
 """
 import json
 import os
+import pty
+import select
 import stat
 import subprocess
 import sys
@@ -15,6 +17,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # `python3 -I` drops the script's directory
 import test_device as td  # noqa: E402
+from fakedevice import CHAT, FakeDevice  # noqa: E402
 from test_device import Home, check  # noqa: E402
 
 SHOW = os.path.join(os.path.dirname(td.TTT), "tiiny-show.py")
@@ -39,6 +42,11 @@ def calls(log):
         return [json.loads(line) for line in open(log)]
     except OSError:
         return []
+
+
+def forget(log):
+    if os.path.exists(log):
+        os.remove(log)
 
 
 def bare(h, **extra):
@@ -131,7 +139,180 @@ def html():
     check("two answers are two files", r1[1].strip() != r2[1].strip() and r1[0] == r2[0] == 0, (r1, r2))
 
 
-GROUPS = {g.__name__: g for g in (layout, html)}
+def unit(h, reply=MD, display=True, **extra):
+    """A device that answers `reply`, and an environment with no real viewer in reach."""
+    dev = FakeDevice(running=[CHAT], reply=reply).start()
+    env = dict(h.legacy(dev, **extra), PATH=h.bin + os.pathsep + "/usr/bin:/bin")
+    env.pop("DISPLAY", None)
+    env.pop("WAYLAND_DISPLAY", None)
+    if display:
+        env["DISPLAY"] = ":0"
+    return dev, env
+
+
+def on_tty(h, argv, env, ttys=("stdout", "stderr"), feed=""):
+    """Run ttt with the named streams on a terminal. Returns (rc, terminal text, piped stdout)."""
+    master, slave = pty.openpty()
+    streams = {n: (slave if n in ttys else subprocess.PIPE) for n in ("stdin", "stdout", "stderr")}
+    if "stdin" not in ttys:
+        streams["stdin"] = subprocess.DEVNULL
+    p = subprocess.Popen([td.TTT, *argv], env=env, cwd=h.root, **streams)
+    os.close(slave)
+    if feed:
+        os.write(master, feed.encode())
+    seen = b""
+    while True:
+        ready, _, _ = select.select([master], [], [], 0.2)
+        if ready:
+            try:
+                piece = os.read(master, 65536)
+            except OSError:
+                piece = b""
+            if not piece and p.poll() is not None:
+                break
+            seen += piece
+        elif p.poll() is not None:
+            break
+    piped = p.stdout.read().decode() if p.stdout else ""
+    p.wait(timeout=30)
+    os.close(master)
+    return p.returncode, seen.decode("utf-8", "replace").replace("\r\n", "\n"), piped
+
+
+def chats(dev, since=0):
+    return [q for q in dev.requests[since:] if q["path"].endswith("/chat/completions")]
+
+
+def dialog():
+    print("== dialog: --as says how the answer looks, --via says where it is shown ==")
+    plain = LAID.replace("\x1b[1m", "").replace("\x1b[0m", "")
+    answer = MD.rstrip("\n")
+    h = Home()
+    zen = stub(h, "zenity", "print('typed question') if '--entry' in sys.argv else None")
+    duck = stub(h, "duckeye", "sys.stdout.write(%r if 'ansi' in sys.argv else '<h1>Plan</h1>')" % LAID)
+    opened = stub(h, "xdg-open", "pass")
+    dev, env = unit(h)
+
+    r = h.ttt("dialog", "hi", env=env)
+    c = calls(zen)
+    check("no new flag, with a display: as before, the answer as written in zenity's window",
+          r == (0, MD, "") and len(c) == 1 and c[0]["stdin"] == answer
+          and c[0]["argv"] == ["--text-info", "--title=ttt — " + CHAT, "--width=760", "--height=520"]
+          and not calls(duck), (r, c))
+    forget(zen)
+    r = h.ttt("dialog", "hi", "--as", "rich", env=env)
+    c = calls(zen)
+    check("--as rich: zenity's window gets the layout, in a monospace font",
+          r[0] == 0 and len(c) == 1 and c[0]["stdin"].rstrip("\n") == plain.rstrip("\n")
+          and "--font=monospace" in c[0]["argv"] and "--text-info" in c[0]["argv"], (r, c))
+    check("…and stdout still has the answer as the model wrote it", r[1] == MD, r)
+    forget(zen)
+    r = h.ttt("dialog", "hi", "--as=rich", "--via=zenity", env=env)
+    check("the = spelling of both flags works", r[0] == 0 and len(calls(zen)) == 1
+          and "--font=monospace" in calls(zen)[0]["argv"], (r, calls(zen)))
+    forget(zen)
+
+    r = h.ttt("dialog", "hi", "--as", "rich", "--via", "terminal", env=env)
+    check("--via terminal, in a pipe: stdout is the raw answer and nothing else; no window",
+          r == (0, MD, "") and not calls(zen), (r, calls(zen)))
+    rc, term, piped = on_tty(h, ["dialog", "hi", "--as", "rich", "--via", "terminal"], env)
+    check("--via terminal, on a terminal: the layout, in colour, once",
+          rc == 0 and LAID.strip() in term and "**two**" not in term and term.count("Plan") == 1,
+          (rc, term))
+    rc, term, piped = on_tty(h, ["dialog", "hi", "--as", "rich", "--via", "terminal"], env,
+                             ttys=("stderr",))
+    check("stdout in a pipe and stderr on a terminal: the pipe gets the raw answer, the "
+          "terminal the layout", rc == 0 and piped == MD and LAID.strip() in term, (rc, term, piped))
+    rc, term, piped = on_tty(h, ["dialog", "hi", "--via", "terminal"], env)
+    check("--via terminal with --as plain: the answer as written, once",
+          rc == 0 and term.count("**two**") == 1 and "\x1b[" not in term, (rc, term))
+
+    r = h.ttt("dialog", "hi", "--via", "browser", "--as", "rich", env=env)
+    c = calls(opened)
+    page = open(c[0]["argv"][-1]).read() if len(c) == 1 and os.path.isfile(c[0]["argv"][-1]) else ""
+    check("--via browser: the opener gets one HTML file of ttt's, and stdout the raw answer",
+          r[0] == 0 and r[1] == MD and "<h1>Plan</h1>" in page
+          and c and c[0]["argv"][-1].startswith(os.path.join(h.root, "ttt") + os.sep)
+          and not calls(zen), (r, c, page[-200:]))
+    forget(opened)
+    r = h.ttt("dialog", "hi", "--via", "browser", env=env)
+    c = calls(opened)
+    page = open(c[0]["argv"][-1]).read() if len(c) == 1 else ""
+    check("--via browser with --as plain: the page is the text as written",
+          r[0] == 0 and "<pre>" in page and "**two**" in page, (r, page[-300:]))
+    forget(opened)
+    r = h.ttt("dialog", "hi", "--via", "browser", env=dict(env, TTT_OPENER="my-opener"))
+    check("TTT_OPENER names another opener; one that is not there is exit 3, before any request",
+          r[0] == 3 and "my-opener" in r[2] and r[1] == "", r)
+
+    n = len(dev.requests)
+    have_tk = subprocess.run(["/usr/bin/python3", "-c", "import tkinter"],
+                             capture_output=True).returncode == 0
+    if have_tk:
+        global skipped
+        skipped += 1
+    else:
+        r = h.ttt("dialog", "hi", "--via", "tk", env=env)
+        check("--via tk with no tkinter: exit 3, names the package, and asks the device nothing",
+              r[0] == 3 and "python3-tk" in r[2] and not chats(dev, n), (r, chats(dev, n)))
+    for flag, value, listed in (("--as", "fancy", "plain rich"),
+                                ("--via", "window", "zenity terminal browser tk")):
+        r = h.ttt("dialog", "hi", flag, value, env=env)
+        check("%s %s: exit 2, and the message lists %s" % (flag, value, listed),
+              r[0] == 2 and all(w in r[2] for w in listed.split()) and not chats(dev, n), r)
+    r = h.ttt("prompt", "hi", "--as", "rich", env=env)
+    check("--as on prompt with no --dialog: exit 2, says it is for dialog",
+          r[0] == 2 and "dialog" in r[2] and not chats(dev, n), r)
+    r = h.ttt("prompt", "hi", "--dialog", "--as", "rich", env=env)
+    check("prompt --dialog takes them", r[0] == 0 and len(calls(zen)) == 1, (r, calls(zen)))
+    forget(zen)
+
+    # The entry: asked for only when there is no text and stdin is a terminal.
+    n = len(dev.requests)
+    rc, term, piped = on_tty(h, ["dialog"], env, ttys=("stdin",))
+    asked = [q["body"]["messages"][-1]["content"] for q in chats(dev, n)]
+    check("no text, via zenity: the question comes from zenity's entry",
+          rc == 0 and asked == ["typed question"], (rc, term, asked))
+    forget(zen)
+    n = len(dev.requests)
+    rc, term, piped = on_tty(h, ["dialog", "--via", "terminal"], env, ttys=("stdin", "stderr"),
+                             feed="from the keyboard\n")
+    asked = [q["body"]["messages"][-1]["content"] for q in chats(dev, n)]
+    check("no text, via terminal: the question is read from the terminal, with a prompt",
+          rc == 0 and asked == ["from the keyboard"] and "Ask" in term and not calls(zen),
+          (rc, term, asked))
+    dev.stop()
+
+    h = Home()
+    zen = stub(h, "zenity", "pass")
+    stub(h, "duckeye", "sys.exit(1)")
+    dev, env = unit(h)
+    r = h.ttt("dialog", "hi", "--as", "rich", env=env)
+    c = calls(zen)
+    check("the layout engine fails: the window still shows the answer",
+          r[0] == 0 and r[1] == MD and len(c) == 1 and "Plan" in c[0]["stdin"]
+          and "second" in c[0]["stdin"], (r, c))
+    dev.stop()
+
+    h = Home()
+    zen = stub(h, "zenity", "pass")
+    dev, env = unit(h, display=False)
+    r = h.ttt("dialog", "hi", env=env)
+    check("no display, no flag: as before, the notice and the answer",
+          r == (0, MD, "ttt dialog: no zenity or no display — using text instead\n"), r)
+    r = h.ttt("-q", "dialog", "hi", env=env)
+    check("…and -q hides that notice", r == (0, MD, ""), r)
+    r = h.ttt("dialog", "hi", "--as", "rich", env=env)
+    check("no display, --as rich: the terminal is used and it is not an error",
+          r[0] == 0 and r[1] == MD and not calls(zen), r)
+    n = len(dev.requests)
+    r = h.ttt("-q", "dialog", "hi", "--via", "zenity", env=env)
+    check("no display, --via zenity: exit 3 with the cause, also under -q, and no request",
+          r[0] == 3 and "display" in r[2] and r[1] == "" and not chats(dev, n), r)
+    dev.stop()
+
+
+GROUPS = {g.__name__: g for g in (layout, html, dialog)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
