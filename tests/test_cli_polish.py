@@ -471,7 +471,34 @@ def completion():
     check("`ttt completion --help` says how to turn it on", "source <(ttt completion bash)" in r[1], r)
 
 
-GROUPS = {g.__name__: g for g in (interrupt, quiet, verbose, doctor, lists, many, completion)}
+def trim():
+    print("== a helper that sends no request does not load the HTTP modules ==")
+    h = Home()
+    bindir = os.path.dirname(td.TTT)
+    probe = ("import sys; sys.path.insert(0, %r); import tiinylib; "
+             "print(sorted(m for m in ('http.client', 'urllib.request', 'ssl') if m in sys.modules))"
+             % bindir)
+    p = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, env=h.env())
+    check("`import tiinylib` loads none of http.client, urllib.request and ssl",
+          p.returncode == 0 and p.stdout.strip() == "[]", (p.stdout, p.stderr[-300:]))
+    dev = FakeDevice(running=[CHAT]).start()
+    lib = os.path.join(bindir, "tiinylib.py")
+    p = subprocess.run([sys.executable, "-X", "importtime", lib, "shell-env"], capture_output=True,
+                       text=True, env=dict(h.legacy(dev), PYTHONPATH=bindir))
+    check("resolving the device, with the key in the environment, loads no HTTP module",
+          p.returncode == 0 and "TL_HOST=" in p.stdout and "http.client" not in p.stderr,
+          (p.returncode, p.stdout[:200], p.stderr[-300:]))
+    r = h.ttt("prompt", "hi", env=h.legacy(dev))
+    check("a command that does send a request still works", r[0] == 0 and r[1].strip(), r)
+    r = h.ttt("doctor", env=h.legacy(dev))
+    check("…and so does the key-less lock check of doctor", "/data" in r[1] and "unlocked" in r[1], r)
+    dev.stop()
+    r = h.ttt("prompt", "hi", env=h.env(TIINY_AUTH_KEY="k"))
+    check("an unreachable device is still an error with a cause, not a trace",
+          r[0] == 1 and "Traceback" not in r[2] and r[2].strip(), r)
+
+
+GROUPS = {g.__name__: g for g in (interrupt, quiet, verbose, doctor, lists, many, completion, trim)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
