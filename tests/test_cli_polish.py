@@ -7,6 +7,7 @@ Hermetic like test_device.py, whose harness it borrows; TTT_REPO points the same
 cases at another checkout.
 """
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -15,7 +16,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # `python3 -I` drops the script's directory
 import test_device as td  # noqa: E402
-from fakedevice import CHAT, EMB, FakeDevice  # noqa: E402
+from fakedevice import CHAT, EMB, TTS, FakeDevice  # noqa: E402
 from test_device import Home, check  # noqa: E402
 from test_new_routes import D3  # noqa: E402
 
@@ -81,7 +82,98 @@ def interrupt():
     dev.stop()
 
 
-GROUPS = {g.__name__: g for g in (interrupt,)}
+def tight(model):
+    """Like full(), with a device that answers at once."""
+    return FakeDevice(running=[CHAT], installed=[CHAT, model], npu={CHAT: 95, model: 10}).start()
+
+
+def quiet():
+    print("== -q hides notices, and only notices ==")
+    h = Home()
+    dev = tight(D3)
+    loud = h.ttt("classify", "Is it?", "x", env=h.legacy(dev))
+    check("without -q a notice says what stays loaded", loud[0] == 0 and "stays loaded" in loud[2],
+          loud)
+    dev.stop()
+    conf = h.write("quiet.config", "TTT_QUIET=1\n")
+    for label, argv, extra in (
+            ("-q first", ["-q", "classify", "Is it?", "x"], {}),
+            ("-q last", ["classify", "Is it?", "x", "-q"], {}),
+            ("--quiet", ["--quiet", "classify", "Is it?", "x"], {}),
+            ("TTT_QUIET=1", ["classify", "Is it?", "x"], {"TTT_QUIET": "1"}),
+            ("TTT_QUIET=yes", ["classify", "Is it?", "x"], {"TTT_QUIET": "yes"}),
+            ("TTT_QUIET=1 in the config file", ["classify", "Is it?", "x"], {"TTT_CONFIG": conf})):
+        dev = tight(D3)
+        r = h.ttt(*argv, env=h.legacy(dev, **extra))
+        check("%s: stderr is empty and stdout is unchanged" % label,
+              r[0] == 0 and r[2] == "" and r[1] == loud[1], r)
+        dev.stop()
+    dev = tight(D3)
+    r = h.ttt("classify", "Is it?", "x", env=h.legacy(dev, TTT_CONFIG=conf, TTT_QUIET="0"))
+    check("TTT_QUIET=0 in the environment wins over the config file",
+          r[0] == 0 and "stays loaded" in r[2], r)
+    r = h.ttt("classify", "Is it?", "x", env=h.legacy(dev, TTT_QUIET="maybe"))
+    check("a TTT_QUIET that is neither yes nor no is refused, exit 2",
+          r[0] == 2 and "TTT_QUIET must be 1 or 0, not 'maybe'" in r[2], r)
+    dev.stop()
+
+    # Errors and warnings are not notices.
+    dev = FakeDevice(installed=[TTS]).start()
+    plain = h.ttt("prompt", "hi", env=h.legacy(dev))
+    r = h.ttt("-q", "prompt", "hi", env=h.legacy(dev))
+    check("-q on a failing command: same status, same cause",
+          plain[0] != 0 and r[0] == plain[0] and r[2] == plain[2] and r[2].strip(), (plain, r))
+    dev.stop()
+    dev = FakeDevice(running=[CHAT]).start()
+    r = h.ttt("-q", "ask", "why?", "--smart", env=h.legacy(dev))
+    check("-q keeps a warning: --smart with no reasoning model loaded",
+          r[0] == 0 and "--smart wants reasoning" in r[2], r)
+    dev.stop()
+
+    # A payload may begin with the letters of a flag.
+    dev = FakeDevice(running=[CHAT, TTS]).start()
+    out = os.path.join(h.root, "o.wav")
+    r = h.ttt("say", "--out", out, "--", "-v", env=h.legacy(dev))
+    said = [q["body"].get("input") for q in dev.requests if q["path"] == "/v1/audio/speech"]
+    check("after --, -v is the text to speak", r[0] == 0 and said == ["-v"], (r, said))
+    n = len(dev.requests)
+    r = h.ttt("say", "-v", "x", "--out", out, env=h.legacy(dev))
+    said = [q["body"].get("input") for q in dev.requests[n:] if q["path"] == "/v1/audio/speech"]
+    check("without --, -v is the flag", r[0] == 0 and said == ["x"], (r, said))
+    dev.stop()
+    dev = FakeDevice().start()
+    h.unit("unit-a", dev)
+    r = h.ttt("-C", "unit-a", "tiiny", "status", "-q", "-v")
+    check("arguments after `tiiny` go to the vendor CLI untouched",
+          h.vendor_argv()[-3:] == ["status", "-q", "-v"], (r, h.vendor_argv()))
+    dev.stop()
+
+
+def verbose():
+    print("== -v shows the unit, the model and each request, never the key ==")
+    h = Home()
+    dev = FakeDevice(running=[CHAT]).start()
+    plain = h.ttt("prompt", "hi", env=h.legacy(dev))
+    r = h.ttt("-v", "prompt", "hi", env=h.legacy(dev))
+    check("-v: stdout is unchanged", r[0] == 0 and r[1] == plain[1], (plain, r))
+    check("-v names the unit and where the key came from",
+          re.search(r"^ttt: device .* at %s, key from \S" % re.escape(dev.addr), r[2], re.M), r)
+    check("-v shows the chat request with its status and time",
+          re.search(r"^ttt: POST /v1/chat/completions 200 \d+ ms$", r[2], re.M), r)
+    check("-v names the model", re.search(r"^ttt: model %s " % re.escape(CHAT), r[2], re.M), r)
+    check("-v never shows the key", dev.key not in r[2] and dev.key not in r[1], r)
+    dev.stop()
+    dev = tight(D3)
+    r = h.ttt("-q", "-v", "classify", "Is it?", "x", env=h.legacy(dev))
+    check("-q -v: the -v lines are there and the notices are not",
+          r[0] == 0 and "ttt: POST /v1/systemone 200" in r[2] and "stays loaded" not in r[2], r)
+    r = h.ttt("--verbose", "classify", "Is it?", "x", env=h.legacy(dev, TTT_VERBOSE="0"))
+    check("--verbose is the long spelling, and the flag wins over the environment",
+          r[0] == 0 and "ttt: POST /v1/systemone 200" in r[2], r)
+    dev.stop()
+
+
+GROUPS = {g.__name__: g for g in (interrupt, quiet, verbose)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
