@@ -377,7 +377,101 @@ def many():
           "--batch FILE" in r[1] and "jsonl" in r[1] and "yaml" in r[1] and "TEXT..." in r[1], r)
 
 
-GROUPS = {g.__name__: g for g in (interrupt, quiet, verbose, doctor, lists, many)}
+def completion():
+    print("== bash completion answers from local files only ==")
+    h = Home()
+    h.vendor(".local/tiiny/unit-a.json", "a.invalid", "k")
+    h.vendor(".local/tiiny/unit-b.json", "b.invalid", "k")
+    h.write(".config/ttt/models", "mine = some/model-id\n")
+    # A vendor CLI that leaves a mark if anything starts it.
+    trap, mark = os.path.join(h.root, "trap"), os.path.join(h.root, "vendor-was-run")
+    os.makedirs(trap)
+    td.script(os.path.join(trap, "tiiny"), "#!/bin/sh\ntouch %s\nexit 1\n" % mark)
+    env = h.env()
+    env["PATH"] = trap + os.pathsep + env["PATH"]
+
+    def comp(*words):
+        began = time.time()
+        r = h.ttt("__complete", *words, env=env)
+        return r[0], r[1].split("\n")[:-1], r[2], time.time() - began
+
+    r = comp("")
+    check("no word yet: the commands", r[0] == 0 and {"ask", "classify", "state", "doctor"} <= set(r[1])
+          and not any(w.startswith("-") for w in r[1]), r)
+    slow = r[3]
+    r = comp("cl")
+    check("a command being typed: the commands, for bash to narrow", "classify" in r[1], r)
+    r = comp("-")
+    check("a dash before the command: ttt's own flags",
+          {"-C", "--device", "-R", "--restore", "-q", "--quiet", "-v", "--verbose"} <= set(r[1]), r)
+    r = comp("say", "--v")
+    check("a flag of a command, with its list flag", {"--voice", "--voice-list"} <= set(r[1]), r)
+    r = comp("say", "--voice", "")
+    check("after --voice: the voices", r[1] == VOICES, r)
+    r = comp("ocr", "--engine", "")
+    check("after --engine: the engines", r[1] == ["tiiny", "rapidocr"], r)
+    r = comp("-C", "")
+    check("after -C: the units, and then files", r[1] == ["unit-a", "unit-b", "__files__"], r)
+    r = comp("say", "x", "--device", "u")
+    check("after --device: the units only", r[1] == ["unit-a", "unit-b"], r)
+    r = comp("embed", "--model", "")
+    check("after --model: the roles and the user's own aliases",
+          {"embed", "fast", "mine"} <= set(r[1]) and "__files__" not in r[1], r)
+    r = comp("classify", "q", "--batch-format", "")
+    check("after --batch-format: its three names", r[1] == ["lines", "jsonl", "yaml"], r)
+    r = comp("ocr", "")
+    check("a command that takes a file: files", r[1] == ["__files__"], r)
+    r = comp("say", "--out", "")
+    check("after a flag that takes a file: files", r[1] == ["__files__"], r)
+    r = comp("ask", "--code", "")
+    check("after a flag that takes a directory: directories", r[1] == ["__dirs__"], r)
+    r = comp("say", "")
+    check("a command that takes text: nothing to offer", r[0] == 0 and r[1] == [], r)
+    r = comp("nosuch", "--x")
+    check("an unknown command is not an error for a Tab press", r[0] == 0, r)
+    r = comp("-C")
+    check("a flag with its value still to come does not stop completion", r[0] == 0, r)
+    check("nothing started the vendor CLI, and no call took a second",
+          not os.path.exists(mark) and slow < 1, slow)
+
+    for cmd in ("say", "classify", "image"):
+        shown = set(re.findall(r"^(?:-\w, )?(--[a-z-]+)", h.ttt(cmd, "--help", env=h.env(COLUMNS="200"))[1],
+                               re.M))
+        r = comp(cmd, "-")
+        check("every flag in `ttt %s --help` is offered" % cmd, shown and shown <= set(r[1]),
+              (shown - set(r[1]), r))
+
+    r = h.ttt("completion", "bash", env=env)
+    path = h.write("ttt.bash", r[1])
+    syntax = subprocess.run(["bash", "-n", path], capture_output=True, text=True)
+    check("`ttt completion bash` prints a script that bash accepts",
+          r[0] == 0 and "complete -F _ttt ttt" in r[1] and syntax.returncode == 0, (r, syntax))
+    env["PATH"] = os.path.dirname(td.TTT) + os.pathsep + env["PATH"]
+
+    def tab(line, show="\"${COMPREPLY[@]}\""):
+        words = line.split(" ")
+        prog = ("source %s; COMP_WORDS=(%s); COMP_CWORD=%d; _ttt; printf '%%s\\n' %s"
+                % (path, " ".join("'%s'" % w for w in words), len(words) - 1, show))
+        p = subprocess.run(["bash", "-c", prog], capture_output=True, text=True, env=env,
+                           cwd=h.root, timeout=25)
+        return p.stdout.split("\n")[:-1], p.stderr
+
+    r = tab("ttt say --voice ")
+    check("in bash: Tab after --voice offers the voices", r[0] == VOICES, r)
+    r = tab("ttt say --voice M")
+    check("…and narrows them to what is typed", r[0] == ["M1", "M2", "M3", "M4", "M5"], r)
+    r = tab("ttt cla")
+    check("in bash: Tab completes a command", r[0] == ["classify"], r)
+    h.write("pic.png", "x")
+    r = tab("ttt ocr pi")
+    check("in bash: Tab completes a file where a file goes", r[0] == ["pic.png"], r)
+    r = h.ttt("completion", "zsh", env=env)
+    check("a shell with no script is refused, exit 2", r[0] == 2 and "bash" in r[2], r)
+    r = h.ttt("completion", "--help", env=h.env(COLUMNS="200"))
+    check("`ttt completion --help` says how to turn it on", "source <(ttt completion bash)" in r[1], r)
+
+
+GROUPS = {g.__name__: g for g in (interrupt, quiet, verbose, doctor, lists, many, completion)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
