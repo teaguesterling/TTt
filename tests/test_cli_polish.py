@@ -526,7 +526,38 @@ def inject():
           "fine" in r[1].split() and "touch" not in r[1], r)
 
 
-GROUPS = {g.__name__: g for g in (interrupt, quiet, verbose, doctor, lists, many, completion, trim, inject)}
+def dashes():
+    print("== after --, every word is the command's text, whatever it looks like ==")
+    h = Home()
+    dev = FakeDevice(running=[CHAT, TTS, D3]).start()
+    env = h.legacy(dev)
+    out = os.path.join(h.root, "o.wav")
+
+    def said(since):
+        return [q["body"].get("input") for q in dev.requests[since:] if q["path"] == "/v1/audio/speech"]
+
+    for word in ("--play", "--voice", "--out", "-q", "--model-list"):
+        n = len(dev.requests)
+        r = h.ttt("say", "--out", out, "--", word, env=env)
+        check("say -- %s: the word is spoken, it is not a flag" % word,
+              r[0] == 0 and said(n) == [word], (r, said(n)))
+    n = len(dev.requests)
+    r = h.ttt("say", "--out", out, "--", "a", "--", "b", env=env)
+    check("only the first -- is a mark; a later one is text", r[0] == 0 and said(n) == ["a -- b"],
+          (r, said(n)))
+    n = len(dev.requests)
+    r = h.ttt("-q", "say", "--out", out, "--", "-v", env=env)
+    check("a flag before -- is still a flag", r[0] == 0 and said(n) == ["-v"] and r[2] == "", (r, said(n)))
+    r = h.ttt("classify", "Is it?", "--", "-x", env=env)
+    check("classify Q -- -x: -x is the text to classify, as before this branch",
+          r[0] == 0 and r[1].strip() in ("yes", "no") and "unrecognized" not in r[2], r)
+    r = h.ttt("classify", "Is it?", "--", "--json", env=env)
+    check("classify Q -- --json: --json is the text, and the output is not JSON",
+          r[0] == 0 and r[1].strip() in ("yes", "no"), r)
+    dev.stop()
+
+
+GROUPS = {g.__name__: g for g in (interrupt, quiet, verbose, doctor, lists, many, completion, trim, inject, dashes)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
