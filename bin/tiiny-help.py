@@ -60,7 +60,28 @@ HELP = {
                     "--via: zenity when there is a display and zenity, else tkinter, else the terminal. "
                     "browser makes one HTML page and opens it (xdg-open, or the program in "
                     "TTT_OPENER). tk needs the python3-tk package. A --via that cannot work "
-                    "is an error; the default never is.")]),
+                    "is an error; the default never is."),
+                   ("--choices TEXT", "Give it two times or more, with the question as TEXT: "
+                    "the dialog shows the choices and prints the one you pick. No model is "
+                    "asked. Cancel is exit 1. --via takes zenity, terminal or tk here."),
+                   ("--other", "With --choices: also take an answer that you type."),
+                   JSON]),
+    "options": (["ttt options QUESTION"],
+                "The model lays out 2 to 5 choices for a question: a label for each, and one "
+                "line on what it costs or gives. A pipe gets number, label and line with tabs "
+                "between them. " + STDIN + FAST, [
+                    ("-n N", "Ask for exactly N choices, 2 to 9."),
+                    ("-T, --template FILE", "Text that the model reads with the question, such "
+                     "as what is in the pantry. The question goes where FILE says {{input}}, "
+                     "or after it."),
+                    ("--pick", "Show the choices and ask for one. The output is the label you "
+                     "pick, so `ttt options Q --pick | next` works. Cancel is exit 1."),
+                    ("--other", "With --pick: also take an answer that you type."),
+                    ("--via zenity|terminal|tk", "With --pick: where to ask. With no --via, the "
+                     "first that works: zenity, tkinter, the terminal."),
+                    ("--json", "The list as JSON objects with label and detail. With --pick, "
+                     "the picked object."),
+                    MODEL, SMART]),
     "code": (["ttt code TEXT"], "Ask the device to write code. " + STDIN + CODER, [SMART]),
     "review": (["ttt review FILE"],
                "A first-pass code review of one file: real defects, with line numbers. "

@@ -1122,6 +1122,44 @@ $ ttt dialog --as rich "summarise this" < notes.md      # a zenity window, laid 
 $ ttt dialog --via browser --as rich "explain rsync --link-dest, with a table"
 ```
 
+### Options: let the model lay out the choices
+
+`ttt options` turns a question into a short list of choices. Each has a label, and one line that says what it costs or gives.
+
+A run on a real unit, 2026-12-23. The file `pantry.md` says "I have lentils, rice, and one chicken that expires tomorrow."
+
+```text
+$ ttt options "what should we make for dinner" -T pantry.md
+1  Chicken & Rice Bowl   Uses chicken and rice for a classic comfort meal.
+2  Hearty Lentil Stew    Combines lentils and chopped chicken in a savory broth.
+3  Stuffed Bell Peppers  Fills peppers with rice, lentils, and diced chicken.
+4  Chicken Fried Rice    Stirs diced chicken into leftover or instant rice.
+```
+
+- The model gives 2 to 5 choices. `-n N` asks for exactly N, from 2 to 9.
+- `-T FILE` gives the model text to read with the question. The question goes where the file says `{{input}}`, or after it.
+- On a terminal the list is in columns. A pipe gets one line for each choice: number, label and line, with tabs between them. `--json` prints a list of objects with `label` and `detail`.
+- ttt asks the model for JSON and checks the answer. It asks once more after a bad answer. A second bad answer is an error that shows what came back.
+
+`--pick` shows the choices and asks for one. The output is the label that you pick, and nothing else, so the pick works in the middle of a pipe:
+
+```text
+$ ttt options "what should we make for dinner" --pick | ttt prompt --template recipe.md
+```
+
+- With no `--via`, the pick takes the first that works: a zenity list, a tkinter list, a numbered prompt on the terminal. The prompt reads and writes the terminal itself, not stdin or stdout.
+- `--other` also takes an answer that you type.
+- `--pick --json` prints the picked object. A typed answer is `{"label": TEXT, "detail": "", "other": true}`.
+- Cancel is exit 1. With no display and no terminal, `--pick` is exit 2, before the model is asked.
+- `--via browser` does not work here: a page cannot return a choice.
+
+`ttt dialog --choices` is the same pick with no model, for a script that has its own list:
+
+```text
+$ ttt dialog --choices Tea --choices Coffee "Which one?"
+Coffee
+```
+
 ### Image: see the picture
 
 `ttt image` writes a PNG and prints its path. Three flags let you see it.

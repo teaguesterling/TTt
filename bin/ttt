@@ -294,6 +294,7 @@ Text and code
   review FILE   review a file
   judge R C     grade C against R
   decide Q      pick one option
+  options Q     lay out the choices
   classify Q T  yes/no, choice or score
   rerank Q C..  order by relevance
   duckeye TEXT  write a duckeye command
@@ -469,7 +470,7 @@ done
 # The flags that say how a result is shown belong to the commands that show one.
 # On another command they were once taken silently, so say it.
 case "$cmd" in
-  dialog|prompt|image) ;;
+  dialog|prompt|image|options) ;;
   status|top|models)   # the vendor CLI's commands: the words are its own
     if [ -n "$AS_ARG" ]; then ARGS+=(--as "$AS_ARG"); AS_ARG=""; fi
     if [ -n "$VIA_ARG" ]; then ARGS+=(--via "$VIA_ARG"); VIA_ARG=""; fi
@@ -1515,9 +1516,19 @@ PYEOF
     OARGS=()
     if [ -n "$N_ARG" ]; then OARGS+=(-n "$N_ARG"); fi
     if [ -n "$TEMPLATE_ARG" ]; then OARGS+=(--template "$TEMPLATE_ARG"); fi
-    if [ "$JSON" = 1 ]; then OARGS+=(--json); fi
+    [ -z "$AS_ARG" ] || { echo "ttt options: --as is for ttt dialog" >&2; exit 2; }
+    if [ "$PICK" = 0 ]; then
+      [ "$PICK_OTHER" = 0 ] && [ -z "$VIA_ARG" ] \
+        || { echo "ttt options: --other and --via go with --pick" >&2; exit 2; }
+      if [ "$JSON" = 1 ]; then OARGS+=(--json); fi
+      require_model "$cmd" >/dev/null || exit 1
+      tlx "$HERE/tiiny-options.py" "$QTEXT" ${OARGS[@]+"${OARGS[@]}"}
+    fi
+    # --pick: a person chooses. Where to ask is settled before the model works.
+    pick_place
     require_model "$cmd" >/dev/null || exit 1
-    tlx "$HERE/tiiny-options.py" "$QTEXT" ${OARGS[@]+"${OARGS[@]}"}
+    LIST="$(tl "$HERE/tiiny-options.py" "$QTEXT" ${OARGS[@]+"${OARGS[@]}"} --json)" || exit 1
+    printf '%s' "$LIST" | pick_one "$QTEXT"
     ;;
   prompt|dialog)
     # Plumbing first: text in, text out, chatter on stderr, so this composes.
