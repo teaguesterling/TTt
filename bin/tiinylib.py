@@ -90,6 +90,16 @@ LISTED_ROLES = ("fast", "smart", "coder", "embed", "rerank", "ocr", "image", "tt
 SAME_AS = {"instruct": "fast", "thinking": "smart", "voice": "tts", "speech": "asr"}
 
 
+def restore_wanted():
+    """TTT_RESTORE as a yes or no. `-R` sets it to 1 and `--keep` to 0."""
+    word = (os.environ.get("TTT_RESTORE") or "").strip().lower()
+    if word in ("1", "true", "yes", "on"):
+        return True
+    if word in ("", "0", "false", "no", "off"):
+        return False
+    raise DeviceError("TTT_RESTORE must be 1 or 0, not '%s'" % word, "config")
+
+
 def user_alias(name):
     """The user's own `alias = model id` line in ttt/models, or ""."""
     path = os.environ.get("TTT_MODELS") or os.path.join(
@@ -574,7 +584,7 @@ class Device:
         `restore` (default: TTT_RESTORE=1, which `-R` sets), unload it and load
         them again. The caller holds the lock."""
         if restore is None:
-            restore = os.environ.get("TTT_RESTORE") == "1"
+            restore = restore_wanted()  # a bad value stops here, before any load
         before, chat = [], []
         if model not in self.running():
             before, chat = self.running(), self.chat_models()
@@ -584,21 +594,28 @@ class Device:
         finally:
             if before:
                 up = self.running()
-                self._give_back(model, [m for m in before if m not in up], chat, restore)
+                self._give_back(model, [m for m in before if m not in up], chat, restore,
+                                model in up)
 
-    def _give_back(self, borrowed, gone, chat, restore):
+    def _give_back(self, borrowed, gone, chat, restore, loaded=True):
+        """`loaded`: whether `borrowed` came up. The device can make room for a
+        model that then fails to load."""
         if not gone:
             return
         unit = "-C %s " % shlex.quote(self.name) if self.selected and self.name else ""
         how = "; ".join("ttt %sload %s" % (unit, shlex.quote(m)) for m in gone)
         print(printable("the device unloaded %s" % ", ".join(gone)), file=sys.stderr, flush=True)
         if not restore:
-            print(printable("%s stays loaded. To get the rest back: %s  (or run with -R)"
-                            % (borrowed, how)), file=sys.stderr, flush=True)
+            what = ("%s stays loaded" if loaded else "%s is not loaded") % borrowed
+            print(printable("%s. To get the rest back: %s%s"
+                            % (what, how, "  (or run with -R)" if loaded else "")),
+                  file=sys.stderr, flush=True)
             return
         try:
-            self.stop(borrowed)
-            print(printable("unloaded %s; loading %s again…" % (borrowed, ", ".join(gone))),
+            if loaded:
+                self.stop(borrowed)
+            print(printable("%s %s; loading %s again…" % ("unloaded" if loaded else "did not load",
+                                                          borrowed, ", ".join(gone))),
                   file=sys.stderr, flush=True)
             for m in gone:
                 loaded = self.chat_models if m in chat else self.running
@@ -1035,6 +1052,10 @@ def _state(argv):
             try:
                 with (sys.stdin if path == "-" else open(path, encoding="utf-8")) as f:
                     ids = [ln.strip() for ln in f if ln.strip() and not ln.lstrip().startswith("#")]
+            except UnicodeDecodeError:
+                print("ttt state: %s is not a UTF-8 text file of model ids" % path,
+                      file=sys.stderr)
+                return 3
             except OSError as e:
                 hint = "" if a.file else "; run 'ttt state save' first"
                 print("ttt state: cannot read %s: %s%s" % (path, e.strerror, hint), file=sys.stderr)

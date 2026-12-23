@@ -10,6 +10,7 @@
 # A model that a command loads stays loaded. If the device unloaded other models
 # to fit it, ttt names them. Set this to unload the new model and load the others
 # again after every command instead (the same as -R on each one). It is slower.
+# --keep on one command overrides it for that run.
 #TTT_RESTORE=1
 
 # --- ocr: image -> text -------------------------------------------------------

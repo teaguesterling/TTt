@@ -9,7 +9,8 @@ import shutil
 import sys
 import textwrap
 
-SMART = ("--smart", "Use a reasoning model. Load one first: ttt load smart")
+SMART = ("--smart", "Use a reasoning model. When no chat model is loaded, it loads one "
+                    "(smart). When another chat model is loaded, load one first: ttt load smart")
 JSON = ("--json", "Machine-readable output.")
 OUT = ("--out FILE", "Where to write the result.")
 PLAY = ("--play", "Play the audio when it is ready.")
@@ -88,7 +89,7 @@ HELP = {
     "rerank": (["ttt rerank QUERY CANDIDATE..."],
                "Order the candidates by relevance to QUERY. Uses the device's reranker if "
                "one is installed, else a prompt to the chat model; stderr says which."
-               + STAYS, [
+               + STAYS + FAST, [
                    ("--file FILE", "Read the candidates from FILE, one per line."),
                    MODEL, RESTORE]),
     "duckeye": (["ttt duckeye REQUEST"],
@@ -113,7 +114,9 @@ HELP = {
         ("--transparent", "Transparent background. Needs Pillow."),
         ("--px N", "An N by N pixel sprite. Needs Pillow."),
         MODEL, OUT]),
-    "ocr": (["ttt ocr IMAGE"], "Read the text in a picture. IMAGE can be - for stdin.", [
+    "ocr": (["ttt ocr IMAGE"], "Read the text in a picture. IMAGE can be - for stdin. With the tiiny engine it "
+            "makes a model that reads images the loaded chat model; -R does not change it "
+            "back.", [
         ("--engine NAME", "tiiny (the device, default) or rapidocr (this computer's CPU; "
                           "needs rapidocr_onnxruntime)."),
         MODEL, OUT]),

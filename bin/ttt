@@ -19,6 +19,7 @@ while [ $# -gt 0 ]; do
       if [ "$1" = --device ]; then export TTT_DEVICE="$2"; else export TTT_SELECT_CONFIG="$2"; fi
       shift 2;;
     -R|--restore) export TTT_RESTORE=1; shift;;
+    --keep) export TTT_RESTORE=0; shift;;   # for one run, against TTT_RESTORE=1
     --config=*) export TTT_SELECT_CONFIG="${1#*=}"; shift;;
     --device=*) export TTT_DEVICE="${1#*=}"; shift;;
     tiiny) if [ ${#_args[@]} -eq 0 ]; then _args=("$@"); break; fi; _args+=("$1"); shift;;
@@ -394,7 +395,6 @@ while [ $# -gt 0 ]; do
     --code=*) CODE=1; PATH_ARG="${1#*=}"; PATH_SET=1; shift;;
     --smart) SMART=1; shift;;
     --transparent) TRANSPARENT=1; shift;;
-    --keep) shift;;                      # the default now; see -R
     --out) OUT_ARG="$2"; shift 2;;
     --px) PX_ARG="$2"; shift 2;;
     --file) FILE_ARG="$2"; shift 2;;

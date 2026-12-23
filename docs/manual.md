@@ -1024,7 +1024,9 @@ A model that a command loads stays loaded. The second run of the same command lo
 - `-R` (`--restore`) on one command puts them back when that command ends. It unloads the new model, then loads the others again. This is slower: two loads on every run.
 - `TTT_RESTORE=1`, in the environment or in the ttt config file, does that on every command.
 - A chat command with no chat model loaded loads one. `ask`, `prompt`, `dialog`, `judge`, `decide` and `duckeye` load `fast`. `code` and `review` load `coder`. With `--smart`, each loads `smart`.
-- `--keep` is still accepted. It does nothing, because it is now the default.
+- `--keep` on one command keeps the new model for that one run, even with `TTT_RESTORE=1`. Without that setting it changes nothing, because keeping is the default.
+- `TTT_RESTORE` takes `1`, `true`, `yes` or `on`, and `0`, `false`, `no` or `off`. Any other value is an error before a model loads.
+- `ocr` is the exception: with the device engine it makes a model that reads images the loaded chat model, and `-R` does not change it back.
 
 `ttt state` saves the set of loaded models and returns to it later:
 
