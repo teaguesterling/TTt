@@ -30,7 +30,6 @@ import contextlib
 import dataclasses
 import fcntl
 import glob
-import http.client
 import ipaddress
 import json
 import os
@@ -41,9 +40,7 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 
 VENDOR_DIR = "~/.local/tiiny"
 VENDOR_DEFAULT = "~/.local/tiiny/config.json"
@@ -167,15 +164,31 @@ def is_role(name):
     return SAME_AS.get(name, name) in ROLES
 
 
-class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if urllib.parse.urlsplit(newurl).netloc != urllib.parse.urlsplit(req.full_url).netloc:
-            return None  # urllib then raises HTTPError for the 3xx
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+OPENER = None
 
 
-# No proxy and no cross-host redirect: the key goes to the device and nowhere else.
-OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _SameHostRedirect)
+def _net():
+    """The opener for every request; the HTTP modules load here, on the first one.
+
+    They cost about a third of this module's import, and a helper that only
+    resolves the device or completes a word sends no request.
+    No proxy and no cross-host redirect: the key goes to the device and nowhere else.
+    """
+    global OPENER, http, urllib
+    if OPENER is None:
+        import http.client
+        import urllib.error
+        import urllib.request
+
+        class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                if (urllib.parse.urlsplit(newurl).netloc
+                        != urllib.parse.urlsplit(req.full_url).netloc):
+                    return None  # urllib then raises HTTPError for the 3xx
+                return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+        OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _SameHostRedirect)
+    return OPENER
 
 
 def printable(text):
@@ -431,6 +444,7 @@ class Device:
     @contextlib.contextmanager
     def open(self, url, data=None, headers=None, timeout=15, method=None, auth=True):
         """One request, as a response object. `url` starting with / is on the gateway."""
+        _net()
         if url.startswith("/"):
             url = self.base + url
         h = {"Authorization": "Bearer " + self.key} if auth else {}
@@ -491,6 +505,7 @@ class Device:
 
     def data_state(self):
         """locked / unlocked / ?. Needs no key, so it answers when the key is wrong."""
+        _net()
         try:
             req = urllib.request.Request(
                 self.auth_base + "/connect", data=b'{"auth_key":""}', method="POST",
