@@ -435,7 +435,53 @@ def words():
           and "### Image: see the picture" in manual and "TTT_OPENER" in manual, "manual")
 
 
-GROUPS = {g.__name__: g for g in (layout, html, dialog, image, words)}
+HOSTILE = (
+    '<h2 id="x" class="c">Title</h2><p>keep <strong>this</strong> and <code class="language-sh">ls</code></p>'
+    '<a href="javascript:alert(1)">js</a> <a href="https://example.invalid/a?b=1&amp;c=2">ok</a>'
+    '<a href=" JaVaScRiPt:alert(2)">js2</a> <a href="data:text/html,x">data</a>'
+    '<iframe src="https://evil.invalid/"></iframe><object data="x"></object><embed src="x">'
+    '<meta http-equiv="refresh" content="0;url=https://evil.invalid/"><base href="https://evil.invalid/">'
+    '<form action="https://evil.invalid/"><input name="q"><button>go</button></form>'
+    '<svg onload="alert(3)"><script>alert(4)</script></svg><img src="https://evil.invalid/p.png" onerror="alert(5)">'
+    '<style>body{background:url(https://evil.invalid/s)}</style><link rel="stylesheet" href="https://evil.invalid/c">'
+    '<p style="background:url(https://evil.invalid/t)">styled</p><scr<script>ipt>alert(6)</script>'
+    '<table><tr><td colspan="2">cell</td></tr></table><ul><li>item</li></ul><pre><code>a &lt; b</code></pre>'
+    '</body></html><script>alert(7)</script><p>tail</p>')
+
+
+def hostile():
+    print("== a converter's HTML reaches the page through an allowlist ==")
+    h = Home()
+    stub(h, "duckeye", "sys.stdout.write(%r)" % HOSTILE)
+    r = show(h, bare(h), "html", text="x")
+    page = open(r[1].strip()).read() if r[0] == 0 else ""
+    body = page.split("<body>", 1)[-1].lower()
+    for what, bad in (("a script, in any spelling", ("<script", "alert(")),
+                      ("a javascript: or data: link", ("javascript:", "data:text")),
+                      ("a frame, object or embed", ("<iframe", "<object", "<embed")),
+                      ("a meta, base or link tag", ("<meta", "<base", "<link")),
+                      ("a form or its fields", ("<form", "<input", "<button")),
+                      ("svg, or a picture from another host", ("<svg", "<img", "evil.invalid/p")),
+                      ("a style tag or a style attribute", ("<style", "style=", "url(")),
+                      ("an on-event attribute", ("onload", "onerror", "onclick"))):
+        check("the page body has no %s" % what, page and not any(b in body for b in bad),
+              [b for b in bad if b in body])
+    check("no address of the other host is left anywhere in the body", "evil.invalid" not in body,
+          body[-400:])
+    check("what a document needs stays: headings, emphasis, code, lists, tables, a web link",
+          all(k in body for k in ("<h2", "<strong>this</strong>", "<code", "<li>item</li>",
+                                  "<td", "cell", "a &lt; b", "tail",
+                                  'href="https://example.invalid/a?b=1&amp;c=2"')), body[-600:])
+    check("the body closes once, after the answer: a stray </body> in it does not end the page",
+          page.lower().count("</body>") == 1 and page.lower().rstrip().endswith("</body></html>")
+          and body.index("tail") < body.index("</body>"), page[-200:])
+    head = page.split("<body>", 1)[0]
+    check("the page's policy also forbids form targets and a base address",
+          "form-action 'none'" in head and "base-uri 'none'" in head and "default-src 'none'" in head,
+          head[:400])
+
+
+GROUPS = {g.__name__: g for g in (layout, html, hostile, dialog, image, words)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
