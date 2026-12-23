@@ -89,12 +89,13 @@
 **Interfaces:**
 - Fake device: `GET /api/v1/sys/device_info` → `{"sn": "SN123", "device_model_name": "Pocket", "device_model_version": "1.0", …}`; `FakeDevice(info=False)` answers 404.
 - Bash exports `TTT_PICKED_BY` before `need_device`: one of `-C`, `--device`, `TTT_DEVICE`, `the only one known`, `TIINY_HOST`.
-- New lines, first in the output, made with the existing `line(label, text)`: `user` → `<os user> on <host name>`; `device` → `<unit name or address> (picked by <TTT_PICKED_BY>)`; `hardware` → `<device_model_name> <device_model_version>, serial <sn>` or `unreadable`; `key` → `from <key_source>`.
+- Test vendor stub (`Home` in `tests/test_device.py`): `auth info` prints `Username: tester` and `Email: t@example.invalid`.
+- New lines, first in the output, made with the existing `line(label, text)`: `user` → the `Username:` value of `tiiny --config <vendor config> auth info` (30 s limit, output never echoed whole), or `unreadable` when there is no vendor config, no vendor CLI, a non-zero exit or no such line; `device` → `<unit name or address> (picked by <TTT_PICKED_BY>)`; `hardware` → `<device_model_name> <device_model_version>, serial <sn>` or `unreadable`; `key` → `from <key_source>`.
 
-- [ ] **Step 1: Write the failing tests.** `ttt doctor` on a healthy fake unit: the four labels are present, in that order, before `name`; `hardware` holds `Pocket 1.0, serial SN123`; `dev.key not in out`. With `-C <unit>`: `picked by -C`. With `--device`: `picked by --device`. With `FakeDevice(info=False)`: `hardware` says `unreadable` and the exit status equals the status without the new lines (0 on a healthy unit).
+- [ ] **Step 1: Write the failing tests.** `ttt doctor` on a healthy fake unit: the four labels are present, in that order, before `name`; `user` holds `tester`; `example.invalid` is not in the output; `hardware` holds `Pocket 1.0, serial SN123`; `dev.key not in out`. With the legacy environment (no vendor config) or a vendor stub that exits 1: `user` says `unreadable` and the exit status does not change. With `-C <unit>`: `picked by -C`. With `--device`: `picked by --device`. With `FakeDevice(info=False)`: `hardware` says `unreadable` and the exit status equals the status without the new lines (0 on a healthy unit).
 - [ ] **Step 2: Run** `python3 tests/test_cli_polish.py doctor`. Expected: fail, no such lines. (The fake route is test code and goes in this commit.)
 - [ ] **Step 3: Commit the tests.**
-- [ ] **Step 4: Implement** in the `doctor` heredoc. `getpass.getuser()` and `socket.gethostname()`.
+- [ ] **Step 4: Implement** in the `doctor` heredoc, with a small `tiinylib` function beside `_vendor_key` for the account name.
 - [ ] **Step 5: Run** the group and the suite; move any existing `doctor` case that pins the first line, as the constraints say.
 - [ ] **Step 6: Document and commit.**
 
@@ -126,19 +127,19 @@
 - Test: `tests/test_cli_polish.py` group `many`
 
 **Interfaces:**
-- Arguments: `question`, `input` becomes `nargs="*"`, `--text` becomes `action="append"`, new `--per-line` (store_true). Items, in order: each `--text`; then `--file F` (or `-`, or piped stdin when there is no other item): one item, or with `--per-line` each non-empty line; then each positional.
-- Single form: exactly one item and no `--per-line` → today's code path, unchanged.
+- Arguments: `question`, `input` becomes `nargs="*"`, `--text` becomes `action="append"`. Items, in order: each `--text`; then `--file F` (or `-`, or piped stdin when there is no other item): each non-empty line is an item; then each positional. This breaks today's one-text reading of a file or a pipe; the owner allowed it.
+- Single form: exactly one item, from `--text` or a positional, and no file or stdin → today's code path, unchanged. A file or stdin always gives the list form.
 - List form: one line per item, `<answer>\t<item>`, flushed per item. `<answer>` is the first line of today's output: `yes`/`no`; the choice label; the score as `%.2f`. A tab or newline inside an item prints as a space. With `--json`: one object per line, the device's answer object plus `"input": <item>`.
 - One `with d.lock(), d.borrowed(model):` around all items; one request per item.
 - One item refused (an HTTP status from the device for that request, kind not in `auth`, `locked`, `unreachable`, `timeout`): stdout `ERROR\t<item>`, the cause on stderr through `warn`, go on, exit 1 at the end. A device failure of those kinds stops the run at once, exit 1.
 - Fake device: `FakeDevice(bad_states=("poison",))` answers 400 to a `/v1/systemone` request whose `state` holds that word.
 
-- [ ] **Step 1: Write the failing tests.** First record today's bytes: one case runs `classify "Is it?" x`, `… --json`, `--file f`, `--text x` and stdin, and asserts stdout equals a constant copied from a run on `model-state` before any change. Then: three positionals → three lines `yes\t…`/`no\t…` in input order, and exactly one `/start` on `full(D3)`; `--text a --text b` → two lines; `--file f --per-line` with a blank line in `f` → one line per non-empty line; `--file f --per-line` with one line → list form; `--file f` beside a positional → two items, the file's whole text first; `--option` with two items → the label then tab; `--json` with two items → two lines that each parse and hold `"input"`; `bad_states` on the middle of three → `ERROR\t…` in the middle, the third still answered, exit 1, the cause on stderr also under `-q`; a unit that stops answering → exit 1 and no `ERROR` lines.
-- [ ] **Step 2: Run** `python3 tests/test_cli_polish.py many`. Expected: the single-form case passes (it pins today), the rest fail in argparse.
+- [ ] **Step 1: Write the failing tests.** First record today's bytes: one case runs `classify "Is it?" x`, `… --json` and `--text x`, and asserts stdout equals a constant copied from a run on `model-state` before any change. Then: three positionals → three lines `yes\t…`/`no\t…` in input order, and exactly one `/start` on `full(D3)`; `--text a --text b` → two lines; `--file f` with three lines and a blank one → three list lines; `--file f` with one line → list form (`yes\t…`), not the single form; three lines on stdin, with `-` and with no argument → three list lines; `--file f` (two lines) beside a positional → three items, the file's lines first; `--option` with two items → the label then tab; `--json` with two items → two lines that each parse and hold `"input"`; `bad_states` on the middle of three → `ERROR\t…` in the middle, the third still answered, exit 1, the cause on stderr also under `-q`; a unit that stops answering → exit 1 and no `ERROR` lines.
+- [ ] **Step 2: Run** `python3 tests/test_cli_polish.py many`. Expected: the single-form case passes (it pins today), the rest fail. Then move, in their own commit, the existing cases in `tests/test_new_routes.py` and elsewhere that send `classify` a file or a pipe as one text, and see them fail.
 - [ ] **Step 3: Commit the tests.**
 - [ ] **Step 4: Implement.**
 - [ ] **Step 5: Run** the group and the suite.
-- [ ] **Step 6: Document** (usage `ttt classify QUESTION [TEXT...]`, `--per-line`, two examples) **and commit.**
+- [ ] **Step 6: Document** (usage `ttt classify QUESTION [TEXT...]`, the one-item-per-line rule for `--file` and stdin with the `"$(cat f)"` way to send one long text, two examples; `STDIN` text in `tiiny-help.py` no longer fits `classify`) **and commit.**
 
 ### Task 6: bash completion
 

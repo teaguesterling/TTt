@@ -171,16 +171,18 @@ from the two rows; the call was not timed alone, because it prints the key.
 
 Three new lines at the top:
 
-- `user` — the OS user name and the host name.
+- `user` — the account user name of the device, from the vendor CLI:
+  `tiiny --config <file> auth info`, the `Username:` line. The `Email:` line
+  is not shown; call of the designer, because people paste `doctor` output.
+  With no vendor CLI or no answer the line says "unreadable" and `doctor`
+  does not fail for it. (Owner, 2026-12-23: the user name is in the vendor
+  CLI. Measured: the command prints `Username:` and `Email:` and takes about
+  2.3 s, so only `doctor` calls it.)
 - `device` — the selected unit name, and how it was selected (`-C`,
   `--device`, `TTT_DEVICE`, or the only one known).
 - `hardware` — `device_model_name`, `device_model_version` and `sn` from
   `/api/v1/sys/device_info`. A failure of that route prints "unreadable" and
   does not fail `doctor`.
-
-The device reports no user name and no device name of its own (measured: that
-route has 11 fields; none is a name). So "user" is the OS user. This is a
-reading of the request; the owner can correct it.
 
 One more line: `key` — the key source, and for a cache its age.
 
@@ -199,12 +201,15 @@ One more line: `key` — the key source, and for a cache its age.
 
 - Items: each `--text` (now repeatable), then `--file F`, then each positional
   TEXT after the question. They add up in that order.
-- `--file F` and stdin (`-`) are one item, as today. With `--per-line`, each
-  non-empty line is an item. Call of the designer: no script breaks. The name
-  is not `--lines`, because `logs` uses `--lines N`.
-- **Single form:** exactly one item and no `--per-line`. The output is the
-  same as today, byte for byte, with and without `--json`.
-- **List form:** every other case, also one item under `--per-line`. One line
+- `--file F` and stdin (`-`, or a pipe with no other item) are a list: each
+  non-empty line is an item. This is the rule that `embed` and `rerank`
+  already use. **It breaks existing use:** today a file or a pipe is one
+  text. The owner allowed the break on 2026-12-23. For one text of many
+  lines, give it as an argument: `ttt classify "q?" "$(cat letter.txt)"`.
+- **Single form:** exactly one item, given as `--text` or as an argument. The
+  output is the same as today, byte for byte, with and without `--json`.
+- **List form:** every other case, also a file or a pipe of one line, so the
+  format does not change with the length of a file. One line
   per item, `answer<TAB>item`, flushed as it is made. With `--json`: one JSON
   object per line, with the item text added under `"input"`.
 - The model loads once. Requests go one at a time under one lock.
