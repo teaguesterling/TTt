@@ -1103,8 +1103,21 @@ With no `--via`, ttt uses zenity when there is a display and zenity, and the ter
 - The HTML page is a file that only you can read, in `$XDG_RUNTIME_DIR/ttt/`. It runs no script.
 - When you give no text and stdin is a terminal, ttt asks for it in the same place: a zenity entry, a tkinter entry, or a prompt on the terminal.
 
+A run on a real unit, 2026-12-23 (the bold and colour do not show here):
+
 ```text
-$ ttt dialog --as rich --via terminal "three tips for sharpening a knife"
+$ ttt dialog --as rich --via terminal "three tips for sharpening a knife, as a short list"
+  • Maintain the Angle: Keep a consistent 15–20 degree angle between the blade
+    and the sharpening stone throughout each stroke.
+  • Use Light Pressure: Let the weight of the tool or your hand do the work;
+    excessive force can damage the edge or scratch the stone unevenly.
+  • Finish with Hones: After using stones, run the blade through a leather strop
+    or honing rod to align the microscopic teeth and remove any remaining burrs.
+```
+
+More forms:
+
+```text
 $ ttt dialog --as rich "summarise this" < notes.md      # a zenity window, laid out
 $ ttt dialog --via browser --as rich "explain rsync --link-dest, with a table"
 ```
@@ -1118,6 +1131,16 @@ $ ttt dialog --via browser --as rich "explain rsync --link-dest, with a table"
 - `--via file` shows nothing.
 - With no `--via`: on a terminal, ttt draws the picture with `chafa` when it is installed. In a pipe it shows nothing, so `ttt image "..." | xargs ...` still gets the path alone.
 - `--out -` writes the PNG to stdout. Nothing is shown and no path is printed: `ttt image "a red apple" --out - | chafa -`. ttt refuses to write it to a terminal.
+
+A run on a real unit, 2026-12-23:
+
+```text
+$ ttt image "a red apple on a wooden table" --via chafa --out apple.png
+loading Tongyi-MAI/Z-Image-Turbo on the device…
+generating 512x512 with Tongyi-MAI/Z-Image-Turbo (about 30s)…
+apple.png
+[the picture is drawn here, in block characters]
+```
 
 A viewer that you name and that is not installed is an error (exit 3) before the device is asked, because a picture takes about 30 s and can unload your chat model. A viewer that fails after the picture is written is a warning; the path is still printed.
 
