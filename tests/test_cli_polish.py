@@ -498,7 +498,35 @@ def trim():
           r[0] == 1 and "Traceback" not in r[2] and r[2].strip(), r)
 
 
-GROUPS = {g.__name__: g for g in (interrupt, quiet, verbose, doctor, lists, many, completion, trim)}
+def inject():
+    print("== a name in a local file is a word to offer, never shell text to run ==")
+    h = Home()
+    mark = os.path.join(h.root, "ran-from-a-name")
+    h.write(".config/ttt/models", "$(touch %s) = some/model\nfine = other/model\n`touch %s` = x/y\n"
+            % (mark, mark))
+    h.vendor(".local/tiiny/$(touch %s).json" % os.path.basename(mark), "a.invalid", "k")
+    h.vendor(".local/tiiny/unit-a.json", "a.invalid", "k")
+    env = h.env()
+    env["PATH"] = os.path.dirname(td.TTT) + os.pathsep + env["PATH"]
+    script = h.write("ttt.bash", h.ttt("completion", "bash", env=env)[1])
+    for line in ("ttt embed --model ", "ttt embed --model f", "ttt -C ", "ttt say x --device "):
+        words = line.split(" ")
+        prog = ("source %s; COMP_WORDS=(%s); COMP_CWORD=%d; _ttt; printf '%%s\\n' \"${COMPREPLY[@]}\""
+                % (script, " ".join("'%s'" % w for w in words), len(words) - 1))
+        p = subprocess.run(["bash", "-c", prog], capture_output=True, text=True, env=env,
+                           cwd=h.root, timeout=25)
+        found = p.stdout.split("\n")[:-1]
+        check("Tab on `%s`: nothing from a name is run" % line,
+              not os.path.exists(mark) and not os.path.exists(os.path.join(h.root, os.path.basename(mark))),
+              (found, p.stderr))
+        check("…and the plain names are still offered",
+              ("fine" in found) if "--model" in line else ("unit-a" in found), (found, p.stderr))
+    r = h.ttt("__complete", "embed", "--model", "", env=env)
+    check("a name that is not a plain word is not offered at all",
+          "fine" in r[1].split() and "touch" not in r[1], r)
+
+
+GROUPS = {g.__name__: g for g in (interrupt, quiet, verbose, doctor, lists, many, completion, trim, inject)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
