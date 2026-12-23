@@ -485,7 +485,7 @@ pick_place() {
   local d="${DISPLAY:-}${WAYLAND_DISPLAY:-}"
   case "$VIA_ARG" in
     "") if [ -n "$d" ] && command -v zenity >/dev/null 2>&1; then PICK_VIA=zenity
-        elif [ -n "$d" ] && "$PY" -c 'import tkinter' 2>/dev/null; then PICK_VIA=tk
+        elif [ -n "$d" ] && "$PY" -c 'import tkinter; tkinter.Tk().destroy()' >/dev/null 2>&1; then PICK_VIA=tk
         elif { : </dev/tty; } 2>/dev/null; then PICK_VIA=terminal
         else echo "ttt $cmd: no display and no terminal to ask on" >&2; exit 2; fi;;
     zenity) command -v zenity >/dev/null 2>&1 || missing "zenity for --via zenity" "install it, or use --via terminal"
@@ -494,6 +494,8 @@ pick_place() {
     tk) "$PY" -c 'import tkinter' 2>/dev/null \
           || missing "tkinter for --via tk" "install the python3-tk package, or use another --via"
         [ -n "$d" ] || missing "a display for --via tk" "there is none here; use --via terminal"
+        "$PY" -c 'import tkinter; tkinter.Tk().destroy()' >/dev/null 2>&1 \
+          || missing "a tkinter that can open a window for --via tk" "this display refused it; use another --via"
         PICK_VIA=tk;;
     terminal) { : </dev/tty; } 2>/dev/null || missing "a terminal for --via terminal" "there is none here"
               PICK_VIA=terminal;;
