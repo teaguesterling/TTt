@@ -846,6 +846,22 @@ def lead2():
     dev.stop()
 
     h = Home()
+    dev, env = unit(h)
+    env["PATH"] = without(h, "zenity")
+    hangs = no_tk(h, "import time\ndef Tk(*a, **k): time.sleep(60)")
+    env["PYTHONPATH"] = hangs + os.pathsep + env["PYTHONPATH"]
+    began = time.time()
+    r = h.ttt("dialog", "hi", env=env)
+    took = time.time() - began
+    check("no --via, and the display hangs when tkinter opens a window: the terminal, within 15 s",
+          r[0] == 0 and r[1] == MD and "using text" in r[2] and took < 15, (r, took))
+    began = time.time()
+    r = h.ttt("dialog", "hi", "--via", "tk", env=env)
+    took = time.time() - began
+    check("--via tk with a display that hangs: exit 3, within 15 s", r[0] == 3 and took < 15, (r, took))
+    dev.stop()
+
+    h = Home()
     got = h.ttt("__complete", "prompt", "--dialog", "--via", "", env=h.env())[1].split("\n")[:-1]
     check("Tab after prompt --dialog --via: the four places", got == ["zenity", "terminal", "browser", "tk"], got)
 
