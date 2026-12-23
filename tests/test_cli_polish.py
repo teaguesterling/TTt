@@ -218,7 +218,58 @@ def doctor():
     dev.stop()
 
 
-GROUPS = {g.__name__: g for g in (interrupt, quiet, verbose, doctor)}
+VOICES = ["F1", "F2", "F3", "F4", "F5", "M1", "M2", "M3", "M4", "M5"]
+
+
+def lists():
+    print("== a list flag beside every flag that takes one of a set ==")
+    h = Home()
+    r = h.ttt("say", "--voice-list")
+    check("say --voice-list prints the voices and needs no device",
+          r[0] == 0 and r[1].split() == VOICES, r)
+    r = h.ttt("ocr", "--engine-list")
+    check("ocr --engine-list prints the engines and needs no device",
+          r[0] == 0 and r[1].split() == ["tiiny", "rapidocr"], r)
+    r = h.ttt("embed", "--voice-list")
+    check("a command with no voices refuses --voice-list, exit 2",
+          r[0] == 2 and "ttt embed: no --voice here" in r[2], r)
+    r = h.ttt("say", "--engine-list")
+    check("…and one with no engines refuses --engine-list", r[0] == 2 and "no --engine here" in r[2], r)
+
+    dev = FakeDevice(running=[CHAT, TTS], installed=[CHAT, TTS, EMB, D3]).start()
+    for cmd, model in (("say", TTS), ("embed", EMB), ("classify", D3)):
+        r = h.ttt(cmd, "--model-list", env=h.legacy(dev))
+        check("%s --model-list: the installed models for it, and nothing is loaded" % cmd,
+              r[0] == 0 and r[1].split() == [model] and dev.paths("/start") == [],
+              (r, dev.paths("/start")))
+    loud = h.ttt("say", "--model-list", env=h.legacy(dev))
+    r = h.ttt("-q", "say", "--model-list", env=h.legacy(dev))
+    check("the hint about other model ids is a notice: -q hides it",
+          "also accepted" in loud[2] and r[0] == 0 and r[2] == "" and r[1] == loud[1], (loud, r))
+    r = h.ttt("prompt", "--model-list", env=h.legacy(dev))
+    check("a command with no --model refuses --model-list", r[0] == 2 and "no --model here" in r[2], r)
+    r = h.ttt("embed", "x", "--model", "no/such-model", env=h.legacy(dev))
+    check("a --model that is not installed names --model-list",
+          r[0] != 0 and "--model-list" in r[2], r)
+    r = h.ttt("load", "no/such-model", env=h.legacy(dev))
+    check("…but `ttt load`, which has no such flag, does not", "--model-list" not in r[2], r)
+    out = os.path.join(h.root, "o.wav")
+    r = h.ttt("say", "x", "--voice", "Z9", "--out", out, env=h.legacy(dev))
+    check("a voice that the device refuses names --voice-list",
+          r[0] == 1 and "--voice-list" in r[2], r)
+    r = h.ttt("ocr", "x.png", "--engine", "nosuch", env=h.legacy(dev))
+    check("an unknown engine names --engine-list", r[0] == 2 and "--engine-list" in r[2], r)
+    dev.stop()
+    for cmd in ("say", "embed", "ocr", "classify", "image", "asr", "music", "rerank"):
+        r = h.ttt(cmd, "--help", env=h.env(COLUMNS="200"))
+        check("`ttt %s --help` names --model-list" % cmd, r[0] == 0 and "--model-list" in r[1], r)
+    r = h.ttt("say", "--help", env=h.env(COLUMNS="200"))
+    check("`ttt say --help` names --voice-list", "--voice-list" in r[1], r)
+    r = h.ttt("ocr", "--help", env=h.env(COLUMNS="200"))
+    check("`ttt ocr --help` names --engine-list", "--engine-list" in r[1], r)
+
+
+GROUPS = {g.__name__: g for g in (interrupt, quiet, verbose, doctor, lists)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:

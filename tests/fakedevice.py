@@ -178,6 +178,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 {"index": i, "relevance_score": len(doc) / 100.0}
                 for i, doc in enumerate(body["documents"])]})
         if path == "/v1/audio/speech":
+            if (body or {}).get("voice") == "Z9":  # a voice the model does not have
+                return self.send(400, {"error": {"message": "unknown voice"}})
             return self.send(200, b"RIFFfake", "audio/wav")
         if path.startswith("/v1/music/generate/") and d.music:
             if body["model"] not in d.running:
