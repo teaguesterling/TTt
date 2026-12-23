@@ -1064,6 +1064,23 @@ $ ttt -C mytiiny logs -n 8
 
 *exit 0 · 2.7 s*
 
+### Tab completion
+
+```text
+$ source <(ttt completion bash)
+```
+
+Put that line in your `.bashrc` to have it in every shell. Tab then completes:
+
+- the commands, and the flags of the command on the line;
+- unit names after `-C` and `--device` (and files after `-C`);
+- roles and your own aliases after `--model`, voices after `--voice`, engines after `--engine`;
+- files where a command or a flag takes a file.
+
+Completion reads local files only. It does not ask the device or the vendor CLI, so a Tab press does not wait. For that reason `--model` completes role names and aliases, not the model ids on the unit; `--model-list` prints those.
+
+There is a script for bash only.
+
 ### What can I choose?
 
 A flag that takes one of a set has a list flag beside it. A list flag prints the choices, one per line, and stops. It runs nothing and loads nothing.

@@ -176,6 +176,11 @@ HELP = {
     "unlock": (["ttt unlock"],
                "Unlock the device's storage after a reboot. Until then, requests fail "
                "with HTTP 502.", []),
+    "completion": (["ttt completion bash"],
+                   "Print a completion script for bash: Tab then completes commands, flags, "
+                   "unit names, roles, voices and files. It reads local files only, so it "
+                   "does not wait on the device. Turn it on in a shell, or in your bashrc, "
+                   "with:  source <(ttt completion bash)", []),
     "doctor": (["ttt doctor"],
                "Check the whole path to the device, and that a chat model is loaded. Says "
                "what is wrong. The first lines name the account (from the vendor CLI), the "
@@ -217,7 +222,116 @@ def render(cmd, width):
     return "\n".join(out)
 
 
+# --- completion ----------------------------------------------------------------
+# The flags come from HELP, so help and completion cannot disagree.
+
+GLOBAL = ["-C", "--config", "--device", "-R", "--restore", "--keep", "-q", "--quiet",
+          "-v", "--verbose"]
+PICKS = {"--engine": ["tiiny", "rapidocr"], "--batch-format": ["lines", "jsonl", "yaml"]}
+LISTS = {"--model": "--model-list", "--voice": "--voice-list", "--engine": "--engine-list"}
+FILES, DIRS = "__files__", "__dirs__"   # for the shell to fill in
+
+SCRIPT = r'''# bash completion for ttt. Turn it on with:  source <(ttt completion bash)
+_ttt() {
+  local cur="${COMP_WORDS[COMP_CWORD]}" out w files=0 dirs=0
+  local -a words=()
+  out="$(ttt __complete "${COMP_WORDS[@]:1:COMP_CWORD}" 2>/dev/null)" || return 0
+  while IFS= read -r w; do
+    case "$w" in
+      __files__) files=1;;
+      __dirs__) dirs=1;;
+      "") ;;
+      *) words+=("$w");;
+    esac
+  done <<<"$out"
+  local IFS=$'\n'
+  COMPREPLY=($(compgen -W "${words[*]}" -- "$cur"))
+  if [ "$files" = 1 ]; then COMPREPLY+=($(compgen -f -- "$cur")); fi
+  if [ "$dirs" = 1 ]; then COMPREPLY+=($(compgen -d -- "$cur")); fi
+  if [ "$files$dirs" != 00 ]; then compopt -o filenames 2>/dev/null || true; fi
+}
+complete -F _ttt ttt
+'''
+
+
+def flags_of(cmd):
+    """{flag: the word for its value, or ""} for one command, list flags included."""
+    out = {}
+    for flag, _ in HELP[cmd][2]:
+        spellings = flag.split(", ")
+        value = spellings[-1].partition(" ")[2].strip("[]")
+        for sp in spellings:
+            out[sp.split()[0]] = value
+    for flag, lister in LISTS.items():
+        if flag in out:
+            out[lister] = ""
+    return out
+
+
+def lib():
+    import os
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import tiinylib
+    return tiinylib
+
+
+def complete(words):
+    """Candidates for the last of `words`, the one being typed. Local files only."""
+    cur, before = (words[-1], words[:-1]) if words else ("", [])
+    cmd, skip = None, False
+    for w in before:
+        if skip:
+            skip = False
+        elif w in ("-C", "--config", "--device"):
+            skip = True
+        elif not w.startswith("-"):
+            cmd = w
+            break
+    prev = before[-1] if before else ""
+    if prev == "--device":
+        return lib().known_devices()
+    if prev in ("-C", "--config"):
+        return lib().known_devices() + [FILES]
+    flags = flags_of(cmd) if cmd in HELP else {}
+    if flags.get(prev):
+        if prev == "--voice":
+            return list(lib().VOICES)
+        if prev == "--model":
+            t = lib()
+            return list(t.LISTED_ROLES) + t.user_aliases()
+        if prev in PICKS:
+            return PICKS[prev]
+        word = flags[prev].split()[0]
+        return [FILES] if word in ("FILE", "IMAGE", "AUDIO") else [DIRS] if word == "DIR" else []
+    if cur.startswith("-"):
+        return list(flags) + GLOBAL
+    if cmd is None:
+        return sorted(HELP)
+    if cmd in HELP and any(w in u.split() for u in HELP[cmd][0] for w in ("FILE", "IMAGE", "AUDIO")):
+        return [FILES]
+    return []
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--complete"]:
+        try:
+            found = complete(sys.argv[2:])
+            if found:
+                print("\n".join(found))
+        except Exception:  # a Tab press never prints a trace
+            pass
+        sys.exit(0)
+    if sys.argv[1:2] == ["--completion"]:
+        shell = sys.argv[2] if len(sys.argv) > 2 else ""
+        if shell in ("-h", "--help"):
+            print(render("completion", shutil.get_terminal_size((80, 24)).columns))
+            sys.exit(0)
+        if shell != "bash":
+            print("ttt completion: there is a script for bash only (ttt completion bash)",
+                  file=sys.stderr)
+            sys.exit(2)
+        print(SCRIPT, end="")
+        sys.exit(0)
     name = sys.argv[1] if len(sys.argv) > 1 else ""
     if name not in HELP:
         print("ttt: unknown command: %s (see ttt --help)" % name, file=sys.stderr)

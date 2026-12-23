@@ -132,6 +132,22 @@ def trace(text):
         print("ttt: " + text, file=sys.stderr, flush=True)
 
 
+def user_aliases():
+    """Every name in the user's ttt/models file, for completion."""
+    path = os.environ.get("TTT_MODELS") or os.path.join(
+        os.environ.get("XDG_CONFIG_HOME") or _expand("~/.config"), "ttt/models")
+    names = []
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                key, eq, value = line.split("#", 1)[0].partition("=")
+                if eq and key.strip() and value.strip():
+                    names.append(key.strip())
+    except OSError:
+        pass
+    return names
+
+
 def user_alias(name):
     """The user's own `alias = model id` line in ttt/models, or ""."""
     path = os.environ.get("TTT_MODELS") or os.path.join(

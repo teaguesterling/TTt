@@ -9,6 +9,25 @@
 set -euo pipefail
 # ttt is often installed as a symlink; its helpers sit beside the real file.
 HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+# Interpreter: prefer a venv beside the script (the workstation's layout, where
+# lackpy and squackit live), else fall back to system python3. The device commands only need
+# python3 for JSON; `ttt do` / `ttt ask` additionally need lackpy/squackit and
+# will say so if they're absent.
+if [ -x "$HERE/.venv/bin/python" ]; then
+  PY="$HERE/.venv/bin/python"
+elif [ -x "$HERE/../.venv/bin/python" ]; then
+  PY="$HERE/../.venv/bin/python"
+else
+  PY="$(command -v python3)"
+fi
+# Nothing runs from the directory you are in, and an old python3 is refused.
+. "$HERE/pysafe.sh" "$PY" || exit 3
+# Completion leaves first: the words of a half-typed command line are not flags
+# for this run, and a Tab press must not wait on a device or the vendor CLI.
+case "${1:-}" in
+  __complete) exec "$PY" "$HERE/tiiny-help.py" --complete "${@:2}";;
+  completion) exec "$PY" "$HERE/tiiny-help.py" --completion "${@:2}";;
+esac
 # Global flags, accepted before or after the subcommand. Everything after a
 # `tiiny` subcommand belongs to the vendor CLI and is left untouched.
 _args=()
@@ -42,19 +61,6 @@ set -- ${_args[@]+"${_args[@]}"}
 if [ -n "${_picked:-}" ]; then export TTT_PICKED_BY="$_picked"
 elif [ -z "${TTT_PICKED_BY:-}" ] && [ -n "${TTT_DEVICE:-}" ]; then export TTT_PICKED_BY=TTT_DEVICE
 fi
-# Interpreter: prefer a venv beside the script (the workstation's layout, where
-# lackpy and squackit live), else fall back to system python3. The device commands only need
-# python3 for JSON; `ttt do` / `ttt ask` additionally need lackpy/squackit and
-# will say so if they're absent.
-if [ -x "$HERE/.venv/bin/python" ]; then
-  PY="$HERE/.venv/bin/python"
-elif [ -x "$HERE/../.venv/bin/python" ]; then
-  PY="$HERE/../.venv/bin/python"
-else
-  PY="$(command -v python3)"
-fi
-# Nothing runs from the directory you are in, and an old python3 is refused.
-. "$HERE/pysafe.sh" "$PY" || exit 3
 # Optional config: ~/.config/ttt/config — plain KEY=VALUE lines (no shell exec),
 # defining per-operation defaults like TTT_OCR_ENGINE / TTT_OCR_MODEL. A value
 # already present in the environment WINS (so an exported env var or a --flag
@@ -316,6 +322,7 @@ Device
   logs          the device's log
   api PATH      raw API call
   tiiny ARGS    run the vendor CLI
+  completion    Tab completion, bash
 
 Options
   -C, --config NAME|FILE
