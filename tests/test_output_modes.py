@@ -464,7 +464,8 @@ def hostile():
     r = show(h, bare(h), "html", text="x")
     page = open(r[1].strip()).read() if r[0] == 0 else ""
     body = page.split("<body>", 1)[-1].lower()
-    for what, bad in (("a script, in any spelling", ("<script", "alert(")),
+    for what, bad in (("a script, in any spelling",      # alert(6) is the text of a broken tag: shown, escaped
+                       ("<script", "alert(1", "alert(2", "alert(3", "alert(4", "alert(5", "alert(7")),
                       ("a javascript: or data: link", ("javascript:", "data:text")),
                       ("a frame, object or embed", ("<iframe", "<object", "<embed")),
                       ("a meta, base or link tag", ("<meta", "<base", "<link")),
@@ -474,6 +475,7 @@ def hostile():
                       ("an on-event attribute", ("onload", "onerror", "onclick"))):
         check("the page body has no %s" % what, page and not any(b in body for b in bad),
               [b for b in bad if b in body])
+    check("the text of a broken tag is shown as text", "ipt&gt;alert(6)" in body, body[-500:])
     check("no address of the other host is left anywhere in the body", "evil.invalid" not in body,
           body[-400:])
     check("what a document needs stays: headings, emphasis, code, lists, tables, a web link",
@@ -586,7 +588,10 @@ def fake_tk(h):
         "Tk = _m.MagicMock()\nLabel = _m.MagicMock()\nEntry = _m.MagicMock()\n")
     open(os.path.join(d, "scrolledtext.py"), "w").write(
         "import unittest.mock as _m\n"
-        "class ScrolledText(_m.MagicMock):\n"
+        "class ScrolledText:\n"
+        "    def __init__(self, *a, **k): pass\n"
+        "    def configure(self, **k): pass\n"
+        "    def pack(self, **k): pass\n"
         "    def insert(self, where, text):\n"
         "        open(%r, 'a').write(text)\n" % log)
     return os.path.dirname(d), log
