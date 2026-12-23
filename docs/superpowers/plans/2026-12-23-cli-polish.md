@@ -31,7 +31,7 @@
 1. A payload that begins with `-q` or `-v` (`ttt say -- -v`): it must reach the command as text. Test in Task 2.
 2. `-q` with a failing command: the cause must still print and the status must not change. Test in Task 2.
 3. Ctrl-C during `-R`: the give-back must still run, and no trace prints. Test in Task 1.
-4. `classify` with one item: output byte for byte as before this branch, with and without `--json`. Test in Task 5.
+4. `classify` with one item, also one `--file` or a bare pipe: output byte for byte as before this branch, with and without `--json`. Test in Task 5.
 5. A Tab press with no device reachable and no vendor CLI: completion still answers, fast, and starts neither. Test in Task 6.
 
 ---
@@ -127,19 +127,23 @@
 - Test: `tests/test_cli_polish.py` group `many`
 
 **Interfaces:**
-- Arguments: `question`, `input` becomes `nargs="*"`, `--text` becomes `action="append"`. Items, in order: each `--text`; then `--file F` (or `-`, or piped stdin when there is no other item): each non-empty line is an item; then each positional. This breaks today's one-text reading of a file or a pipe; the owner allowed it.
-- Single form: exactly one item, from `--text` or a positional, and no file or stdin → today's code path, unchanged. A file or stdin always gives the list form.
-- List form: one line per item, `<answer>\t<item>`, flushed per item. `<answer>` is the first line of today's output: `yes`/`no`; the choice label; the score as `%.2f`. A tab or newline inside an item prints as a space. With `--json`: one object per line, the device's answer object plus `"input": <item>`.
+- Arguments: `question`; `input` becomes `nargs="*"`; `--text` and `--file` become `action="append"`; new `--batch F`; new `--batch-format` with `choices=("lines", "jsonl")`, default `lines`.
+- Items, in order: each `--text`; each `--file` (the whole file, `-` is stdin); each item of `--batch` (`-` is stdin); each positional (`-` is stdin as one text). With no item at all and stdin not a terminal: stdin is one text, as today.
+- `lines`: each non-empty line. `jsonl`: each non-empty line is a JSON string, or an object with a string `text`; anything else → `p.error("--batch line N: …")` (exit 2) before any request.
+- More than one `-` → `p.error`. `--batch-format` without `--batch` → `p.error`.
+- Each item is `(label, text)`: the label is the path for a `--file` item, else the text.
+- Single form: exactly one item and no `--batch` → today's code path, unchanged.
+- List form: one line per item, `<answer>\t<label>`, flushed per item. `<answer>` is the first line of today's output: `yes`/`no`; the choice label; the score as `%.2f`. A tab or newline inside a label prints as a space. With `--json`: one object per line, the device's answer object plus `"input": <text>` and, for a file item, `"file": <path>`.
 - One `with d.lock(), d.borrowed(model):` around all items; one request per item.
-- One item refused (an HTTP status from the device for that request, kind not in `auth`, `locked`, `unreachable`, `timeout`): stdout `ERROR\t<item>`, the cause on stderr through `warn`, go on, exit 1 at the end. A device failure of those kinds stops the run at once, exit 1.
+- One item refused (an HTTP status from the device for that request, kind not in `auth`, `locked`, `unreachable`, `timeout`): stdout `ERROR\t<label>`, the cause on stderr through `warn`, go on, exit 1 at the end. A device failure of those kinds stops the run at once, exit 1.
 - Fake device: `FakeDevice(bad_states=("poison",))` answers 400 to a `/v1/systemone` request whose `state` holds that word.
 
-- [ ] **Step 1: Write the failing tests.** First record today's bytes: one case runs `classify "Is it?" x`, `… --json` and `--text x`, and asserts stdout equals a constant copied from a run on `model-state` before any change. Then: three positionals → three lines `yes\t…`/`no\t…` in input order, and exactly one `/start` on `full(D3)`; `--text a --text b` → two lines; `--file f` with three lines and a blank one → three list lines; `--file f` with one line → list form (`yes\t…`), not the single form; three lines on stdin, with `-` and with no argument → three list lines; `--file f` (two lines) beside a positional → three items, the file's lines first; `--option` with two items → the label then tab; `--json` with two items → two lines that each parse and hold `"input"`; `bad_states` on the middle of three → `ERROR\t…` in the middle, the third still answered, exit 1, the cause on stderr also under `-q`; a unit that stops answering → exit 1 and no `ERROR` lines.
-- [ ] **Step 2: Run** `python3 tests/test_cli_polish.py many`. Expected: the single-form case passes (it pins today), the rest fail. Then move, in their own commit, the existing cases in `tests/test_new_routes.py` and elsewhere that send `classify` a file or a pipe as one text, and see them fail.
+- [ ] **Step 1: Write the failing tests.** First pin today's bytes: one case runs `classify "Is it?" x`, `… --json`, `--file f` (a file of three lines), `--text x`, `-` and a bare pipe, and asserts stdout equals a constant copied from a run on `model-state` before any change; for the file and the pipe, the request's `state` is the whole text. Then: three positionals → three lines `yes\t…`/`no\t…` in input order, and exactly one `/start` on `full(D3)`; `--text a --text b` → two lines; `--file f --file g` → two lines labelled with the paths, each `state` a whole file; `--batch b` with three lines and a blank one → three lines; `--batch b` with one line → list form; `--batch -` reads stdin; `--batch b --batch-format jsonl` with a string line and a `{"text": …}` line → two items; a jsonl line `[1]` → exit 2, names line 1, and no `/v1/systemone` request; `--batch-format jsonl` alone → exit 2; `--file - --batch -` → exit 2; `--text a --file f --batch b z` → the order text, file, batch, positional; `--option` with two items → the label then tab; `--json` with a text and a file → two lines that parse, both with `"input"`, the second with `"file"`; `bad_states` on the middle of three → `ERROR\t…` in the middle, the third still answered, exit 1, the cause on stderr also under `-q`; a unit that stops answering → exit 1 and no `ERROR` lines.
+- [ ] **Step 2: Run** `python3 tests/test_cli_polish.py many`. Expected: the pinning case passes, the rest fail in argparse.
 - [ ] **Step 3: Commit the tests.**
 - [ ] **Step 4: Implement.**
-- [ ] **Step 5: Run** the group and the suite.
-- [ ] **Step 6: Document** (usage `ttt classify QUESTION [TEXT...]`, the one-item-per-line rule for `--file` and stdin with the `"$(cat f)"` way to send one long text, two examples; `STDIN` text in `tiiny-help.py` no longer fits `classify`) **and commit.**
+- [ ] **Step 5: Run** the group and the suite. Expected: no existing `classify` case changes.
+- [ ] **Step 6: Document** (usage `ttt classify QUESTION [TEXT...]`, `--file` repeatable, `--batch`, `--batch-format`, three examples) **and commit.**
 
 ### Task 6: bash completion
 

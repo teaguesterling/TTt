@@ -199,22 +199,33 @@ One more line: `key` — the key source, and for a cache its age.
 
 ## Many inputs
 
-- Items: each `--text` (now repeatable), then `--file F`, then each positional
-  TEXT after the question. They add up in that order.
-- `--file F` and stdin (`-`, or a pipe with no other item) are a list: each
-  non-empty line is an item. This is the rule that `embed` and `rerank`
-  already use. **It breaks existing use:** today a file or a pipe is one
-  text. The owner allowed the break on 2026-12-23. For one text of many
-  lines, give it as an argument: `ttt classify "q?" "$(cat letter.txt)"`.
-- **Single form:** exactly one item, given as `--text` or as an argument. The
-  output is the same as today, byte for byte, with and without `--json`.
-- **List form:** every other case, also a file or a pipe of one line, so the
-  format does not change with the length of a file. One line
-  per item, `answer<TAB>item`, flushed as it is made. With `--json`: one JSON
-  object per line, with the item text added under `"input"`.
+Owner, 2026-12-23: `--file` is one file as one input, and repeatable;
+`--batch` is one input per line, with `--batch-format` to parse it.
+
+- `ttt classify "question?" TEXT [TEXT …]`
+- `--text T`, repeatable: one item each.
+- `--file F`, repeatable: the whole file is one item, as today. `-` is stdin.
+- `--batch F`: each non-empty line of F is an item. `-` is stdin.
+- `--batch-format lines|jsonl`: `lines` is the default. With `jsonl`, each
+  line is a JSON string, or a JSON object whose `text` field is the item. A
+  line that does not parse is an error before any request: exit 2, with the
+  line number. Call of the designer: these two formats only; CSV waits for a
+  need.
+- A pipe with no item given is one text, as today.
+- Items add up in the order: `--text`, `--file`, `--batch`, positionals.
+- Stdin can be named once. A second `-` is an error, exit 2.
+- **Single form:** exactly one item and no `--batch`. The output is the same
+  as today, byte for byte, with and without `--json`. No existing script
+  breaks.
+- **List form:** every other case, also a `--batch` of one line, so the
+  format does not change with the length of a batch. One line per item,
+  `answer<TAB>label`, flushed as it is made. The label is the path for a
+  `--file` item and the text for the others, with tabs and newlines shown as
+  spaces. With `--json`: one JSON object per line, with `"input"` (the text)
+  and, for a `--file` item, `"file"` (the path).
 - The model loads once. Requests go one at a time under one lock.
 - A failure of one item (the device answers, but refuses that request) prints
-  `ERROR<TAB>item` to stdout and the cause to stderr, also under `-q`. The
+  `ERROR<TAB>label` to stdout and the cause to stderr, also under `-q`. The
   others still run. The exit status is 1.
 - A failure of the device (no answer, a refused key, locked data, no model)
   stops the run at once with the usual error and status 1. Lines already
