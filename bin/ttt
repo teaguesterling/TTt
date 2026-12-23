@@ -326,6 +326,16 @@ else
   for a in "$@"; do case "$a" in -h|--help) help_for "$cmd";; esac; done
 fi
 
+# With no chat model loaded, a chat command loads the one its role means
+# (tiinylib.require_chat_model). --smart, parsed below, makes it `smart`.
+if [ "${TTT_VIA_WOOLLAMA:-}" != 1 ]; then
+  case "$cmd" in
+    code|review) export TTT_CHAT_ROLE=coder;;
+    ask|prompt|dialog|judge|decide|duckeye|rerank) export TTT_CHAT_ROLE=fast;;
+    *) unset TTT_CHAT_ROLE;;
+  esac
+fi
+
 # These take their own flags, so they leave before ttt's flag parser.
 if [ "$cmd" = tiiny ]; then tlx "$HERE/tiinylib.py" tiiny "$@"; fi
 if [ "$cmd" = decide ]; then exec "$PY" "$HERE/tiiny-decide.py" "$@"; fi
@@ -398,10 +408,12 @@ case "$cmd" in
     need_device;;
 esac
 
+if [ "$SMART" = 1 ] && [ -n "${TTT_CHAT_ROLE:-}" ]; then export TTT_CHAT_ROLE=smart; fi
 if [ "$SMART" = 1 ] && [ -n "$KEY" ]; then
   case "$cmd" in
     ask|code|review)
-      LM="$(require_model "$cmd" 2>/dev/null)" || LM=""
+      # Not silenced: this can load a model, and that takes minutes.
+      LM="$(require_model "$cmd")" || exit 1
       if [ -n "$LM" ] && ! is_thinking "$LM"; then
         echo "note: --smart wants reasoning, but the device has '$LM' loaded (Instruct)." >&2
         echo "      run 'ttt load smart' first for real reasoning; proceeding on the loaded model." >&2

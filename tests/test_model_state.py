@@ -26,6 +26,7 @@ THINK = "Qwen/Qwen3-30B-A3B-Thinking"          # only in `smart`
 CODER = "Qwen/Qwen3-Coder-30B-A3B-Instruct"    # only in `coder`
 fakedevice.TYPES.update({THINK: "Text Generation", CODER: "Text Generation"})
 ROLES = [CHAT, THINK, CODER, TTS]
+PICK = '{"choice": "a", "scores": {"a": 8, "b": 3}, "reason": "cheaper"}'
 JOBS = (("embed", EMB, ["embed", "x"]),
         ("asr", ASR, ["asr", "a.wav"]),
         ("say", TTS, ["say", "x", "--out", "out.wav"]),
@@ -130,7 +131,8 @@ def autoload():
                        (["code", "write x"], CODER), (["review", "f.py"], CODER),
                        (["ask", "--smart", "hi"], THINK), (["code", "--smart", "x"], THINK)):
         for running in ([], [TTS]):
-            dev = FakeDevice(running=running, installed=ROLES).start()
+            dev = FakeDevice(running=running, installed=ROLES,
+                             reply=PICK if argv[0] == "decide" else "hello").start()
             r = h.ttt(*argv, env=h.legacy(dev))
             check("%s with %s loaded: it loads %s, says so, and answers"
                   % (" ".join(argv), running or "nothing", want),

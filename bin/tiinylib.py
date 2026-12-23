@@ -443,8 +443,11 @@ class Device:
                     and not (m.get("type") or "").lower().startswith(skip)]
         return chat
 
-    def require_chat_model(self):
+    def require_chat_model(self, role=None):
         """The loaded chat model. The caller must not hold the lock.
+
+        With none loaded, load the one `role` means (default: TTT_CHAT_ROLE, which
+        ttt sets for each chat command) and return it. No role: an error.
 
         `image`, `music` and others can take the chat model out for a while and load
         it again, all under the lock. So no model is only final once we had our turn.
@@ -453,9 +456,23 @@ class Device:
         if not models and self.queue:
             with self.lock():
                 models = self.chat_models()
-        if not models:
+        if models:
+            return models[0]
+        role = role or os.environ.get("TTT_CHAT_ROLE")
+        if not role:
             raise DeviceError(NO_CHAT_MODEL, "no-model")
-        return models[0]
+        model = self.resolve_model(role)
+        with self.lock():  # another process may have loaded one while we waited
+            models = self.chat_models()
+            if models:
+                return models[0]
+            # ttt stops nothing here: the device unloads what it must, and says so.
+            self.require_installed(model)
+            self._no_room_notice(model)
+            print(printable("no chat model loaded; loading %s (%s) on the device…"
+                            % (model, role)), file=sys.stderr, flush=True)
+            self._start_and_wait(model, lambda: model in self.chat_models())
+        return model
 
     def running(self):
         return self.api("/models/running", timeout=10).get("running") or []

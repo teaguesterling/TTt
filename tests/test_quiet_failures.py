@@ -103,11 +103,11 @@ def turns():
               r[0] == 0 and "waiting for another request" in r[2]
               and "no chat model" not in r[2], r)
         dev.stop()
-    dev = FakeDevice(running=[]).start()
+    dev = FakeDevice(running=[], installed=[TTS]).start()  # and none to load
     began = time.time()
     r = h.ttt("ask", "hi", env=h.legacy(dev))
-    check("with nobody ahead, no chat model is still an error at once",
-          r[0] == 1 and "no chat model loaded" in r[2] and time.time() - began < 5, r)
+    check("with nobody ahead, no chat model and none to load is still an error at once",
+          r[0] == 1 and "no fast model on" in r[2] and time.time() - began < 5, r)
     dev.stop()
 
 

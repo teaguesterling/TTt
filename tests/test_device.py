@@ -341,8 +341,9 @@ def working():
     check("`ttt rerank` orders the candidates", r[0] == 0 and r[1].startswith("1. y"), r)
     dev.running[:] = []
     r = h.ttt("ask", "hi", env=env)
-    check("with a good key and nothing loaded, `ask` says so",
-          r[0] != 0 and "no chat model loaded" in r[2], r)
+    check("with a good key and nothing loaded, `ask` loads a chat model and says so",
+          r[0] == 0 and "no chat model loaded; loading" in r[2] and dev.running, r)
+    dev.running[:] = []
     dev.locked = True
     r = h.ttt("unlock", env=env)
     check("`ttt unlock` unlocks", r[0] == 0 and dev.locked is False, r)
