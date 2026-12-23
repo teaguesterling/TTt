@@ -336,7 +336,74 @@ def options():
     dev.stop()
 
 
-GROUPS = {g.__name__: g for g in (pick, choices, options)}
+def pickflow():
+    print("== ttt options --pick: the model lays out the choices and a person picks one ==")
+    h = Home()
+    zen = om.stub(h, "zenity", ZENITY)
+    dev, env = om.unit(h, reply=ANSWER)
+    ask = ("options", "dinner?", "--pick")
+    r = no_tty(ttt(h, *ask), dict(env, ZPICK="2"), cwd=h.root)
+    c = om.calls(zen)
+    check("--pick: stdout is the picked label only, and zenity got the question and the options",
+          r[0] == 0 and r[1] == "Lentil soup\n" and c and any("dinner?" in a for a in c[0]["argv"])
+          and "Fried rice" in c[0]["argv"], (r, c))
+    r = no_tty(ttt(h, *ask, "--json"), dict(env, ZPICK="3"), cwd=h.root)
+    check("--pick --json: the picked option, with label and detail", r[0] == 0 and js(r[1]) == THREE[2], r)
+    r = no_tty(ttt(h, *ask, "--other"), dict(env, ZPICK="0", ZTEXT="Order pizza"), cwd=h.root)
+    check("--pick --other: a typed answer is the output", r[0] == 0 and r[1] == "Order pizza\n", r)
+    r = no_tty(ttt(h, *ask, "--other", "--json"), dict(env, ZPICK="0", ZTEXT="Order pizza"), cwd=h.root)
+    check("--pick --other --json: the typed answer is marked",
+          r[0] == 0 and js(r[1]) == {"label": "Order pizza", "detail": "", "other": True}, r)
+    r = no_tty(ttt(h, *ask), dict(env, ZRC="1"), cwd=h.root)
+    check("cancel: exit 1, nothing on stdout", r[0] == 1 and r[1] == "", r)
+    bare_env = {k: v for k, v in env.items() if k != "DISPLAY"}
+    rc, out, err, screen = with_tty(ttt(h, *ask, "--via", "terminal"), env, "1\n", cwd=h.root)
+    check("--via terminal in a pipe: the list is on the terminal, and the pipe gets the label only",
+          rc == 0 and out == "Sheet-pan chicken\n" and "Lentil soup" in screen, (rc, out, err, screen))
+    n = len(dev.requests)
+    r = no_tty(ttt(h, *ask), bare_env, cwd=h.root)
+    check("no display and no terminal: exit 2, and the device is not asked",
+          r[0] == 2 and "terminal" in r[2] and not dev.requests[n:], (r, dev.requests[n:]))
+    r = no_tty(ttt(h, *ask, "--via", "browser"), env, cwd=h.root)
+    check("--pick --via browser: exit 2, and the device is not asked",
+          r[0] == 2 and "browser" in r[2] and not dev.requests[n:], r)
+    for argv, word in ((("options", "dinner?", "--other"), "--pick"),
+                       (("options", "dinner?", "--via", "zenity"), "--pick"),
+                       (("prompt", "hi", "--pick"), "options")):
+        r = no_tty(ttt(h, *argv), env, cwd=h.root)
+        check("%s: exit 2" % " ".join(argv), r[0] == 2 and word in r[2] and not dev.requests[n:], r)
+    dev.stop()
+
+
+def words():
+    print("== help, completion and the manual know options and the pick ==")
+    h = Home()
+    env = h.env(COLUMNS="200")
+    r = h.ttt("options", "--help", env=env)
+    check("options --help lists its flags",
+          r[0] == 0 and all(w in r[1] for w in ("-n N", "-T", "--pick", "--other", "--json",
+                                                "--via zenity|terminal|tk")), r)
+    r = h.ttt("dialog", "--help", env=env)
+    check("dialog --help lists --choices and --other", r[0] == 0 and "--choices" in r[1] and "--other" in r[1], r)
+    r = h.ttt("help", env=env)
+    check("ttt help lists options", "options" in r[1] + r[2], r)
+
+    def comp(*w):
+        return h.ttt("__complete", *w, env=env)[1].split("\n")[:-1]
+
+    check("Tab offers the command", "options" in comp("opt"), comp("opt"))
+    check("Tab offers its flags", {"--pick", "--other", "--json", "--via"} <= set(comp("options", "--")),
+          comp("options", "--"))
+    check("Tab after options --via: the three places a pick can be",
+          comp("options", "q", "--via", "") == ["zenity", "terminal", "tk"], comp("options", "q", "--via", ""))
+    check("Tab offers --choices for dialog", "--choices" in comp("dialog", "--"), comp("dialog", "--"))
+    manual = open(os.path.join(os.path.dirname(os.path.dirname(td.TTT)), "docs", "manual.md")).read()
+    check("the manual has the section, with the pick in a pipe and --choices",
+          "### Options: let the model lay out the choices" in manual and "--pick |" in manual
+          and "--choices" in manual, "manual")
+
+
+GROUPS = {g.__name__: g for g in (pick, choices, options, pickflow, words)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
