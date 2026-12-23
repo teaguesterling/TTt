@@ -72,6 +72,22 @@ NPU-RAM      [███████████████████         
 
 *exit 0 · 2.3 s*
 
+### Naming your units
+
+A name is what `-C` takes. Log in to a unit with `tiiny`, name it, then do the same for the next one:
+
+```bash
+tiiny scan && tiiny connect && tiiny login
+ttt config add mytiiny
+ttt config default mytiiny
+```
+
+`ttt config add` saves a copy of the vendor config, key included, as `~/.local/tiiny/NAME.json`, readable only by you. `ttt config` lists the names with their addresses, and marks the default with `*`. `ttt config default NAME` writes `TTT_DEVICE=NAME` in the ttt config file, so `TTT_DEVICE` in your shell, `--device` and `-C` still win over it. `ttt config default --none` goes back to the unit `tiiny` is logged in to. `ttt config remove NAME` deletes that copy. None of these contacts a unit, so run `ttt -C NAME doctor` after `add`.
+
+With a default set, `TIINY_IP` and `TIINY_HOST` are ignored, as they are with `-C`. If a unit's address changes, run `ttt -C NAME tiiny scan` and `connect` again.
+
+These commands are tested on a fake device only; none is captured from a unit here.
+
 The help index fits a phone screen (40 columns).
 
 ````text
@@ -754,7 +770,7 @@ Model(s) unloaded successfully.
 
 *exit 0 · 5 s*
 
-`say --play` and `music --play` also need an audio player. `--play` was not tested.
+`say --play` and `music --play` also need an audio player: `paplay`, `pw-play`, `aplay` or `ffplay`. `--volume N` sets how loud they play, from 0 to 100, on the same scale as your desktop's volume slider. `TTT_VOLUME` in the environment or the ttt config file sets it for every command. It changes only what you hear: a file saved with `--out` keeps its full level. If the audio can't be played, `ttt` keeps the file, prints its path, and fails.
 
 ### Making music
 

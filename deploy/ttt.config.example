@@ -37,3 +37,11 @@
 # python3. Set this to pin one; it is then honoured or REFUSED BY NAME, never
 # silently swapped for another that happens to import duckdb.
 #TIIBRARIAN_PY=/path/to/venv/bin/python
+
+# --- which device, and how loud -----------------------------------------------
+# The unit to use when neither -C nor --device names one. `ttt config default
+# NAME` writes this line; `ttt config` lists the names.
+#TTT_DEVICE=mytiiny
+
+# How loud `say --play` and `music --play` are, 0 to 100. --volume N wins.
+#TTT_VOLUME=40
