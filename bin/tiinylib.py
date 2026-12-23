@@ -844,6 +844,26 @@ def stream_reply(messages, max_tokens, route="", smart=False):
     return finish
 
 
+def quiet_exit_hook(kind, exc, tb):
+    """Ctrl-C and a reader that closed the pipe end the command with no trace.
+
+    Every helper imports this module, so each gets the hook. `finally` blocks and
+    context managers have run by the time Python calls it: a `-R` give-back still
+    happens.
+    """
+    code = 130 if issubclass(kind, KeyboardInterrupt) else 141 if issubclass(kind, BrokenPipeError) else 0
+    if not code:
+        return sys.__excepthook__(kind, exc, tb)
+    try:
+        sys.stdout.flush()
+    except OSError:
+        pass
+    os._exit(code)  # not sys.exit: the exit-time flush of a closed pipe would complain
+
+
+sys.excepthook = quiet_exit_hook
+
+
 def run(who, fn):
     """Run a command body; a DeviceError becomes `ttt <who>: <cause>` and exit 1."""
     try:
