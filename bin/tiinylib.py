@@ -687,14 +687,14 @@ class Device:
         them again. The caller holds the lock."""
         if restore is None:
             restore = restore_wanted()  # a bad value stops here, before any load
-        before, chat = [], []
+        before, chat, mine = [], [], False
         if model not in self.running():
-            before, chat = self.running(), self.chat_models()
+            before, chat, mine = self.running(), self.chat_models(), True
         try:
             self.ensure_service_model(model)
             yield
         finally:
-            if before:
+            if mine:               # this run loaded it, also on a unit with nothing loaded
                 up = self.running()
                 self._give_back(model, [m for m in before if m not in up], chat, restore,
                                 model in up)
