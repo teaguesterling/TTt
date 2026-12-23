@@ -608,6 +608,37 @@ class Device:
             raise DeviceError("could not restore every model (%s). Run: %s" % (e, how),
                               e.kind) from None
 
+    # --- ttt state ------------------------------------------------------------
+    def state_file(self):
+        """Where `ttt state save` keeps this unit's set of loaded models."""
+        name = re.sub(r"[^A-Za-z0-9._-]", "_", self.name or self.addr)
+        if name.startswith("."):
+            name = "_" + name[1:]
+        root = os.environ.get("XDG_STATE_HOME") or _expand("~/.local/state")
+        return os.path.join(root, "ttt", name + ".models")
+
+    def load_state(self, ids):
+        """Make `ids` the loaded set -> (stopped, started). A model that is not
+        installed is an error before anything is stopped."""
+        want = list(dict.fromkeys(ids))
+        with self.lock():
+            running = self.running()
+            missing = [m for m in want if m not in running]
+            if missing:
+                have = self.installed()
+                for m in missing:
+                    if m not in have:
+                        raise DeviceError("%s is not installed on %s; get it with:  %s"
+                                          % (m, self.label, self.download_hint(m)),
+                                          "not-installed")
+            gone = [m for m in running if m not in want]
+            for m in gone:
+                self.stop(m)
+            for m in missing:
+                print(printable("loading %s on the device…" % m), file=sys.stderr, flush=True)
+                self._start_and_wait(m, lambda: m in self.running())
+        return gone, missing
+
     def ensure_chat_model(self, model):
         """Make `model` the resident chat model; service models stay."""
         if model in self.chat_models():
@@ -968,11 +999,64 @@ def exec_vendor(flags, args):
         sys.exit(3)
 
 
+def _state(argv):
+    """`ttt state`, `ttt state save [--out FILE]`, `ttt state load [FILE]`."""
+    import argparse
+    p = argparse.ArgumentParser(prog="ttt state")
+    sub = p.add_subparsers(dest="verb")
+    sub.add_parser("save").add_argument("--out")
+    sub.add_parser("load").add_argument("file", nargs="?")
+    a = p.parse_args(argv)
+    d = resolve()
+    try:
+        if a.verb == "load":
+            path = a.file or d.state_file()
+            try:
+                with (sys.stdin if path == "-" else open(path, encoding="utf-8")) as f:
+                    ids = [ln.strip() for ln in f if ln.strip() and not ln.lstrip().startswith("#")]
+            except OSError as e:
+                hint = "" if a.file else "; run 'ttt state save' first"
+                print("ttt state: cannot read %s: %s%s" % (path, e.strerror, hint), file=sys.stderr)
+                return 3
+            gone, started = d.load_state(ids)
+            for word, models in (("unloaded", gone), ("loaded", started)):
+                if models:
+                    print(printable("%s %s" % (word, ", ".join(models))), file=sys.stderr)
+            if not gone and not started:
+                print("nothing to do: the device already has that set loaded", file=sys.stderr)
+            return 0
+        running = d.running()
+        text = "".join(m + "\n" for m in running)
+        out = getattr(a, "out", None)
+        if a.verb is None or out == "-":
+            sys.stdout.write(printable(text))
+            return 0
+        path = out or d.state_file()
+        try:
+            if os.path.dirname(path):
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+        except OSError as e:
+            print("ttt state: cannot write %s: %s" % (path, e.strerror), file=sys.stderr)
+            return 1
+        print(printable("saved %d model%s to %s" % (len(running), "" if len(running) == 1 else "s",
+                                                    path)), file=sys.stderr)
+        return 0
+    except DeviceError as e:
+        print(printable("ttt state: %s" % e), file=sys.stderr)
+        return 3 if e.kind == "not-installed" else 1
+    except KeyboardInterrupt:
+        return 130
+
+
 def _cli(argv):
     what = argv[0] if argv else ""
     if what == "require-model":
         who = argv[1] if len(argv) > 1 else "ask"
         print(run(who, lambda: resolve().require_chat_model()))
+    elif what == "state":
+        return _state(argv[1:])
     elif what == "resolve-model":
         who, name = argv[1], argv[2]
         # A model id or the user's own alias needs no device.

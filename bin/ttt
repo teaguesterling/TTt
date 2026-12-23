@@ -280,6 +280,7 @@ Device
   fits NAME     would a model fit?
   load NAME     load a model
   unload NAME   unload a model
+  state         save or load the set
   unlock        unlock after a reboot
   disk          space the models take
   usage         tokens, last 7 days
@@ -339,6 +340,7 @@ fi
 # These take their own flags, so they leave before ttt's flag parser.
 if [ "$cmd" = tiiny ]; then tlx "$HERE/tiinylib.py" tiiny "$@"; fi
 if [ "$cmd" = decide ]; then exec "$PY" "$HERE/tiiny-decide.py" "$@"; fi
+if [ "$cmd" = state ]; then tlx "$HERE/tiinylib.py" state "$@"; fi
 if [ "$cmd" = classify ]; then tlx "$HERE/tiiny-routes.py" classify "$@"; fi
 
 # collect optional flags
