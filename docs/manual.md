@@ -163,6 +163,8 @@ Merge pull request (#7) fixing terminal dependency issues with the `load` comman
 
 *exit 0 · 6.2 s*
 
+An answer stops at 1200 tokens, and stderr says so when that happens. While the device has not answered, stderr says that too, after 10 seconds and then every 30. `ttt` gives up after 300 seconds; `TTT_TIMEOUT=60 ttt ask …` makes that 60.
+
 `prompt` is the pipe-friendly form. `--template` puts your input where the file says `{{input}}`; here `tldr.md` asks for two bullets.
 
 ````text
@@ -358,7 +360,7 @@ TIIBRARIAN_VORTEX_SHARDS=/path/to/vectors.vortex
 TIIBRARIAN_SL_DB=/path/to/text.duckdb
 ````
 
-`ttt` loads the embedding model beside the chat model, and it stays loaded.
+`ttt` loads the embedding model beside the chat model, and it stays loaded if it fits. If it does not, `ttt` loads back what the device unloaded.
 
 ## Choosing and ranking
 
@@ -717,7 +719,7 @@ something is missing.
 
 `music` is shown below, under [Making music](#making-music).
 
-The speech, rerank and music models stay loaded after use. All of them fit beside the chat model, at 95% of the NPU:
+The speech, rerank and music models stay loaded after use, if they fit. All of them fit beside the chat model, at 95% of the NPU:
 
 ````text
 $ ttt -C mytiiny models
@@ -791,6 +793,8 @@ wrote default.wav
 *exit 0 · 63 s*
 
 The model fitted beside the chat model, so it stayed loaded; `ttt unload` frees it. When it does not fit, the device unloads other models, and `ttt` loads them again after the render unless you pass `--keep` (not captured here: tested on a fake device only).
+
+When the NPU is too full for the model that `embed`, `asr`, `say` or `rerank` needs, the device unloads others to make room. `ttt` prints the result, then unloads the new model and loads the others again (tested on a fake device only). That swap takes a while on every call, so free some room with `ttt unload` first if you will run several.
 
 ## The device
 
@@ -1190,4 +1194,6 @@ ttt review: not a file: nothing.py
 | Everything answers HTTP 502 | `ttt unlock` (the unit rebooted and its storage is locked) |
 | A model is "not installed" | Run the `tiiny download` command in the message |
 | A piped input seems ignored | Drop the instruction argument; use `prompt --template` or `ask -` |
+| `ask` prints "no answer from … yet" | Wait, or stop it with ctrl-c; then `ttt doctor` |
+| `doctor` says there is no chat model | `ttt load fast` (the device does not load one by itself) |
 | The unit does not answer | `ttt doctor`, then [Troubleshooting](troubleshooting.md) |

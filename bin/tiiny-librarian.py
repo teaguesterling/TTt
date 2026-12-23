@@ -76,7 +76,6 @@ def import_corpus(config_path):
         if not value:
             missing(f"the corpus is not configured: {name} is not set. Set it, or give "
                     "tiibrarian's paths file with --corpus.")
-    tiinylib.run("ask --librarian", lambda: d.ensure_service_model(EMBEDDER))
     return corpus
 
 
@@ -116,8 +115,12 @@ def main():
             why = (str(e).splitlines() or [""])[0]
             raise SystemExit(f"tiiny-librarian: cannot {what}: {type(e).__name__}: {why}")
 
-    with device().lock():                               # the device serves one at a time
-        qvec = step("embed the question", lambda: corpus.embed_query(a.question))
+    def embed():
+        d = device()
+        with d.lock(), d.borrowed(EMBEDDER):            # the device serves one at a time
+            return step("embed the question", lambda: corpus.embed_query(a.question))
+
+    qvec = tiinylib.run("ask --librarian", embed)
     con = step("open the corpus", corpus.connect)
     try:
         hits = step("search the corpus", lambda: corpus.retrieve(qvec, topk=a.topk, con=con))

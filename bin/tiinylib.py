@@ -39,6 +39,7 @@ import shlex
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -443,7 +444,15 @@ class Device:
         return chat
 
     def require_chat_model(self):
+        """The loaded chat model. The caller must not hold the lock.
+
+        `image`, `music` and others can take the chat model out for a while and load
+        it again, all under the lock. So no model is only final once we had our turn.
+        """
         models = self.chat_models()
+        if not models and self.queue:
+            with self.lock():
+                models = self.chat_models()
         if not models:
             raise DeviceError(NO_CHAT_MODEL, "no-model")
         return models[0]
@@ -594,24 +603,66 @@ class Device:
         return True
 
     # --- chat -----------------------------------------------------------------
+    @contextlib.contextmanager
+    def waiting(self):
+        """Say on stderr, now and then, that the device has not answered yet."""
+        done, began = threading.Event(), time.monotonic()
+        pause = float(os.environ.get("TTT_WAIT_NOTICE") or 10)
+
+        def tell():
+            wait = pause
+            while not done.wait(wait):
+                print("ttt: no answer from %s yet (%ds; ctrl-c stops)…"
+                      % (self.label, time.monotonic() - began), file=sys.stderr, flush=True)
+                wait = 3 * pause
+
+        thread = threading.Thread(target=tell, daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            done.set()
+            thread.join()
+
     def chat(self, messages, model, max_tokens, think=False, timeout=300, **extra):
-        """One non-streamed round trip -> the first choice ({"message":…, "finish_reason":…})."""
+        """One non-streamed round trip -> the first choice ({"message":…, "finish_reason":…}).
+
+        TTT_TIMEOUT (seconds) replaces `timeout`.
+        """
+        try:
+            timeout = float(os.environ.get("TTT_TIMEOUT") or timeout)
+        except ValueError:
+            timeout = 0
+        if not 0 < timeout < 1e6:
+            raise DeviceError("TTT_TIMEOUT must be a number of seconds above 0", "config")
         body = {"model": model, "messages": messages, "max_tokens": max_tokens, **extra}
         if think is not None:
             body["chat_template_kwargs"] = {"enable_thinking": think}
             if not think:
                 body["enable_thinking"] = False  # the device has honoured each spelling
-        d = self.infer_json("/v1/chat/completions", body, timeout=timeout)
+        with self.lock(), self.waiting():
+            try:
+                d = self.fetch_json("/v1/chat/completions", body, timeout=timeout)
+            except DeviceError as e:
+                if e.kind != "timeout":
+                    raise
+                raise DeviceError("no answer from %s within %gs. It may be stalled, or busy "
+                                  "with another client; run 'ttt doctor', then retry"
+                                  % (self.label, timeout), "timeout") from None
         return (d.get("choices") or [{}])[0]
 
     def ask(self, prompt, model, max_tokens=1200, **kw):
-        """One prompt -> answer text. An empty answer is an error that says which kind."""
+        """One prompt -> answer text. An empty answer is an error that says which kind;
+        one cut off at `max_tokens` says so on stderr."""
         ch = self.chat([{"role": "user", "content": prompt}], model, max_tokens, **kw)
         msg = ch.get("message") or {}
         out = (msg.get("content") or "").strip()
-        if out:
-            return out
         fin = ch.get("finish_reason")
+        if out:
+            if fin == "length":
+                print("ttt: the answer was cut off at %d tokens; ask for a shorter one"
+                      % max_tokens, file=sys.stderr, flush=True)
+            return out
         if (msg.get("reasoning_content") or "").strip():
             raise DeviceError(
                 "the model reasoned for the whole budget and returned no answer "
