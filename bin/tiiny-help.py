@@ -15,12 +15,18 @@ OUT = ("--out FILE", "Where to write the result.")
 PLAY = ("--play", "Play the audio when it is ready.")
 MODEL = ("--model ID", "Use this model, not the default one.")
 STDIN = "TEXT can be an argument, - for stdin, --text TEXT, or --file FILE."
+RESTORE = ("-R, --restore", "Afterwards, unload this model and load again what the device "
+                            "unloaded for it. TTT_RESTORE=1 does this every time.")
+STAYS = (" The model it loads stays loaded. If the device unloads other models to fit it, "
+         "ttt names them.")
+LOADS = " When no chat model is loaded, it loads one (%s)."
+FAST, CODER = LOADS % "fast", LOADS % "coder"
 VENDOR = "Runs the vendor CLI on the selected device and exits with its code."
 
 # command: (usage lines, description, [(flag, description)])
 HELP = {
     "ask": (["ttt ask TEXT"],
-            "Ask the loaded chat model a question. " + STDIN, [
+            "Ask the loaded chat model a question. " + STDIN + FAST, [
                 ("--code [DIR]", "Ask about the code in DIR (default: this directory). "
                                  "Needs squackit, a python with fastmcp (squackit's, "
                                  "or TTT_CODE_PY), and bwrap. squackit runs in a jail, "
@@ -36,22 +42,22 @@ HELP = {
                 ("--raw", "With --librarian: show the passages only."),
                 SMART]),
     "prompt": (["ttt prompt [TEXT]"],
-               "Text in, text out, for pipes. Reads stdin when there is no argument.", [
+               "Text in, text out, for pipes. Reads stdin when there is no argument." + FAST, [
                    ("--template FILE", "Put the text where FILE says {{input}}."),
                    ("--dialog", "Ask and answer in windows (needs zenity).")]),
     "dialog": (["ttt dialog [TEXT]"],
                "Like prompt, with an entry window and an answer window. Needs zenity and "
-               "a display; without them it uses the terminal.", [
+               "a display; without them it uses the terminal." + FAST, [
                    ("--template FILE", "Put the text where FILE says {{input}}.")]),
-    "code": (["ttt code TEXT"], "Ask the device to write code. " + STDIN, [SMART]),
+    "code": (["ttt code TEXT"], "Ask the device to write code. " + STDIN + CODER, [SMART]),
     "review": (["ttt review FILE"],
                "A first-pass code review of one file: real defects, with line numbers. "
-               "FILE can be - for stdin.", [SMART]),
+               "FILE can be - for stdin." + CODER, [SMART]),
     "judge": (["ttt judge RUBRIC CANDIDATE"],
-              "Grade CANDIDATE against each item of RUBRIC.", [SMART]),
+              "Grade CANDIDATE against each item of RUBRIC." + FAST, [SMART]),
     "decide": (['ttt decide QUESTION --option A --option B'],
                "The device picks one option and scores all of them. Exit code 0: a valid "
-               "record. 1: device error. 2: bad reply or bad arguments.", [
+               "record. 1: device error. 2: bad reply or bad arguments." + FAST, [
                    ("--option TEXT", "One choice. Give 2 to 10."),
                    ("--criteria TEXT", "Something to judge by. Repeat as needed."),
                    JSON,
@@ -63,12 +69,11 @@ HELP = {
     "classify": (["ttt classify QUESTION [TEXT]"],
                  "Ask a decision model (d3) about TEXT. With no --option or --level the "
                  "answer is yes or no. The first line is the answer; the rest are "
-                 "probabilities. Loads d3-lite if no d3 model is loaded, and keeps it, "
-                 "unless the NPU was full: then it unloads d3-lite and loads back "
-                 "what the device evicted. " + STDIN, [
+                 "probabilities. Loads d3-lite if no d3 model is loaded." + STAYS + " "
+                 + STDIN, [
                      ("--option LABEL[=MEANING]", "Pick one. Give two or more."),
                      ("--level TEXT", "Score on a scale. Give 2 to 10, lowest first."),
-                     MODEL, JSON]),
+                     MODEL, JSON, RESTORE]),
     "fits": (["ttt fits NAME"],
              "Would NAME load beside the loaded models? Names what the device would "
              "unload. Changes nothing. Exit code 0: it fits, or is loaded. 1: it does "
@@ -82,12 +87,13 @@ HELP = {
              "Starts and stops nothing.", [JSON]),
     "rerank": (["ttt rerank QUERY CANDIDATE..."],
                "Order the candidates by relevance to QUERY. Uses the device's reranker if "
-               "one is installed, else a prompt to the chat model; stderr says which.", [
+               "one is installed, else a prompt to the chat model; stderr says which."
+               + STAYS, [
                    ("--file FILE", "Read the candidates from FILE, one per line."),
-                   MODEL]),
+                   MODEL, RESTORE]),
     "duckeye": (["ttt duckeye REQUEST"],
                 "The device writes a duckeye command for your request, and ttt runs it "
-                "without a shell. Needs duckeye.", [
+                "without a shell. Needs duckeye." + FAST, [
                     ("--path DIR", "Look in DIR."),
                     ("--dry-run", "Show the command; do not run it."),
                     ("--answer", "Answer from the command's output."),
@@ -101,11 +107,9 @@ HELP = {
            'in the directory it reads. Needs lackpy.', [
                ("--path DIR", "Work in DIR.")]),
     "image": (["ttt image TEXT"],
-              "Make a picture from a description. If the image model does not fit beside "
-              "the loaded models, the device unloads some, and ttt loads them again "
-              "afterwards. Needs the vendor tiiny CLI, which uses the key in its vendor "
+              "Make a picture from a description." + STAYS + " Needs the vendor tiiny CLI, which uses the key in its vendor "
               "config file: TIINY_AUTH_KEY does not reach it.", [
-        ("--keep", "Leave the image model loaded; do not reload what the device unloaded."),
+        RESTORE,
         ("--transparent", "Transparent background. Needs Pillow."),
         ("--px N", "An N by N pixel sprite. Needs Pillow."),
         MODEL, OUT]),
@@ -114,27 +118,25 @@ HELP = {
                           "needs rapidocr_onnxruntime)."),
         MODEL, OUT]),
     "embed": (["ttt embed TEXT..."],
-              "Text to an embedding vector. With several texts, one JSON line each.", [
-                  ("--file FILE", "Embed each line of FILE."), MODEL]),
+              "Text to an embedding vector. With several texts, one JSON line each." + STAYS, [
+                  ("--file FILE", "Embed each line of FILE."), MODEL, RESTORE]),
     "say": (["ttt say TEXT"], "Text to speech on the device. Reads stdin when there is no "
-                              "argument.", [
+                              "argument." + STAYS, [
         ("--voice NAME", "Voice (default F1)."),
         ("--lang CODE", "Language (default auto)."),
-        MODEL, PLAY, OUT]),
+        MODEL, PLAY, OUT, RESTORE]),
     "asr": (["ttt asr AUDIO"],
             "Speech to text, from any audio or video file that ffmpeg can read. AUDIO can "
-            "be - for stdin. If the speech model does not fit beside the loaded models, "
-            "ttt loads back what the device unloaded. Needs ffmpeg.", [
-                ("--timestamps", "Include times."), MODEL, OUT]),
+            "be - for stdin." + STAYS + " Needs ffmpeg.", [
+                ("--timestamps", "Include times."), MODEL, OUT, RESTORE]),
     "listen": (["ttt listen"],
                "Record from the microphone, then turn it to text. Needs a recorder "
                "(parecord, pw-record or arecord) and ffmpeg.", [
                    ("--seconds N", "How long to record (default 8)."), OUT]),
-    "music": (["ttt music TEXT"], "Make music from a description.", [
+    "music": (["ttt music TEXT"], "Make music from a description." + STAYS, [
         ("--seconds N", "Length (default 10)."),
         ("--full", "A track three times as long, with --seconds of preview."),
-        MODEL, PLAY, OUT,
-        ("--keep", "Leave the music model loaded, and do not reload what it displaced.")]),
+        MODEL, PLAY, OUT, RESTORE]),
     "status": (["ttt status"], "Device health. " + VENDOR, [JSON]),
     "top": (["ttt top"], "NPU use and loaded models. " + VENDOR, [JSON]),
     "models": (["ttt models"], "The models loaded now. " + VENDOR, [
@@ -149,6 +151,12 @@ HELP = {
     "unload": (["ttt unload NAME"], "Unload a model. NAME is a model ID, an alias, or the part of an ID "
                "after the / if only one model has it. "
                + VENDOR, [("--all", "Unload every model."), JSON]),
+    "state": (["ttt state", "ttt state save", "ttt state load [FILE]"],
+              "The set of loaded models. Alone, it prints their IDs. save writes them to "
+              "a file for this device; load stops every model that is not in the file and "
+              "loads every model that is. FILE can be - for stdin. Exit code 3: no saved "
+              "file, or a listed model is not installed (nothing is stopped then).", [
+                  ("--out FILE", "With save: write to FILE (- for stdout).")]),
     "unlock": (["ttt unlock"],
                "Unlock the device's storage after a reboot. Until then, requests fail "
                "with HTTP 502.", []),

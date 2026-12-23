@@ -59,19 +59,20 @@ ttt do     "<intent>"   [--path DIR]             read-only file task via lackpy
 ttt code   "<prompt>"   [--smart]                write code
 ttt review <file>       [--smart]                first-pass code review
 ttt judge  <rubric> <candidate> [--smart]        grade candidate against rubric
-ttt image  "<prompt>" [--transparent] [--px N] [--out F] [--keep]
+ttt image  "<prompt>" [--transparent] [--px N] [--out F] [-R]
 ttt embed  "<text>" … | --file F                 1024-dim local embeddings
 ttt ocr    <image> [--engine tiiny|rapidocr] [--model ID] [--out F]  image → text
 ttt asr    <audio> [--model ID] [--out F]        speech → text (~6x real time)
 ttt say    "<text>" [--voice F1] [--lang L] [--play] [--out F]   text → speech
 ttt listen [--seconds N] [--out F]               microphone → text
-ttt music  "<description>" [--seconds N] [--full] [--play] [--out F] [--keep]
+ttt music  "<description>" [--seconds N] [--full] [--play] [--out F] [-R]
 ttt rerank "<query>" <candidate> … | --file F    order candidates by relevance
 ttt prompt ["<text>"] [--template FILE]          ask the device; text in, text out
 ttt dialog ["<text>"] [--template FILE]          the same, in a zenity window
 ttt duckeye "<request>" [--path DIR] [--dry-run] [--answer]
 ttt load   <alias|ID>                            load a model (aliases below)
 ttt unload <alias|ID> | --all                    free NPU again
+ttt state  [save [--out F] | load [F]]           print, save or load the loaded set
 ttt models [--all | --aliases]                   loaded, installed, or role names
 ttt top                                          NPU budget + resident models
 ttt status                                       device health
@@ -118,10 +119,10 @@ directory can deny a read, but cannot allow one.
 
 **`image` and your chat model.** A large image model does not fit beside a large
 chat model, so the device unloads models to load it. `ttt image` says so first,
-and after the picture is written it names every model the device unloaded,
-unloads the image model, and loads them again. `--keep` leaves the image model
-loaded. If loading them again fails, the picture is still written, and the error
-says where. The vendor `tiiny` CLI renders the picture with the key in its vendor
+and after the picture is written it names every model the device unloaded. The
+image model stays loaded. With `-R` (`--restore`), `ttt` unloads the image model
+and loads the others again; if that fails, the picture is still written, and the
+error says where. The vendor `tiiny` CLI renders the picture with the key in its vendor
 config file, so `TIINY_AUTH_KEY` does not reach it.
 
 **`say` and `listen`.** Speech synthesis needs a TTS model resident — the
@@ -155,7 +156,15 @@ Everything the model takes goes inside `config`; a top-level `generation_type`
 is rejected as an extra input. `ttt music` uses the unit's main port, and `:8800`
 only if that port answers 404. A long render can outlive the gateway's 60 s cap;
 try a shorter `--seconds` if you get HTTP 504. If the device unloads other models
-to fit the music model, `ttt` loads them again afterwards, unless `--keep`.
+to fit the music model, `ttt` names them and the music model stays loaded; `-R`
+loads them again afterwards.
+
+**Which models stay loaded.** A model that a command loads stays loaded, in every
+command. `-R` (`--restore`) on one command, or `TTT_RESTORE=1` for all of them,
+unloads it afterwards and loads again what the device unloaded for it. A chat
+command with no chat model loaded loads one: `fast`, or `coder` for `code` and
+`review`, or `smart` with `--smart`. `ttt state save` writes the set of loaded
+models to a file for the device, and `ttt state load` returns to it.
 
 **`rerank` uses the device's `/v1/rerank` when a reranker is installed.**
 Without one it asks the resident chat model to order the candidates: fine for a

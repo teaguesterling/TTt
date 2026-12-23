@@ -163,7 +163,7 @@ def note_key():
     text = " ".join(r[1].split())
     check("it says the vendor config's key is used, not TIINY_AUTH_KEY",
           r[0] == 0 and "TIINY_AUTH_KEY" in text and "vendor config" in text, r)
-    check("it documents --keep", "--keep" in r[1], r)
+    check("it documents --restore", "--restore" in r[1], r)
 
 
 GROUPS = {g.__name__: g for g in (f1_do_read_only, f1_help, f2_rerank, f3_config_example,

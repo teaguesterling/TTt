@@ -100,18 +100,18 @@ Each command has its own page, which also wraps to the terminal width.
 ````text
 $ COLUMNS=40 ttt image --help
 ttt image TEXT
-  Make a picture from a description. If
-  the image model does not fit beside
-  the loaded models, the device unloads
-  some, and ttt loads them again
-  afterwards. Needs the vendor tiiny
+  Make a picture from a description. The
+  model it loads stays loaded. If the
+  device unloads other models to fit it,
+  ttt names them. Needs the vendor tiiny
   CLI, which uses the key in its vendor
   config file: TIINY_AUTH_KEY does not
   reach it.
 
---keep
-  Leave the image model loaded; do not
-  reload what the device unloaded.
+-R, --restore
+  Afterwards, unload this model and load
+  again what the device unloaded for it.
+  TTT_RESTORE=1 does this every time.
 
 --transparent
   Transparent background. Needs Pillow.
@@ -558,7 +558,7 @@ the models can read images and video.
 
 ## Pictures
 
-`image` makes a 512×512 picture. The image model does not fit beside the chat model, so `ttt` says so, swaps them, and swaps back.
+`image` makes a 512×512 picture. The image model does not fit beside the chat model, so the device unloads the chat model, and `ttt` says so. This run was captured with the behaviour that `-R` (`--restore`) now selects: after the picture, `ttt` swaps the models back. Without `-R` the image model stays loaded (see [Which models stay loaded](#which-models-stay-loaded)).
 
 ````text
 $ ttt -C mytiiny image "a hand-painted wooden sign that reads TINY BUT MIGHTY, on a workbench" --out sign.png
@@ -576,7 +576,7 @@ loaded Qwen/Qwen3.6-35B-A3B-Turbo again
 
 ![The picture that command made: a painted sign that should read TINY BUT MIGHTY](images/ttt-sign.jpg)
 
-The chat model is loaded again afterwards. `--keep` would leave the image model in place.
+With `-R`, the chat model is loaded again afterwards, as above. Without it, the image model stays in place, and the next chat command loads a chat model.
 
 ````text
 $ ttt -C mytiiny models
@@ -792,9 +792,9 @@ wrote default.wav
 
 *exit 0 · 63 s*
 
-The model fitted beside the chat model, so it stayed loaded; `ttt unload` frees it. When it does not fit, the device unloads other models, and `ttt` loads them again after the render unless you pass `--keep` (not captured here: tested on a fake device only).
+The model fitted beside the chat model, so it stayed loaded; `ttt unload` frees it. When it does not fit, the device unloads other models, and `ttt` names them. The music model stays loaded; pass `-R` to unload it and load the others again after the render (not captured here: tested on a fake device only).
 
-When the NPU is too full for the model that `embed`, `asr`, `say` or `rerank` needs, the device unloads others to make room. `ttt` prints the result, then unloads the new model and loads the others again (tested on a fake device only). That swap takes a while on every call, so free some room with `ttt unload` first if you will run several.
+When the NPU is too full for the model that `embed`, `asr`, `say` or `rerank` needs, the device unloads others to make room. `ttt` prints the result and names what the device unloaded. The new model stays loaded, so a second call loads nothing. Pass `-R` to unload it and load the others again (tested on a fake device only).
 
 ## The device
 
@@ -1015,6 +1015,27 @@ $ ttt -C mytiiny logs -n 8
 ````
 
 *exit 0 · 2.7 s*
+
+### Which models stay loaded
+
+A model that a command loads stays loaded. The second run of the same command loads nothing. This is the rule for `image`, `music`, `embed`, `asr`, `say`, `rerank`, `classify` and `ask --librarian`.
+
+- If the device unloaded other models to fit the new one, `ttt` names them on stderr, with the `ttt load` commands that bring them back.
+- `-R` (`--restore`) on one command puts them back when that command ends. It unloads the new model, then loads the others again. This is slower: two loads on every run.
+- `TTT_RESTORE=1`, in the environment or in the ttt config file, does that on every command.
+- A chat command with no chat model loaded loads one. `ask`, `prompt`, `dialog`, `judge`, `decide` and `duckeye` load `fast`. `code` and `review` load `coder`. With `--smart`, each loads `smart`.
+- `--keep` is still accepted. It does nothing, because it is now the default.
+
+`ttt state` saves the set of loaded models and returns to it later:
+
+````text
+ttt state save
+ttt classify "Is it spam?" "win a prize"
+ttt classify "Is it spam?" "meeting at 3"
+ttt state load
+````
+
+`ttt state` alone prints the loaded model IDs. `ttt state save --out FILE` and `ttt state load FILE` use a file of your choice: one model ID on each line. `state load` stops every model that is not in the file and loads every model that is. If a listed model is not installed, it stops nothing and exits 3. These commands are tested on a fake device only; none is captured from a unit here.
 
 ### Will it fit?
 

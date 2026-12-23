@@ -297,12 +297,17 @@ Options
       the same, by name
   --smart
       use a reasoning model
+  -R, --restore
+      put back the models that
+      the device unloaded
 
 Environment
   TTT_DEVICE
       the device to use (-C wins)
   TIINY_AUTH_KEY
       key, instead of asking tiiny
+  TTT_RESTORE=1
+      -R on every command
   TTT_VIA_WOOLLAMA=1
       code/review/judge via woollama
 
