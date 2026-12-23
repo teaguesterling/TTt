@@ -315,7 +315,68 @@ def review():
     dev.stop()
 
 
-GROUPS = {g.__name__: g for g in (keeps, autoload, state, help_, review)}
+def minors():
+    print("== the smaller findings of the review ==")
+    h = Home()
+    # A state file that is not text.
+    dev = FakeDevice(running=[CHAT]).start()
+    path = os.path.join(h.root, "bin.models")
+    with open(path, "wb") as f:
+        f.write(b"\xff\xfe\x00junk\n")
+    r = h.ttt("state", "load", path, env=h.legacy(dev))
+    check("state load of a file that is not UTF-8 text: exit 3, one line, nothing stopped",
+          r[0] == 3 and "Traceback" not in r[2] and len(r[2].strip().splitlines()) == 1
+          and dev.running == [CHAT], (r, dev.running))
+    dev.stop()
+
+    # --keep wins over TTT_RESTORE=1, for one run.
+    dev = full(D3)
+    r = h.ttt("classify", "Is it?", TEXT, "--keep", env=h.legacy(dev, TTT_RESTORE="1"))
+    check("--keep with TTT_RESTORE=1: the classifier stays loaded",
+          r[0] == 0 and dev.running == [D3], (r, dev.running))
+    dev.stop()
+
+    # TTT_RESTORE takes the usual words, and refuses the rest before it loads anything.
+    for word, back in (("true", True), ("YES", True), ("on", True), ("0", False),
+                       ("false", False), ("no", False), ("off", False), ("", False)):
+        dev = full(D3)
+        r = h.ttt("classify", "Is it?", TEXT, env=h.legacy(dev, TTT_RESTORE=word))
+        check("TTT_RESTORE=%r: %s" % (word, "restores" if back else "keeps"),
+              r[0] == 0 and dev.running == ([CHAT] if back else [D3]), (r, dev.running))
+        dev.stop()
+    dev = full(D3)
+    r = h.ttt("classify", "Is it?", TEXT, env=h.legacy(dev, TTT_RESTORE="maybe"))
+    check("TTT_RESTORE=maybe: an error that names it, and nothing is loaded",
+          r[0] == 1 and "TTT_RESTORE" in r[2] and "Traceback" not in r[2]
+          and dev.running == [CHAT] and not posts(dev, "/start"), (r, dev.running))
+    dev.stop()
+
+    # The device made room, and then the model never came up.
+    dev = FakeDevice(running=[CHAT], installed=[CHAT, D3], npu={CHAT: 95, D3: 10},
+                     pending=10 ** 6).start()
+    r = h.ttt("classify", "Is it?", TEXT, env=h.legacy(dev))
+    check("a model that never loads after the device made room: it does not claim it stays "
+          "loaded, and it gives the command that brings the chat model back",
+          r[0] == 1 and "stays loaded" not in r[2] and "the device unloaded %s" % CHAT in r[2]
+          and "ttt load %s" % CHAT in r[2], (r, dev.running))
+    dev.stop()
+
+    # Help.
+    r = h.ttt("ocr", "--help", env=h.env(COLUMNS="200"))
+    check("`ttt ocr --help` says -R does not apply", r[0] == 0 and "-R does not" in r[1], r)
+    r = h.ttt("ask", "--help", env=h.env(COLUMNS="200"))
+    check("`--smart` help says it loads a reasoning model when no chat model is loaded",
+          r[0] == 0 and "(smart)" in r[1], r)
+    r = h.ttt("rerank", "--help", env=h.env(COLUMNS="200"))
+    check("`ttt rerank --help` says its prompt fallback loads a chat model",
+          r[0] == 0 and "(fast)" in r[1], r)
+    with open(os.path.join(td.REPO, "docs", "manual.md")) as f:
+        page = f.read()
+    check("the manual says --keep overrides TTT_RESTORE=1, not that it does nothing",
+          "It does nothing" not in page and "`--keep`" in page and "one run" in page)
+
+
+GROUPS = {g.__name__: g for g in (keeps, autoload, state, help_, review, minors)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
