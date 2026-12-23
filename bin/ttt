@@ -409,6 +409,15 @@ ERRORS=0; N_ARG=""; POST_ARG=""; SESSION_ARG=""; VOICE_ARG=""; LANG_ARG=""; PLAY
 CHOICES=(); PICK_OTHER=0; PICK=0
 AS_ARG=""; VIA_ARG=""; OPEN=0; LIBRARIAN=0; TOPK_ARG=""; RAW=0; CHARS_ARG=""; CORPUS_ARG=""; CODE=0; PATH_SET=0; JSON=0; ALIASES=0
 while [ $# -gt 0 ]; do
+  # status, top and models hand their words to the vendor CLI. The flags that
+  # came with `ttt options` are not ours there: the word stays, and its value
+  # follows as the next word.
+  case "$cmd:$1" in
+    status:-T|top:-T|models:-T|status:--template*|top:--template*|models:--template*|\
+    status:--choices*|top:--choices*|models:--choices*|\
+    status:--other|top:--other|models:--other|status:--pick|top:--pick|models:--pick)
+      ARGS+=("$1"); shift; continue;;
+  esac
   case "$1" in
     --dialog) DIALOG=1; shift;;
     --json) JSON=1; shift;;
@@ -492,7 +501,7 @@ pick_place() {
   local d="${DISPLAY:-}${WAYLAND_DISPLAY:-}"
   case "$VIA_ARG" in
     "") if [ -n "$d" ] && command -v zenity >/dev/null 2>&1; then PICK_VIA=zenity
-        elif [ -n "$d" ] && "$PY" -c 'import tkinter; tkinter.Tk().destroy()' >/dev/null 2>&1; then PICK_VIA=tk
+        elif [ -n "$d" ] && tk_opens; then PICK_VIA=tk
         elif { : </dev/tty; } 2>/dev/null; then PICK_VIA=terminal
         else echo "ttt $cmd: no display and no terminal to ask on" >&2; exit 2; fi;;
     zenity) command -v zenity >/dev/null 2>&1 || missing "zenity for --via zenity" "install it, or use --via terminal"
@@ -501,7 +510,7 @@ pick_place() {
     tk) "$PY" -c 'import tkinter' 2>/dev/null \
           || missing "tkinter for --via tk" "install the python3-tk package, or use another --via"
         [ -n "$d" ] || missing "a display for --via tk" "there is none here; use --via terminal"
-        "$PY" -c 'import tkinter; tkinter.Tk().destroy()' >/dev/null 2>&1 \
+        tk_opens \
           || missing "a tkinter that can open a window for --via tk" "this display refused it; use another --via"
         PICK_VIA=tk;;
     terminal) { : </dev/tty; } 2>/dev/null || missing "a terminal for --via terminal" "there is none here"

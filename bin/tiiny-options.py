@@ -57,7 +57,7 @@ def find_json(text):
             piece = text[i:j + 1]
         try:
             return json.loads(piece)
-        except ValueError:
+        except (ValueError, RecursionError):    # RecursionError: nested too deep to read
             continue
     raise OptionsError("it is not JSON")
 

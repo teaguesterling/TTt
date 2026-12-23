@@ -341,6 +341,9 @@ def pick_tk(options, title, other):
     for o in options:
         box.insert("end", clean(o["label"]) + ("  —  " + clean(o["detail"]) if o["detail"] else ""))
     box.pack(padx=12, pady=4, fill="both", expand=True)
+    box.selection_set(0)            # the keyboard works at once: arrows move, Enter picks
+    box.activate(0)
+    box.focus_set()
     entry = None
     if other:
         entry = tkinter.Entry(root, width=60)
@@ -383,9 +386,9 @@ def pick(argv):
         print("tiiny-show: no %s to ask on (%s)" % ("terminal" if via == "terminal" else via,
                                                     e.strerror or e), file=sys.stderr)
         return 3
-    except Exception as e:
+    except Exception as e:      # the UI broke: not the exit 1 of a person who cancels
         print("tiiny-show: %s could not show the list (%s)" % (via, e), file=sys.stderr)
-        return 1
+        return 3
     if got is None:
         return 1
     print(json.dumps(got, ensure_ascii=False))
