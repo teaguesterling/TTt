@@ -316,6 +316,7 @@ Image, speech, music
   music TEXT    text to music
 
 Device
+  config        name and pick devices
   status        device health
   top           NPU use
   models        loaded models
@@ -396,6 +397,7 @@ esac
 # These take their own flags, so they leave before ttt's flag parser.
 if [ "$cmd" = tiiny ]; then tlx "$HERE/tiinylib.py" tiiny "$@"; fi
 if [ "$cmd" = decide ]; then exec "$PY" "$HERE/tiiny-decide.py" "$@"; fi
+if [ "$cmd" = config ]; then TTT_CONFIG="$TTT_CONFIG" tlx "$HERE/tiiny-config.py" "$@"; fi
 if [ "$cmd" = state ]; then tlx "$HERE/tiinylib.py" state "$@"; fi
 if [ "$cmd" = classify ]; then
   case " $* " in *" --model-list "*) need_device; tlx "$HERE/tiinylib.py" model-list classify;; esac
@@ -404,7 +406,7 @@ fi
 
 # collect optional flags
 PATH_ARG="$PWD"; SMART=0; TRANSPARENT=0; OUT_ARG=""; PX_ARG=""; FILE_ARG=""; ALL=0; ENGINE_ARG=""; MODEL_ARG=""; STAMPS=0; ARGS=(); LIST_ARG=""
-ERRORS=0; N_ARG=""; POST_ARG=""; SESSION_ARG=""; VOICE_ARG=""; LANG_ARG=""; PLAY=0; SECS_ARG=""; DIALOG=0; TEXT_ARG=""; TEMPLATE_ARG=""; FULL=0; DRYRUN=0; ANSWER=0; ALLOWWHERE=0
+ERRORS=0; N_ARG=""; POST_ARG=""; SESSION_ARG=""; VOICE_ARG=""; LANG_ARG=""; PLAY=0; VOLUME_ARG=""; SECS_ARG=""; DIALOG=0; TEXT_ARG=""; TEMPLATE_ARG=""; FULL=0; DRYRUN=0; ANSWER=0; ALLOWWHERE=0
 AS_ARG=""; VIA_ARG=""; OPEN=0; LIBRARIAN=0; TOPK_ARG=""; RAW=0; CHARS_ARG=""; CORPUS_ARG=""; CODE=0; PATH_SET=0; JSON=0; ALIASES=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -431,6 +433,8 @@ while [ $# -gt 0 ]; do
     --voice) VOICE_ARG="$2"; shift 2;;
     --lang|--language) LANG_ARG="$2"; shift 2;;
     --play) PLAY=1; shift;;
+    --volume) VOLUME_ARG="${2:-none}"; shift; [ $# -eq 0 ] || shift;;
+    --volume=*) VOLUME_ARG="${1#*=}"; VOLUME_ARG="${VOLUME_ARG:-none}"; shift;;
     --seconds|-s) SECS_ARG="$2"; shift 2;;
     --errors) ERRORS=1; shift;;
     -n|--lines) N_ARG="$2"; shift 2;;
@@ -491,6 +495,36 @@ if [ -n "$LIST_ARG" ]; then
   need_device
   tlx "$HERE/tiinylib.py" model-list "$_role"
 fi
+
+# Checked before the device spends a minute on audio that could not be played.
+if [ -n "$VOLUME_ARG" ] && [ "$PLAY" = 0 ]; then
+  echo "ttt $cmd: --volume goes with --play" >&2; exit 2
+fi
+VOLUME="${VOLUME_ARG:-${TTT_VOLUME:-100}}"; VOLUME="${VOLUME%\%}"
+if [ "$PLAY" = 1 ]; then
+  case "$VOLUME" in ""|*[!0-9]*|????*) VOLUME=101;; esac
+  if [ "$((10#$VOLUME))" -gt 100 ]; then
+    if [ -n "$VOLUME_ARG" ]; then echo "ttt $cmd: --volume takes a number from 0 to 100" >&2
+    else echo "ttt $cmd: TTT_VOLUME must be a number from 0 to 100" >&2; fi
+    exit 2
+  fi
+fi
+
+# play WHO FILE TEMPORARY: play it; a temporary file goes once it has been heard.
+# If it can't be played, the audio is kept and its path is printed.
+play() {
+  local rc=0
+  "$PY" "$HERE/tiiny-play.py" "$1" "$2" "$((10#$VOLUME))" || rc=$?
+  if [ "$3" = 1 ]; then
+    case "$rc" in
+      0|130) rm -f "$2";;
+      *) echo "$2";;
+    esac
+  else
+    note "wrote $2"
+  fi
+  [ "$rc" = 0 ] || exit "$rc"
+}
 
 # --smart only means something if a reasoning model is actually loaded on the
 # device. (The device holds several models at once, bounded by NPU RAM, but the
@@ -1161,7 +1195,7 @@ PYEOF
     # Text to speech on the device. The TTS service 503s unless its model is
     # resident, and the model is cheap (0% NPU), so load it on demand rather
     # than making the caller do it.
-    SAY_TEXT="$(payload_text 'ttt say "<text>" | FILE | -   [--voice F1..F5|M1..M5] [--lang L] [--play] [--out FILE]')"
+    SAY_TEXT="$(payload_text 'ttt say "<text>" | FILE | -   [--voice F1..F5|M1..M5] [--lang L] [--play [--volume N]] [--out FILE]')"
     if [ -z "$SAY_TEXT" ]; then echo "ttt say: nothing to speak" >&2; exit 1; fi
     SAY_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_TTS_MODEL:-tts}}")" || exit 1
     SAY_VOICE="${VOICE_ARG:-${TTT_VOICE:-F1}}"
@@ -1198,20 +1232,9 @@ def go():
 
 t.run("say", go)
 PYEOF
-    if [ "$PLAY" = 1 ]; then
-      player=""
-      for p in paplay pw-play aplay ffplay; do command -v "$p" >/dev/null 2>&1 && { player="$p"; break; }; done
-      case "$player" in
-        "")     echo "ttt say: no audio player found (paplay, pw-play, aplay or ffplay)" >&2;;
-        ffplay) ffplay -autoexit -nodisp -loglevel error "$SAY_OUT" ;;
-        *)      "$player" "$SAY_OUT" ;;
-      esac
-    fi
-    if [ "$TMP_SAY" = 1 ]; then
-      # Played: the temporary file has done its job. Else its path is the result.
-      if [ "$PLAY" = 1 ]; then rm -f "$SAY_OUT"; else echo "$SAY_OUT"; fi
-    else
-      note "wrote $SAY_OUT"
+    if [ "$PLAY" = 1 ]; then play say "$SAY_OUT" "$TMP_SAY"
+    elif [ "$TMP_SAY" = 1 ]; then echo "$SAY_OUT"
+    else note "wrote $SAY_OUT"
     fi
     ;;
 
@@ -1226,7 +1249,7 @@ PYEOF
     # So: preview first (fast, gives you something to hear), then --full
     # resumes THAT session to the full length. Everything the model takes goes
     # inside `config`; a top-level key is rejected as an extra input.
-    MUS_TEXT="$(payload_text 'ttt music "<description>" | FILE | -   [--seconds N] [--full] [--play] [--out FILE] [-R]')"
+    MUS_TEXT="$(payload_text 'ttt music "<description>" | FILE | -   [--seconds N] [--full] [--play [--volume N]] [--out FILE] [-R]')"
     if [ -z "$MUS_TEXT" ]; then echo "ttt music: nothing to generate from" >&2; exit 1; fi
     MUS_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_MUSIC_MODEL:-music}}")" || exit 1
     MUS_SECS="${SECS_ARG:-10}"
@@ -1299,19 +1322,9 @@ def go():
 
 t.run("music", go)
 PYEOF
-    if [ "$PLAY" = 1 ]; then
-      player=""
-      for p in paplay pw-play aplay ffplay; do command -v "$p" >/dev/null 2>&1 && { player="$p"; break; }; done
-      case "$player" in
-        "")     echo "ttt music: no audio player found (paplay, pw-play, aplay or ffplay)" >&2;;
-        ffplay) ffplay -autoexit -nodisp -loglevel error "$MUS_OUT" ;;
-        *)      "$player" "$MUS_OUT" ;;
-      esac
-    fi
-    if [ "$TMP_MUS" = 1 ]; then
-      if [ "$PLAY" = 1 ]; then rm -f "$MUS_OUT"; else echo "$MUS_OUT"; fi
-    else
-      note "wrote $MUS_OUT"
+    if [ "$PLAY" = 1 ]; then play music "$MUS_OUT" "$TMP_MUS"
+    elif [ "$TMP_MUS" = 1 ]; then echo "$MUS_OUT"
+    else note "wrote $MUS_OUT"
     fi
     ;;
 
