@@ -173,7 +173,52 @@ def verbose():
     dev.stop()
 
 
-GROUPS = {g.__name__: g for g in (interrupt, quiet, verbose)}
+def doctor():
+    print("== doctor names the account, the unit and the hardware ==")
+    h = Home()
+    dev = FakeDevice(running=[CHAT]).start()
+    h.unit("unit-a", dev)
+    r = h.ttt("-C", "unit-a", "doctor")
+    labels = [ln.split()[0] for ln in r[1].splitlines() if ln.strip()]
+    check("the first lines are user, device, hardware and key, before the name check",
+          labels[:5] == ["user", "device", "hardware", "key", "name"], (labels[:6], r))
+    check("user is the account name from the vendor CLI, without the e-mail address",
+          re.search(r"^user\s+tester$", r[1], re.M) and "example.invalid" not in r[1], r)
+    check("device is the unit, and says -C picked it",
+          re.search(r"^device\s+unit-a \(picked by -C\)$", r[1], re.M), r)
+    check("hardware is the model, its version and the serial number",
+          re.search(r"^hardware\s+Pocket 1.0, serial SN123$", r[1], re.M), r)
+    check("key says where the key came from, and the key is not shown",
+          re.search(r"^key\s+from \S", r[1], re.M) and dev.key not in r[1] + r[2], r)
+    healthy = r[0]
+    r = h.ttt("--device", "unit-a", "doctor")
+    check("--device is named as the way the unit was picked", "(picked by --device)" in r[1], r)
+    r = h.ttt("doctor", env=h.env(TTT_DEVICE="unit-a"))
+    check("TTT_DEVICE is named as the way the unit was picked", "(picked by TTT_DEVICE)" in r[1], r)
+    r = h.ttt("doctor")
+    check("with one unit known, doctor says it is the only one",
+          "(picked by the only one known)" in r[1], r)
+    h.write("tiiny.exit", "1")
+    r = h.ttt("-C", "unit-a", "doctor")
+    check("a vendor CLI that fails: user is unreadable, and the status does not change",
+          re.search(r"^user\s+unreadable", r[1], re.M) and r[0] == healthy, (healthy, r))
+    os.remove(os.path.join(h.root, "tiiny.exit"))
+    dev.stop()
+
+    dev = FakeDevice(running=[CHAT], info=False).start()
+    h.unit("unit-a", dev)
+    r = h.ttt("-C", "unit-a", "doctor")
+    check("a device with no hardware route: unreadable, and the status does not change",
+          re.search(r"^hardware\s+unreadable", r[1], re.M) and r[0] == healthy, (healthy, r))
+    r = h.ttt("doctor", env=h.legacy(dev))
+    check("with only TIINY_HOST and a key, user is unreadable and the unit is the address",
+          re.search(r"^user\s+unreadable", r[1], re.M)
+          and re.search(r"^device\s+%s \(picked by TIINY_HOST\)$" % re.escape(dev.addr), r[1], re.M),
+          r)
+    dev.stop()
+
+
+GROUPS = {g.__name__: g for g in (interrupt, quiet, verbose, doctor)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:

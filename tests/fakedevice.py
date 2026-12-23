@@ -49,8 +49,9 @@ class FakeDevice:
     def __init__(self, key="key-a", running=(), reply="hello from the fake device",
                  locked=False, cut=False, delay=0.0, ipv6=False, gone=False, installed=None,
                  pending=0, npu=None, refuse=(), music=True, logs=False, port=0, mgmt=True,
-                 replies=None, finish="stop", slow=None):
+                 replies=None, finish="stop", slow=None, info=True):
         self.finish = finish
+        self.info = info  # False: no /api/v1/sys/device_info, as on old firmware
         self.slow = slow  # (part of a path, seconds): such a request waits first
         self.mgmt, self.replies = mgmt, dict(replies or {})
         self.music, self.logs, self.port = music, logs, port
@@ -199,6 +200,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return self.send(400, {"error": {"message": '"state" must be provided'}})
             return self.send(200, {"model": body["model"], "answers": {
                 name: self.answer(q) for name, q in body["questions"].items()}})
+        if path == "/api/v1/sys/device_info" and d.info:
+            return self.send(200, {"sn": "SN123", "sku_number": "P1", "device_model_name": "Pocket",
+                                   "device_model_version": "1.0", "ram": "32G"})
         if path == "/api/v1/sys/storage":
             return self.send(200, {"data": {"total_bytes": 800 * 2 ** 30,
                                             "used_bytes": 300 * 2 ** 30,
