@@ -74,6 +74,14 @@ def no_tty(argv, env, stdin="", cwd=None):
     return p.returncode, p.stdout, p.stderr
 
 
+def js(text):
+    """`text` as JSON, or None when it is not JSON."""
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
+
+
 def pick_cmd(*flags):
     return [sys.executable, SHOW, "pick", *flags]
 
@@ -100,7 +108,7 @@ def pick():
     r = no_tty(pick_cmd("--via", "zenity", "--other"), dict(env, ZPICK="0", ZTEXT="Order pizza"), data)
     c = om.calls(zen)
     check("zenity --other: one more row; picked, an entry follows and its text comes back",
-          r[0] == 0 and json.loads(r[1] or "{}") == {"label": "Order pizza", "detail": "", "other": True}
+          r[0] == 0 and js(r[1]) == {"label": "Order pizza", "detail": "", "other": True}
           and len(c) == 2 and "--entry" in c[1]["argv"], (r, c))
     r = no_tty(pick_cmd("--via", "zenity", "--other"), dict(env, ZPICK="0", ZTEXT=""), data)
     check("zenity --other with an empty entry: exit 1", r[0] == 1 and r[1] == "", r)
@@ -111,21 +119,21 @@ def pick():
           all(o["label"] in screen and o["detail"] in screen for o in THREE)
           and "Dinner?" in screen and "1" in screen and "3" in screen, screen)
     check("terminal: `2` picks the second; stdout holds only the JSON object",
-          rc == 0 and json.loads(out or "{}") == dict(THREE[1], index=1), (rc, out, err))
+          rc == 0 and js(out) == dict(THREE[1], index=1), (rc, out, err))
     rc, out, err, screen = with_tty(term, env, "fried rice\n", data)
     check("terminal: a label typed in full (case ignored) picks it",
-          rc == 0 and json.loads(out or "{}").get("index") == 2, (rc, out))
+          rc == 0 and (js(out) or {}).get("index") == 2, (rc, out))
     for name, feed in (("an empty line", "\n"), ("q", "q\n"), ("end of input", "\x04")):
         rc, out, err, screen = with_tty(term, env, feed, data)
         check("terminal: %s cancels: exit 1, nothing on stdout" % name, rc == 1 and out == "", (rc, out, err))
     rc, out, err, screen = with_tty(term, env, "9\npizza\n1\n", data)
     check("terminal: a number or text that is no option asks again", rc == 0
-          and json.loads(out or "{}").get("index") == 0, (rc, out, screen[-200:]))
+          and (js(out) or {}).get("index") == 0, (rc, out, screen[-200:]))
     rc, out, err, screen = with_tty(term, env, "9\n9\n9\n9\n", data)
     check("terminal: three wrong answers end it: exit 1", rc == 1 and out == "", (rc, out))
     rc, out, err, screen = with_tty(term + ["--other"], env, "Order pizza\n", data)
     check("terminal --other: other text comes back marked as other",
-          rc == 0 and json.loads(out or "{}") == {"label": "Order pizza", "detail": "", "other": True},
+          rc == 0 and js(out) == {"label": "Order pizza", "detail": "", "other": True},
           (rc, out))
     r = no_tty(term, env, data)
     check("terminal with no terminal: exit 3, and it says so", r[0] == 3 and "terminal" in r[2], r)
@@ -135,7 +143,7 @@ def pick():
     check("an escape code or control character in an option does not reach the terminal",
           "\x1b" not in screen and "\x07" not in screen and "\t" not in screen and "red" in screen, repr(screen))
     check("…and the object that comes back holds the label as it was given",
-          rc == 0 and json.loads(out or "{}").get("label") == nasty[0]["label"], (rc, out))
+          rc == 0 and (js(out) or {}).get("label") == nasty[0]["label"], (rc, out))
 
     tkpath, tklog = om.fake_tk(h)
     r = no_tty(pick_cmd("--via", "tk"), dict(env, PYTHONPATH=tkpath + os.pathsep + env["PYTHONPATH"]), data)
@@ -150,7 +158,56 @@ def pick():
     check("an unknown --via: exit 2", r[0] == 2, r)
 
 
-GROUPS = {g.__name__: g for g in (pick,)}
+def ttt(h, *argv):
+    return [td.TTT, *argv]
+
+
+def choices():
+    print("== ttt dialog --choices: the pick with no model ==")
+    h = Home()
+    zen = om.stub(h, "zenity", ZENITY)
+    dev, env = om.unit(h)
+    n = len(dev.requests)
+    ask = ("dialog", "--choices", "Tea", "--choices", "Coffee", "Which?")
+    r = no_tty(ttt(h, *ask), dict(env, ZPICK="2"), cwd=h.root)
+    c = om.calls(zen)
+    check("the picked label is the output, and zenity got the question",
+          r[0] == 0 and r[1] == "Coffee\n" and c and any("Which?" in a for a in c[0]["argv"]), (r, c))
+    r = no_tty(ttt(h, "dialog", "--choices=Tea", "--choices=Coffee", "Which?"), dict(env, ZPICK="1"), cwd=h.root)
+    check("--choices=VALUE works too", r[0] == 0 and r[1] == "Tea\n", r)
+    r = no_tty(ttt(h, *ask), dict(env, ZRC="1"), cwd=h.root)
+    check("cancel: exit 1, nothing on stdout", r[0] == 1 and r[1] == "", r)
+    r = no_tty(ttt(h, *ask, "--json"), dict(env, ZPICK="2"), cwd=h.root)
+    check("--json: the picked option as an object", r[0] == 0
+          and js(r[1]) == {"label": "Coffee", "detail": ""}, r)
+    r = no_tty(ttt(h, *ask, "--other"), dict(env, ZPICK="0", ZTEXT="Water"), cwd=h.root)
+    check("--other: a typed answer is the output", r[0] == 0 and r[1] == "Water\n", r)
+    r = no_tty(ttt(h, *ask, "--other", "--json"), dict(env, ZPICK="0", ZTEXT="Water"), cwd=h.root)
+    check("--other --json: the typed answer is marked", r[0] == 0
+          and js(r[1]) == {"label": "Water", "detail": "", "other": True}, r)
+    for name, argv, word in (
+            ("one choice only", ("dialog", "--choices", "Tea", "Which?"), "two"),
+            ("on prompt", ("prompt", "hi", "--choices", "A", "--choices", "B"), "dialog"),
+            ("on say", ("say", "hi", "--choices", "A", "--choices", "B"), "dialog"),
+            ("with --as", (*ask, "--as", "rich"), "--as"),
+            ("with --via browser", (*ask, "--via", "browser"), "browser"),
+            ("--other with no --choices", ("dialog", "hi", "--other"), "--other"),
+            ("--choices with no value", ("dialog", "Which?", "--choices"), "value")):
+        r = no_tty(ttt(h, *argv), env, cwd=h.root)
+        check("%s: exit 2" % name, r[0] == 2 and word in r[2], r)
+    bare_env = {k: v for k, v in env.items() if k != "DISPLAY"}
+    r = no_tty(ttt(h, *ask), bare_env, cwd=h.root)
+    check("no display and no terminal: exit 2, and it says so", r[0] == 2 and "terminal" in r[2], r)
+    r = no_tty(ttt(h, *ask, "--via", "zenity"), bare_env, cwd=h.root)
+    check("--via zenity with no display: exit 3", r[0] == 3 and "display" in r[2], r)
+    rc, out, err, screen = with_tty(ttt(h, *ask), bare_env, "1\n", cwd=h.root)
+    check("no display, a terminal: the list is on the terminal, and stdout holds the label only",
+          rc == 0 and out == "Tea\n" and "Coffee" in screen and "Which?" in screen, (rc, out, err, screen))
+    check("none of this asked the device anything", not dev.requests[n:], dev.requests[n:])
+    dev.stop()
+
+
+GROUPS = {g.__name__: g for g in (pick, choices)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
