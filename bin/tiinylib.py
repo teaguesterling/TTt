@@ -702,6 +702,9 @@ class Device:
                               "not-installed")
 
     def _verb(self, model, verb, timeout):
+        if os.environ.get("TTT_CHANGES_DIR"):
+            import tiinychanges
+            tiinychanges.claim("load" if verb == "start" else "unload", model, self.name, self.addr)
         self.api("/models/%s/%s" % (urllib.parse.quote(model, safe=""), verb), {}, timeout=timeout)
 
     def stop(self, model):
@@ -1241,8 +1244,32 @@ def vendor_flags(passthrough=False, address=True):
     return flags
 
 
+def _claim_vendor(flags, args):
+    """Record who asks the vendor CLI for a model change. The unit comes from what the CLI gets."""
+    import tiinychanges
+    change = tiinychanges.vendor_change(args)
+    if not change:
+        return
+    given = dict(zip(flags, flags[1:]))  # --config PATH, --device-address ADDR
+    words = [w for a in args for w in a.split("=", 1)]
+    own = {k: v for k, v in zip(words, words[1:]) if k in tiinychanges.TAKES_VALUE}
+    given.update(own)
+    path = given.get("--config") or _expand(VENDOR_DEFAULT)
+    try:
+        addr = given.get("--device-address") or _vendor_address(path)
+    except DeviceError:
+        addr = ""
+    # The same name that resolve() gives the device: the selected name, or the file of a selected path.
+    sel = os.environ.get("TTT_SELECT_CONFIG") or os.environ.get("TTT_DEVICE") or ""
+    if "--config" in own or not sel or os.sep in sel or sel.endswith(".json"):
+        sel = os.path.splitext(os.path.basename(os.path.realpath(path)))[0]
+    tiinychanges.claim(change[0], change[1], sel, addr or "")
+
+
 def exec_vendor(flags, args):
     sys.stdout.flush()
+    if os.environ.get("TTT_CHANGES_DIR"):
+        _claim_vendor(flags, args)
     try:
         os.execvp("tiiny", ["tiiny"] + flags + args)
     except FileNotFoundError:
@@ -1389,6 +1416,9 @@ def _cli(argv):
     elif what == "tiiny":
         own = any(a.split("=", 1)[0] == "--device-address" for a in argv[1:])
         exec_vendor(vendor_flags(passthrough=True, address=not own), argv[1:])
+    elif what == "claim":  # for a caller that captures what the vendor CLI prints
+        if os.environ.get("TTT_CHANGES_DIR"):
+            _claim_vendor(vendor_flags(), argv[1:])
     elif what == "manage":
         exec_vendor(vendor_flags(), argv[1:])
     elif what == "key":

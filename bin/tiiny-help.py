@@ -150,6 +150,13 @@ HELP = {
     "usage": (["ttt usage"],
               "Requests and tokens per model over the last 7 days, as the device "
               "counts them.", [JSON]),
+    "changes": (["ttt changes"],
+                "Which models were loaded, dropped, downloaded or deleted, by whom, and why. "
+                "Reads changes.jsonl in the folder that TTT_CHANGES_DIR names; a watcher "
+                "outside ttt writes that file. -C NAME shows one device. A ? after a name "
+                "means: this fits the time, but nobody claimed the change. Exit code 3: "
+                "there is no log.", [
+                    ("-n N", "Show the last N changes, not the last 20."), JSON]),
     "apps": (["ttt apps"],
              "The apps installed on the device, whether each runs, and its port. "
              "Starts and stops nothing.", [JSON]),
@@ -319,7 +326,7 @@ def template_names():
 # --- completion ----------------------------------------------------------------
 # The flags come from HELP, so help and completion cannot disagree.
 
-GLOBAL = ["-C", "--config", "--device", "-R", "--restore", "--keep", "-q", "--quiet",
+GLOBAL = ["-C", "--config", "--device", "-R", "--restore", "--keep", "--why", "-q", "--quiet",
           "-v", "--verbose"]
 PICKS = {"--engine": ["tiiny", "rapidocr"], "--batch-format": ["lines", "jsonl", "yaml"]}
 LISTS = {"--model": "--model-list", "--voice": "--voice-list", "--engine": "--engine-list",
