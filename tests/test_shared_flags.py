@@ -217,6 +217,33 @@ def agentfile():
     check("a 1 MB body: read, and agent-body prints all of it",
           r[0] == 0 and r2[0] == 0 and r2[1].strip() == big.strip(), (r[0], r[2][:200], len(r2[1])))
 
+    # Review of PR 36, F1 and F2: the reader must not read a file wrongly in silence.
+    n = Names()
+    a = n.config("agents/huge.md", "---\nmodel: fast\n---\n" + "word " * 900000)   # 4.5 MB
+    r, r2 = n.agent("huge"), n.run("agent-body", a)
+    check("a file above 4 MiB is refused before it is read: exit 2, the message gives the limit",
+          r[0] == 2 and r2[0] == 2 and not r[1] and not r2[1] and "huge.md" in r[2] and "4 MiB" in r[2], (r[0], r[2][:200], r2[0]))
+    n.config("agents/twice.md", "---\nmodel: m1\nmodel: m2\n---\nbody\n")
+    r = n.agent("twice")
+    check("a key given twice: exit 2, the message names the key",
+          r[0] == 2 and not r[1] and "twice.md" in r[2] and "model" in r[2] and "twice" in r[2].split("twice.md")[-1], r)
+    n.config("agents/hash.md", '---\ndescription: "use # here"  # a note\nmodel: \'a #b\'\n---\nbody\n')
+    r, r2 = n.agent("hash"), n.run("agent-list")
+    check("a # inside quotes is part of the value; a # after the quotes is a comment",
+          r[0] == 0 and r[1][1] == "a #b" and "hash\tuse # here" in r2[1], (r, r2))
+    with open(os.path.join(n.cfg, "ttt/agents/bytes.md"), "wb") as f:
+        f.write(b"---\nmodel: caf\xe9\n---\nbody\n")
+    r = n.agent("bytes")
+    check("a byte that is not UTF-8: exit 2, no changed character goes on as the model",
+          r[0] == 2 and not r[1] and "bytes.md" in r[2] and "UTF-8" in r[2] and "Traceback" not in r[2], r)
+    a = n.config("agents/bom.md", "\ufeff---\nmodel: smart\n---\nbody\n")
+    r, r2 = n.agent("bom"), n.run("agent-body", a)
+    check("a byte order mark before the first --- line is skipped: the frontmatter is read",
+          r[0] == 0 and r[1][1] == "smart" and r2[1].strip() == "body", (r, r2))
+    os.symlink(a, os.path.join(n.cfg, "ttt/agents/link.md"))
+    r = n.agent("link")
+    check("a symbolic link to an agent file is followed (a ruling: dotfiles are links)", r[0] == 0 and r[1][1] == "smart", r)
+
     n = Names()
     n.config("agents/mine.md", "---\ndescription: My own.\n---\nbody\n")
     n.config("agents/code.md", "---\ndescription: Mine, in place of the shipped one.\n---\nbody\n")
@@ -406,6 +433,17 @@ def agent():
               r0[0] == 0 and r[0] == 0 and len(system) == 1 and system[0].startswith("Answer in one word.")
               and (not own or system[0].rstrip().endswith(own[0].rstrip())) and msgs[0]["role"] == "system",
               (r0[0], r[0], r[2][-300:], system[:1], own[:1]))
+
+    u = Unit()
+    files(u)
+    u.ttt("review", "a.py")
+    own = [m["content"] for m in u.chat()[0] if m["role"] == "system"][0]
+    start = own[:40]
+    u.agent("same", "---\ndescription: x\n---\n%s\n" % start)
+    r = u.ttt("review", "a.py", "-A", "same")
+    system = [m["content"] for m in u.chat()[0] if m["role"] == "system"]
+    check("an agent body equal to the start of the command's own prompt is still sent",
+          r[0] == 0 and len(system) == 1 and system[0].count(start) == 2, (r[0], system[0][:120]))
 
     u = Unit(pantry="Use {{input}} now", other="Other {{input}}")
     u.agent("cook", "---\ntemplate: pantry\n---\nYou cook.\n")
