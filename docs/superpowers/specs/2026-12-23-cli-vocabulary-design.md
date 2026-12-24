@@ -91,7 +91,9 @@ Rules:
 
 As today: a file. `{{input}}` in it is replaced by the input; with no
 placeholder the input is added after a blank line. New: the short form `-T`,
-and all chat commands take it.
+and all chat commands take it. (Added 2026-12-23: `say`, `music`, `image`,
+`embed` and `rerank` take it too, as plain text work: `embed` fills it for
+each item, `rerank` for each candidate.)
 
 One lookup rule serves `-T`, `-M` and `-A`. The value is a path when it holds
 a `/` (`-T ./pantry.md` is that file in the current folder). A file in the

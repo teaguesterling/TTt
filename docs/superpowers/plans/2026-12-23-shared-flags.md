@@ -130,16 +130,17 @@ Run a test file with `python3 tests/<file>.py [group …]`. Before a stage's pul
 - [ ] **Step 4: Write `bin/tiiny-names.py`** with `find` and the `find` sub-command. The shipped folder is `os.path.join(HERE, "..", "share", "agents")`. Create an empty `share/agents/` with the test's own `code.md` only in the test `Home` (`h.root` copy), not in the repo yet.
 - [ ] **Step 5: Run the group. Expected: all pass.** Commit.
 
-### Task 2: `-T` by name, on every chat command
+### Task 2: `-T` by name, on every command that takes a text
 
 **Files:**
-- Modify: `bin/ttt` (the `--template|-T` arm, a new `template_text` function, the arms of `ask`, `code`, `review`, `judge`, `options`, `prompt|dialog`), `bin/tiiny-decide.py`, `bin/tiiny-help.py`
+- Modify: `bin/ttt` (the `--template|-T` arm, a new `template_text` function, the arms of `ask`, `code`, `review`, `judge`, `options`, `prompt|dialog`, `say`, `music`, `image`, `embed`, `rerank`), `bin/tiiny-decide.py`, `bin/tiiny-help.py`
 - Test: `tests/test_shared_flags.py` (group `template`)
 
 **Interfaces:**
 - Consumes: `tiiny-names.py find templates VALUE`.
 - Produces (bash): `template_path` sets `TEMPLATE_FILE`. When `TEMPLATE_ARG` holds a `/`, it starts no Python. Else it runs `tiiny-names.py find templates`, and exits 2 with that message on failure.
 - Produces (bash): `fill_template TEXT` prints the text with the template applied (`{{input}}` replaced; with no placeholder, the template, a blank line, the text). It is the code that `prompt|dialog` has today, moved into a function.
+- Outside the chat commands the template is plain text work, with no model in it (Teague, 2026-12-23): `say`, `music` and `image` fill it with their text, once, after many inputs are joined. `embed` fills it for each item. `rerank` fills it for each candidate and leaves the query as it is. A command that takes no text (`status`, `models`, `load` and the like) still refuses `-T` with exit 2.
 
 - [ ] **Step 1: Write the failing tests.** The fake device records the chat request; read the user message from it.
 
@@ -153,7 +154,11 @@ Run a test file with `python3 tests/<file>.py [group …]`. Before a stage's pul
 | `ttt prompt -T nope hello` | exit 2; stderr names the config path; the device got no request |
 | `ttt prompt --template card.md hello` with `card.md` in cwd (worked before plan C) | exit 2; stderr gives `./card.md`; the device got no request |
 | `ttt prompt -T ./no/such.md hello` | exit 1 and `no such template`, as today |
-| `ttt say -T pantry hi`, and the same on `embed`, `rerank`, `music`, `image` | exit 2: `--template (-T) is for the chat commands: ask, prompt, dialog, options, judge, decide, code, review`; no device request (finding F5: the message of plan B names three commands) |
+| `ttt say -T time "12:05"` with a config template `The time is {{input}}.` | the speech request has the text `The time is 12:05.` |
+| `ttt music -T pantry hi`, `ttt image -T pantry hi` | the request has the filled text |
+| `ttt embed -T passage a b` with the template `passage: {{input}}` | the embed request has `passage: a` and `passage: b` |
+| `ttt rerank q -T passage a b` | the candidates are `passage: a` and `passage: b`; the query is `q` |
+| `ttt models -T pantry`, `ttt status -T pantry` | exit 2: `--template (-T) is for a command that takes a text`; no device request (finding F5: the message of plan B names three commands) |
 | time | `ttt prompt -T ./pantry.md hi` starts no `tiiny-names.py` (a stub `PY` wrapper counts the calls) |
 
 - [ ] **Step 2: Run, see them fail, commit the tests alone.**
