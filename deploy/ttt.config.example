@@ -19,6 +19,15 @@
 #device.kitchen.volume = 20
 #device.kitchen.ocr.engine = rapidocr
 #
+# Tools (-M and an MCP file). A tool server gets a short list of environment
+# names. tools.pass adds names or globs to it, and tools.deny takes names off;
+# put a blank between the names. The three numbers are whole and above 0.
+#tools.pass = NOTES_DIR MY_*
+#tools.deny = MY_SECRET
+#tools.max_steps = 12
+#tools.chars = 8000
+#tools.timeout = 120
+#
 # The lines below use the older upper-case names. They work as before; each is
 # the same key as a plain one (TTT_RESTORE is restore, TTT_OCR_ENGINE is ocr.engine).
 
