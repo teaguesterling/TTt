@@ -451,6 +451,37 @@ def review():
     import subprocess
     keys = (("volume", "1"), ("timeout", "1"), ("load.timeout", "1"), ("quiet", "1"), ("verbose", "1"), ("restore", "1"),
             ("voice", "1"), ("say.lang", "1"), ("opener", "1"), ("ocr.model", "1"), ("image.model", "1"), ("embed.model", "1"))
+    import fcntl
+    for words, before, after in ((("config", "set", "volume", "40"), b"quiet = 0\n", b"quiet = 0\nvolume = 40\n"),
+                                 (("config", "unset", "quiet"), b"quiet = 0\n", b""),
+                                 (("config", "default", "kitchen"), b"quiet = 0\n", b"quiet = 0\nTTT_DEVICE=kitchen\n")):
+        u, path = chome(before)
+        full = {k: v for k, v in u.env.items() if v is not None}
+        fd = os.open(os.path.dirname(path), os.O_RDONLY)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        p = subprocess.Popen([td.TTT, *words], env=full, cwd=u.cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        try:
+            p.wait(timeout=2)
+            waited = False
+        except subprocess.TimeoutExpired:
+            waited = True
+        held = raw(path)
+        os.close(fd)
+        code = p.wait(timeout=20)
+        check("while another program holds the lock, ttt %s waits and writes nothing; then it writes" % " ".join(words[:2]),
+              waited and held == before and code == 0 and raw(path) == after, (waited, held, code, raw(path)))
+    u = sf.Unit()
+    USED.append(u)
+    folder = os.path.join(u.h.root, ".config/ttt")
+    for words in (("config", "unset", "volume"), ("config", "default", "--none")):
+        r = crun(u, *words)
+        check("ttt %s with no config folder: exit 0, and no folder is made" % " ".join(words), r[0] == 0 and not os.path.exists(folder), (r, os.path.exists(folder)))
+    if os.geteuid() != 0:
+        u, path = chome(b"quiet = 0\n")
+        os.chmod(os.path.dirname(path), 0o300)
+        r = crun(u, "config", "set", "volume", "40")
+        os.chmod(os.path.dirname(path), 0o700)
+        check("a config folder that can be written but not read (0300): config set still works", r[0] == 0 and raw(path) == b"quiet = 0\nvolume = 40\n", (r, raw(path)))
     for start in (b"# mine\n", None):
         u, path = chome(start)
         full = {k: v for k, v in u.env.items() if v is not None}
