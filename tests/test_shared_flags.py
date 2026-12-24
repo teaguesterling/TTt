@@ -692,8 +692,12 @@ def inputs():
     check("image with two inputs and --out -: exit 2", r[0] == 2 and "--out -" in r[2], r)
     u = Unit(pantry="A wet street at night. {{input}}")
     put(os.path.join(u.cwd, "subjects.txt"), "a fox\na hen\n")
+    # The stub tiiny keeps only its last call: this one keeps them all.
+    stub, every = os.path.join(u.h.bin, "tiiny"), os.path.join(u.h.root, "tiiny.every")
+    os.rename(stub, stub + ".one")
+    td.script(stub, '#!/bin/sh\nprintf "%%s\\n" "$@" >> %s\nexec %s "$@"\n' % (every, stub + ".one"))
     r = u.ttt("image", "-T", "pantry", "--batch", "subjects.txt", "--out", "s.png")
-    argv = open(u.h.tiiny_log).read() if os.path.exists(u.h.tiiny_log) else ""
+    argv = open(every).read() if os.path.exists(every) else ""
     check("image -T NAME --batch: one picture for each line, each with the template filled",
           r[0] == 0 and "A wet street at night. a fox" in argv and "A wet street at night. a hen" in argv
           and sorted(f for f in os.listdir(u.cwd) if f.startswith("s-")) == ["s-1.png", "s-2.png"], (r, argv[-300:]))
@@ -731,7 +735,7 @@ def inputs():
     r = u.ttt("ask", "--batch", "-", "--batch-format", "yaml", stdin=as_yaml)
     check("the --yaml output as a yaml batch: two items, and the second holds its --- line whole",
           r[0] == 0 and asks(u) == ["A", DASH], (r, asks(u)))
-    for name, text in (("a first line that starts with four spaces", "    indented\nnext"),
+    for name, text in (("a second line that starts with four spaces", "top\n    indented"),
                        ("a line that ends in a space", "ends in a space \nnext"),
                        ("a blank line inside", "top\n\nbottom"),
                        ("a tab and a colon", "key: value\n\tindented"),
@@ -742,6 +746,27 @@ def inputs():
         r2 = u2.ttt("ask", "--batch", "-", "--batch-format", "yaml", stdin=r[1])
         check("--yaml with %s reads back the same" % name,
               r[0] == 0 and r2[0] == 0 and asks(u2) == [text, "B"], (r, r2, asks(u2)))
+    # ask takes the blanks off the ends of an answer, so these go to the helper direct.
+    items = os.path.join(BIN, "tiiny-items.py")
+    for name, text in (("a first line that starts with four spaces", "    indented\nnext"),
+                       ("an empty result", ""),
+                       ("a result that ends with a blank line", "top\n\n")):
+        for form, back in (("yaml", "yaml"), ("json", "jsonl")):
+            d = os.path.join(u.cwd, "rt-%s" % form)
+            shutil.rmtree(d, ignore_errors=True)
+            os.makedirs(d)
+            put(os.path.join(d, "in"), "the input")
+            put(os.path.join(d, "res"), text + "\n")
+            rec = subprocess.run([sys.executable, items, "record", "--format", form, "--n", "1", "--label", "l",
+                                  "--text-file", os.path.join(d, "in"), "--result-file", os.path.join(d, "res")],
+                                 capture_output=True, text=True)
+            put(os.path.join(d, "batch"), rec.stdout)
+            got = subprocess.run([sys.executable, items, "--who", "ask", "--batch", os.path.join(d, "batch"),
+                                  "--batch-format", back, "--dir", d], capture_output=True, text=True)
+            item = open(os.path.join(d, "1.text")).read() if os.path.exists(os.path.join(d, "1.text")) else None
+            want = (got.returncode == 0 and item == text) if text else (got.returncode == 2 and "empty" in got.stderr)
+            check("a %s record with %s reads back the same%s" % (form, name, "" if text else " (an empty input is refused)"),
+                  rec.returncode == 0 and want, (rec.stdout, got.returncode, got.stderr, item))
     u = Unit(reply=["A", "B"])
     put(os.path.join(u.cwd, "b.jsonl"),
         '{"text": "x"}\n{"n": 2, "label": "l", "text": "in", "result": "out"}\n{"n": 3, "label": "l", "text": "in", "error": "refused"}\n')
