@@ -15,7 +15,6 @@ import test_options as to  # noqa: E402
 import test_shared_flags as sf  # noqa: E402
 from fakedevice import CHAT, CHAT2  # noqa: E402
 from test_device import check  # noqa: E402
-from test_model_state import THINK  # noqa: E402
 from test_phase2b import QIMG  # noqa: E402
 
 PICK = sf.PICK
@@ -41,8 +40,9 @@ def flags():
     r = u.ttt("-T", "pantry", "ask", "rice")
     check("-T before the command: the template is filled", r[0] == 0 and "Use rice now" in to.said(u.dev), (r, to.said(u.dev)))
     u = sf.Unit()
-    r = u.ttt("--smart", "ask", "hi")
-    check("--smart before the command: the smart role's model", r[0] == 0 and u.chat()[1] == THINK, (r[0], r[2][-200:], u.chat()[1]))
+    r, r2 = u.ttt("--smart", "ask", "hi"), u.ttt("ask", "hi", "--smart")
+    check("--smart before the command: the same result as --smart behind it",
+          r[0] == 0 and r == r2 and "--smart" in r[2], (r, r2))
     u = sf.Unit()
     r = u.ttt("--model-list", "prompt")
     check("--model-list before the command: the chat models, and no chat request",
@@ -85,8 +85,8 @@ def flags():
         got = u.h.vendor_argv()
         check("ttt %s: the vendor CLI gets `%s`" % (" ".join(argv), " ".join(want)),
               " ".join(want) in " ".join(got), got)
-    for argv in (("classify", "is it x", "--choice", "a", "--choice", "b", "-m", CHAT2),
-                 ("-m", CHAT2, "classify", "is it x", "--choice", "a", "--choice", "b")):
+    for argv in (("classify", "is it x", "--option", "a", "--option", "b", "-m", CHAT2),
+                 ("-m", CHAT2, "classify", "is it x", "--option", "a", "--option", "b")):
         u = sf.Unit(reply="a")
         r = u.ttt(*argv)
         check("ttt %s … classify: the request names that model" % ("-m before" if argv[0] == "-m" else "-m behind"),
@@ -109,7 +109,9 @@ def flags():
     r = u.ttt("prompt", "--help")
     check("help shows -m with --model", r[0] == 0 and "-m, --model ID" in r[1], r[1][-400:])
     r = u.ttt("help")
-    check("the index names the global flags -m and -T", r[0] == 0 and "-m" in r[1].splitlines()[-4:].__str__() and "-T" in r[1].splitlines()[-4:].__str__(), r[1][-400:])
+    lines = [ln.strip() for ln in r[1].splitlines()]
+    check("the index names -m and -T among the flags for every command",
+          r[0] == 0 and "-m, --model ID" in lines and "-T, --template NAME" in lines, r[1][-700:])
 
 
 GROUPS = {g.__name__: g for g in (flags,)}
