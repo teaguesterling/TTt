@@ -446,7 +446,47 @@ def commands():
     check("no case of this group sent a request to the device", not any(x.dev.requests for x in USED), [len(x.dev.requests) for x in USED])
 
 
-GROUPS = {g.__name__: g for g in (flags, reader, model, commands)}
+def review():
+    print("== review of pull request 38: parallel writes, one rule for spaces ==")
+    import subprocess
+    keys = (("volume", "1"), ("timeout", "1"), ("load.timeout", "1"), ("quiet", "1"), ("verbose", "1"), ("restore", "1"),
+            ("voice", "1"), ("say.lang", "1"), ("opener", "1"), ("ocr.model", "1"), ("image.model", "1"), ("embed.model", "1"))
+    for start in (b"# mine\n", None):
+        u, path = chome(start)
+        full = {k: v for k, v in u.env.items() if v is not None}
+        procs = [subprocess.Popen([td.TTT, "config", "set", k, v], env=full, cwd=u.cwd, stdin=subprocess.DEVNULL,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) for k, v in keys]
+        codes = [(p.wait(), p.stderr.read()) for p in procs]
+        got = (raw(path) or b"").decode().splitlines()
+        check("twelve config set at one time, on twelve keys%s: each line is in the file" % ("" if start else ", with no file at the start"),
+              all(c == 0 for c, _e in codes) and sorted(ln for ln in got if not ln.startswith("#")) == sorted("%s = %s" % kv for kv in keys)
+              and len(got) == len(keys) + (1 if start else 0), (len(got), got, [e for c, e in codes if c]))
+    for label, lead in (("U+00A0", "\u00a0"), ("U+2028", "\u2028"), ("U+0085", "\u0085")):
+        odd = (lead + "volume=9\nquiet = 0\n").encode()
+        r, got, _ = child(odd, binary=True)
+        check("%s before a key: ttt does not read the line as volume" % label, got.get("TTT_VOLUME") is None and "line 1" in r[2], (r[2][:200], got.get("TTT_VOLUME")))
+        u, path = chome(odd)
+        r = crun(u, "config", "set", "volume", "40")
+        check("%s before a key: config set volume leaves that line and adds its own" % label, r[0] == 0 and raw(path) == odd + b"volume = 40\n", (r, raw(path)))
+        u, path = chome(odd)
+        r = crun(u, "config", "unset", "volume")
+        check("%s before a key: config unset volume finds no volume line" % label, r[0] == 0 and raw(path) == odd and "not set" in r[2], (r, raw(path)))
+        u, path = chome(("voice = M1" + lead + "\n").encode())
+        r = crun(u, "config", "get", "voice")
+        r2, got, _ = child(("voice = M1" + lead + "\n").encode(), binary=True)
+        check("%s at the end of a value: config get prints what ttt uses" % label, r[0] == 0 and r[1] == got.get("TTT_VOICE", "?") + "\n", (r, got.get("TTT_VOICE")))
+
+
+    u, path = chome()
+    r = crun(u, "config", "set", "volume", "40")
+    check("config set makes a new file that only its owner can read (0600)", r[0] == 0 and os.stat(path).st_mode & 0o777 == 0o600, oct(os.stat(path).st_mode))
+    u, path = chome(b"quiet = 0\n")
+    os.chmod(path, 0o644)
+    r = crun(u, "config", "set", "volume", "40")
+    check("config set keeps the mode of a file that exists", r[0] == 0 and os.stat(path).st_mode & 0o777 == 0o644, oct(os.stat(path).st_mode))
+
+
+GROUPS = {g.__name__: g for g in (flags, reader, model, commands, review)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
