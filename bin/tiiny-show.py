@@ -5,6 +5,8 @@
     tiiny-show.py html [--plain]        text on stdin -> the path of one HTML page
     tiiny-show.py tk-text --title T [--rich]   text on stdin -> a window
     tiiny-show.py tk-entry --label L    a one-line entry window -> the text on stdout
+    tiiny-show.py pick --via zenity|terminal|tk [--title T] [--other]
+                                        options as a JSON list on stdin -> the picked one as JSON
     tiiny-show.py open OPENER FILE      start the desktop's opener on FILE; do not wait
     tiiny-show.py image --via NAME [--open OPENER] FILE     draw or open a picture
 
@@ -12,9 +14,11 @@ Nothing here talks to the device. Every engine is optional and found at run time
 duckeye first, then a Python module, then the text as it was written. A person
 always gets the answer; a missing or failing engine costs the layout only.
 """
+import argparse
 import html
 import html.parser
 import io
+import json
 import os
 import re
 import shutil
@@ -253,6 +257,159 @@ def tk_entry(title, label):
     return got[0] if got else None
 
 
+CONTROL = re.compile(r"\x1b\][^\x07\x1b]*(\x07|\x1b\\)?|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b.?|[\x00-\x1f\x7f-\x9f]")
+BIDI = re.compile("[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")    # marks that turn the text direction
+OTHER = "Something else…"
+
+
+def clean(text):
+    """`text` on one line, with no escape sequence and no control character."""
+    return " ".join(CONTROL.sub(" ", BIDI.sub("", text)).split())
+
+
+def read_options(raw):
+    """The list of {"label", "detail"} that `pick` was given; ValueError when it is not one."""
+    items = json.loads(raw)
+    if not isinstance(items, list) or not items:
+        raise ValueError("no options")
+    out = []
+    for item in items:
+        if not isinstance(item, dict) or not str(item.get("label") or "").strip():
+            raise ValueError("an option with no label")
+        out.append({"label": str(item["label"]), "detail": str(item.get("detail") or "")})
+    return out
+
+
+def typed(text):
+    return {"label": text, "detail": "", "other": True}
+
+
+def pick_zenity(options, title, other):
+    """A zenity list. Row numbers are a hidden column, so two equal labels stay apart."""
+    rows = []
+    for i, o in enumerate(options, 1):
+        rows += [str(i), clean(o["label"]), clean(o["detail"])]
+    if other:
+        rows += ["0", OTHER, ""]
+    # zenity 4.0.1 (measured) shifts every cell when one starts with -, also after
+    # `--`. A word joiner before it is not shown, and the answer is a row number.
+    rows = ["\u2060" + c if c.startswith("-") else c for c in rows]
+    # zenity reads the text of a list as Pango markup (4.0.1, measured), so it is escaped.
+    p = subprocess.run(["zenity", "--list", "--title=ttt", "--text=" + html.escape(clean(title), quote=False),
+                        "--width=640",
+                        "--height=360", "--column=#", "--column=Option", "--column=", "--hide-column=1",
+                        "--print-column=1", "--hide-header", "--"] + rows,
+                       capture_output=True, text=True)
+    got = p.stdout.strip().split("|")[0]
+    if p.returncode or not got:
+        return None
+    if not (got.isascii() and got.isdigit()) or int(got) > len(options) or (got == "0" and not other):
+        raise RuntimeError("zenity answered %r, which is not a row" % got[:40])
+    if got == "0":
+        e = subprocess.run(["zenity", "--entry", "--title=ttt", "--width=420", "--text=" + clean(title)],
+                           capture_output=True, text=True)
+        text = e.stdout.strip()
+        return typed(text) if not e.returncode and text else None
+    return dict(options[int(got) - 1], index=int(got) - 1)
+
+
+def pick_terminal(options, title, other):
+    """A numbered prompt on /dev/tty, so stdout and stdin stay free for a pipe. OSError: no terminal."""
+    with open("/dev/tty") as keys, open("/dev/tty", "w") as tty:
+        tty.write("%s\n" % clean(title))
+        for i, o in enumerate(options, 1):
+            tty.write("  %d  %s%s\n" % (i, clean(o["label"]),
+                                         "  —  " + clean(o["detail"]) if o["detail"] else ""))
+        ask = "Number%s (Enter to cancel): " % (
+            ", or type your own (digits only are a row number)" if other else "")
+        for _ in range(3):
+            tty.write(ask)
+            tty.flush()
+            line = keys.readline()
+            answer = line.strip()
+            if not line or not answer or answer.lower() == "q":
+                return None
+            if (answer.isascii() and answer.isdigit()) and 1 <= int(answer) <= len(options):
+                return dict(options[int(answer) - 1], index=int(answer) - 1)
+            for i, o in enumerate(options):
+                if clean(o["label"]).lower() == answer.lower():
+                    return dict(o, index=i)
+            if other and not (answer.isascii() and answer.isdigit()):
+                return typed(answer)
+            tty.write("That is not one of them.\n")
+    return None
+
+
+def pick_tk(options, title, other):
+    """A tkinter list: double-click or Enter picks, Escape cancels."""
+    import tkinter
+    root = tkinter.Tk()
+    root.title("ttt")
+    got = []
+    tkinter.Label(root, text=clean(title)).pack(padx=12, pady=(12, 4))
+    box = tkinter.Listbox(root, width=80, height=min(12, len(options) + 1))
+    for o in options:
+        box.insert("end", clean(o["label"]) + ("  —  " + clean(o["detail"]) if o["detail"] else ""))
+    box.pack(padx=12, pady=4, fill="both", expand=True)
+    box.selection_set(0)            # the keyboard works at once: arrows move, Enter picks
+    box.activate(0)
+    box.focus_set()
+    entry = None
+    if other:
+        entry = tkinter.Entry(root, width=60)
+        entry.pack(padx=12, pady=(0, 12))
+
+    def done(event=None):
+        text = entry.get().strip() if entry is not None else ""
+        chosen = box.curselection()
+        if text:
+            got.append(typed(text))
+        elif chosen:
+            got.append(dict(options[chosen[0]], index=chosen[0]))
+        root.destroy()
+
+    box.bind("<Double-Button-1>", done)
+    root.bind("<Return>", done)
+    root.bind("<Escape>", lambda e: root.destroy())
+    root.mainloop()
+    return got[0] if got else None
+
+
+def pick(argv):
+    """The `pick` command: options as JSON on stdin, the picked one as JSON on stdout."""
+    ap = argparse.ArgumentParser(prog="tiiny-show pick")
+    ap.add_argument("--via", default="terminal")
+    ap.add_argument("--title", default="Pick one")      # --title=TEXT, when TEXT may start with -
+    ap.add_argument("--other", action="store_true")
+    a = ap.parse_args(argv)
+    via = a.via
+    ways = {"zenity": pick_zenity, "terminal": pick_terminal, "tk": pick_tk}
+    if via not in ways:
+        print("tiiny-show: pick --via takes zenity, terminal or tk, not '%s'" % via, file=sys.stderr)
+        return 2
+    try:
+        options = read_options(sys.stdin.read())
+    except ValueError as e:
+        print("tiiny-show: pick needs a JSON list of options with a label (%s)" % e, file=sys.stderr)
+        return 2
+    try:
+        got = ways[via](options, a.title or "Pick one", a.other)
+    except ImportError:
+        print("tiiny-show: no tkinter in this Python; install the python3-tk package", file=sys.stderr)
+        return 3
+    except OSError as e:
+        print("tiiny-show: no %s to ask on (%s)" % ("terminal" if via == "terminal" else via,
+                                                    e.strerror or e), file=sys.stderr)
+        return 3
+    except Exception as e:      # the UI broke: not the exit 1 of a person who cancels
+        print("tiiny-show: %s could not show the list (%s)" % (via, e), file=sys.stderr)
+        return 3
+    if got is None:
+        return 1
+    print(json.dumps(got, ensure_ascii=False))
+    return 0
+
+
 def viewer(via):
     """The command that draws a picture for `via`, without the file; [] for none."""
     if via == "chafa":
@@ -305,6 +462,8 @@ def main(argv):
     if what == "open":                       # open OPENER FILE
         start(argv[1], argv[2])
         return 0
+    if what == "pick":
+        return pick(argv[1:])
     if what == "image":
         show_image(argv[-1], option(argv, "--via", "file"), option(argv, "--open"))
         return 0

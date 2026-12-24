@@ -184,8 +184,22 @@ An answer stops at 1200 tokens, and stderr says so when that happens. While the 
 
 `prompt` is the pipe-friendly form. `--template` puts your input where the file says `{{input}}`; here `tldr.md` asks for two bullets.
 
+`-T` (or `--template`) takes a name or a file, on every command that takes a text:
+
+- A name, such as `-T pantry`, is `templates/pantry.md` in the ttt config directory (`$XDG_CONFIG_HOME/ttt/`, or `.config/ttt/` in your home).
+- A value with a `/` is a file. `-T ./card.md` is `card.md` in the current folder.
+- A file in the current folder is never found by its bare name. `-T card.md` is an error, and the message gives `./card.md`.
+
+On `say`, `music` and `image` the template is plain text work: no model reads it. A template `A rain-wet street at night. In the scene: {{input}}` gives each picture the same scene. `embed` fills the template for each item, and `rerank` for each candidate, not the query.
+
+```
+$ ttt say -T time "12:05"                 # the template time.md: The time is {{input}}.
+$ ttt image -T noir "a fox with a suitcase"
+$ ttt embed -T passage "first text" "second text"
+```
+
 ````text
-$ ttt -C mytiiny prompt --template tldr.md --file embedder-watchdog.md
+$ ttt -C mytiiny prompt --template ./tldr.md --file embedder-watchdog.md
 *   This dependency-free watchdog automatically detects and resolves a specific "wedged" state in Tiiny NPU model servers by stopping all models to release the NPU before restarting the target, distinguishing true wedges from network path failures via API checks.
 * It operates safely with dry-run capabilities and comprehensive safeguards (such as thrashing guards and cooldowns), demonstrating 100% recovery success on a multi-day workload while requiring zero human intervention.
 ````
@@ -195,7 +209,7 @@ $ ttt -C mytiiny prompt --template tldr.md --file embedder-watchdog.md
 The same with a pipe. `explain.md` asks for a two-sentence explanation of its input.
 
 ````text
-$ ttt -C mytiiny unlock --help | ttt -C mytiiny prompt --template explain.md
+$ ttt -C mytiiny unlock --help | ttt -C mytiiny prompt --template ./explain.md
 You need to run this command after rebooting because your device's storage remains locked and will reject any requests with an HTTP 502 error until it is unlocked. Additionally, you can use the `-C` flag to specify which device you are targeting, and be aware that a "0" exit code indicates success while other numbers indicate various errors or failures.
 ````
 
@@ -1138,6 +1152,75 @@ $ ttt dialog --as rich "summarise this" < notes.md      # a zenity window, laid 
 $ ttt dialog --via browser --as rich "explain rsync --link-dest, with a table"
 ```
 
+### Options: let the model lay out the choices
+
+`ttt options` turns a question into a short list of choices. Each has a label, and one line that says what it costs or gives.
+
+A run on a real unit, 2026-12-23. The file `pantry.md` says "I have lentils, rice, and one chicken that expires tomorrow."
+
+```text
+$ ttt options "what should we make for dinner" -T ./pantry.md
+1  Chicken & Rice Bowl   Uses chicken and rice for a classic comfort meal.
+2  Hearty Lentil Stew    Combines lentils and chopped chicken in a savory broth.
+3  Stuffed Bell Peppers  Fills peppers with rice, lentils, and diced chicken.
+4  Chicken Fried Rice    Stirs diced chicken into leftover or instant rice.
+```
+
+- The model gives 2 to 5 choices. `-n N` asks for exactly N, from 2 to 9.
+- `-T FILE` gives the model text to read with the question. The question goes where the file says `{{input}}`, or after it.
+- On a terminal the list is in columns. A pipe gets one line for each choice: number, label and line, with tabs between them. `--json` prints a list of objects with `label` and `detail`.
+- ttt asks the model for JSON and checks the answer. It asks once more after a bad answer. A second bad answer is an error that shows what came back.
+
+`--pick` shows the choices and asks for one. The output is the label that you pick, and nothing else, so the pick works in the middle of a pipe:
+
+```text
+$ ttt options "what should we make for dinner" --pick | ttt prompt --template ./recipe.md
+```
+
+- With no `--via`, the pick takes the first that works: a zenity list, a tkinter list, a numbered prompt on the terminal. The prompt reads and writes the terminal itself, not stdin or stdout.
+- `--other` also takes an answer that you type.
+- `--pick --json` prints the picked object. A typed answer is `{"label": TEXT, "detail": "", "other": true}`.
+- Cancel is exit 1. With no display and no terminal, `--pick` is exit 2, before the model is asked.
+- `--via browser` does not work here: a page cannot return a choice.
+
+`ttt dialog --choices` is the same pick with no model, for a script that has its own list:
+
+```text
+$ ttt dialog --choices Tea --choices Coffee "Which one?"
+Coffee
+```
+
+### Agents: a system prompt in a file
+
+An agent is one markdown file. Its text is the system prompt. Its first lines, between two `---` lines, can name a model and a template:
+
+```
+---
+description: One-word answers.
+model: fast
+---
+Answer in one word.
+```
+
+`-A` (or `--agent`) uses it on the eight chat commands: `ask`, `prompt`, `dialog`, `options`, `judge`, `decide`, `code` and `review`. The transcript below is from the test device of the test suite, not from a real unit.
+
+```
+$ ttt ask --agent-list
+terse	One-word answers.
+$ ttt ask -A terse "what colour is the sky"
+Blue.
+```
+
+- A name, such as `-A terse`, is `agents/terse.md` in the ttt config directory. A value with a `/` is a file, as for `-T`.
+- The agent's text goes first in the system message. A command with a prompt of its own (`review`, `judge`, `decide`, `options`) keeps that prompt after it.
+- The model order is `--model`, then the agent's `model:`, then `--smart`, then the command's usual model. `--model-list` prints the installed chat models, first the one that the command would use.
+- `-T` on the command line wins over the agent's `template:`.
+- A key that ttt does not read (such as `tools:` in a Claude Code agent file) gives a warning, and the file still works.
+- An agent that names tools (`mcp:` or `builtin:`) is refused for now: tools for agents come in a later version.
+- With `TTT_VIA_WOOLLAMA=1`, the router picks the model. So `-A`, `--model` and `--model-list` are refused on `code`, `review`, `judge` and `decide`.
+
+`ttt do` still works, and it will move to a plugin. `ttt help` no longer lists it.
+
 ### Image: see the picture
 
 `ttt image` writes a PNG and prints its path. Three flags let you see it.
@@ -1179,6 +1262,84 @@ rapidocr
 - `--model-list` prints the models for that command that are installed on the unit, best first. In a terminal, each line also says "loaded" or "installed". Any other installed model id is accepted too.
 - `--voice-list` prints the voices of `Supertone/supertonic-3`, the default speech model. Another speech model has its own voices; the device refuses a voice that the loaded model does not have.
 - On a command without that choice, a list flag is an error (exit 2).
+- `--model` also works on `ask`, `prompt`, `dialog` and `options`. There it names the chat model that answers. If that model is installed and not loaded, ttt loads it and says so; the device unloads other models when there is no room. `-R` does not load them again after one of these four commands: ttt prints the `ttt load` line for each model that went. These four commands have no `--model-list`: `ttt models` prints the ids.
+
+### Settings: the config file
+
+`ttt` reads one file of settings at each start: `config` in the ttt config directory (`$XDG_CONFIG_HOME/ttt`, or `.config/ttt` in your home). `TTT_CONFIG` names another file. A line is `KEY = VALUE`. No part of a line is ever run as a command.
+
+```text
+$ ttt config set volume 40
+volume = 40  (…/ttt/config)
+$ ttt config set model fast
+model = fast  (…/ttt/config)
+$ ttt -C kitchen config set volume 20
+device.kitchen.volume = 20  (…/ttt/config)
+$ ttt config list
+model         fast                     file (line 2)
+volume        40                       file (line 1)
+$ ttt -C kitchen config list
+model         fast                     file (line 2)
+volume        20                       device kitchen (line 3)
+$ ttt config get volume
+40
+```
+
+This transcript is from a test home with one named device and no real device behind it.
+
+- `ttt config keys` prints every setting. `ttt config list` prints the settings that are set, each with its source: `environment`, `file (line N)` or `device NAME (line N)`.
+- `ttt config get KEY` prints one value. With no value it prints nothing, and the exit code is 1.
+- `ttt config set KEY VALUE` and `ttt config unset KEY` change the file. Every other line keeps its bytes. With `-C NAME` or `--device NAME` on the command line, they change the setting of that device only.
+- You can also edit the file by hand. `#` starts a comment line. Quotes around a value are removed.
+
+**The order of values.** A flag wins over the environment. The environment wins over a key for the device in use (`device.NAME.KEY`). That key wins over the general key. The general key wins over the built-in default. The device in use is the one that `-C NAME`, `--device NAME`, `TTT_DEVICE` or the `device` setting names. With `-C FILE`, no device key applies.
+
+**The model setting.** `model` names the chat model for `ask`, `prompt`, `dialog`, `options`, `code`, `review`, `judge` and `decide`. `--model`, the `model:` line of an agent and `--smart` each win over it. It has no effect on other commands, and none with `TTT_VIA_WOOLLAMA=1`.
+
+| Key | Environment name | What it sets |
+|---|---|---|
+| `device` | `TTT_DEVICE` | The device to use when no -C or --device is given. Not for one device. |
+| `model` | `TTT_DEFAULT_MODEL` | The chat model for the chat commands: an id, an alias or a role. Default: the loaded model, else the command's role. |
+| `quiet` | `TTT_QUIET` | 1 hides progress lines, as -q does. Default 0. |
+| `verbose` | `TTT_VERBOSE` | 1 shows each request, as -v does. Default 0. |
+| `restore` | `TTT_RESTORE` | 1 puts back the models that the device unloaded, as -R does. Default 0. |
+| `volume` | `TTT_VOLUME` | The volume for --play, 0 to 100. Default 100. |
+| `voice` | `TTT_VOICE` | The voice for ttt say. Default: the model's own. |
+| `say.lang` | `TTT_SAY_LANG` | The language for ttt say. |
+| `opener` | `TTT_OPENER` | The program that opens a picture or a page. |
+| `timeout` | `TTT_TIMEOUT` | Seconds to wait for an answer. |
+| `load.timeout` | `TTT_LOAD_TIMEOUT` | Seconds to wait for a model to load. |
+| `ocr.engine` | `TTT_OCR_ENGINE` | tiiny (a vision model on the device) or rapidocr (this computer). Default tiiny. |
+| `ocr.model` | `TTT_OCR_MODEL` | The vision model for ttt ocr. |
+| `image.model` | `TTT_IMAGE_MODEL` | The model for ttt image. |
+| `embed.model` | `TTT_EMBED_MODEL` | The model for ttt embed. |
+| `tts.model` | `TTT_TTS_MODEL` | The model for ttt say. |
+| `asr.model` | `TTT_ASR_MODEL` | The model for ttt asr and ttt listen. |
+| `rerank.model` | `TTT_RERANK_MODEL` | The model for ttt rerank. |
+| `music.model` | `TTT_MUSIC_MODEL` | The model for ttt music. |
+| `changes.dir` | `TTT_CHANGES_DIR` | The folder for the log of model changes. Default: no log. |
+
+**Older lines.** A line with an environment name in upper case, such as `TTT_VOLUME=40`, is exported as it stands, as before. `TTT_VOLUME` and `volume` are one key.
+
+**What the file can do.** The file is trusted like a shell start file: a person who can write it can change what `ttt` and its child programs do. A line with an upper-case environment name is exported to them. `ttt` does not read these names from the file, and gives a warning: `PATH`, `BASH_ENV`, `ENV`, `IFS`, `PYTHONPATH`, `PYTHONSTARTUP` and each name that starts with `LD_`. That list is not complete. Keep the file writable only by you. `ttt config set` makes a new file readable only by you (mode 0600), and keeps the mode of a file that exists. Two `ttt config set` at one time do not lose a line: each waits for the other. The one exception is a config folder that you can write but not read (mode 0300); there `ttt` takes no lock, and one of two writes at one time can be lost. Around a key and a value, `ttt` removes these characters only: space, tab, vertical tab, form feed and carriage return. Another kind of space stays a part of the name or the value. Before this version, in a UTF-8 locale, `ttt` also removed some Unicode spaces, such as U+2028 and U+3000. A line that starts with one of those now gives the warning `NAME is not a setting` or `the name before = is not a setting name`, with its line number, and a value keeps the character. `ttt config list` shows the values in use.
+
+Three kinds of line have no effect, and each gives a warning with the line number:
+
+- a name from the list above;
+- a name that is no setting and is not all in upper case, such as `volme = 40` or `http_proxy=x` (to set a lower-case name such as `http_proxy`, use your shell: `export http_proxy=http://proxy:3128`);
+- a line with no `=`, or with a name that has other characters, such as `x[0]=1`.
+
+A key on two lines: the later line wins, with a warning that names both lines. Before this version, the first line won.
+
+A device name with a dot whose last part starts a setting, such as `kitchen.image`, cannot have device keys. `ttt` says so.
+
+### Flags before the command
+
+`-m` is the short form of `--model`. `-m`, `--model`, `--model-list`, `-T`, `--template` and `--smart` may stand before the command or behind it: `ttt -m fast prompt "hi"` is `ttt prompt -m fast "hi"`.
+
+- A flag before `config`, `state` or `changes` is an error (exit 2), and so are `-T` and `--smart` before `classify`. Before `tiiny` each is an error too: the words behind `tiiny` go to the vendor CLI.
+- Behind `status`, `top` and `models`, the words go to the vendor CLI as you typed them.
+- A flag that takes a value takes the next word, whatever it is. `ttt -m prompt prompt hi` asks for a model named `prompt`.
 
 ### Quiet and verbose
 
@@ -1324,6 +1485,44 @@ stopped  tiinymusic  :18880
 ````
 
 *exit 0 · 2.5 s*
+
+### Who changed a model, and why
+
+Several people, scripts and services can share one device, and each can load or delete a model. `ttt` can keep a note of who asked. This is off until you set `TTT_CHANGES_DIR` to a folder that exists (in the environment, or in the ttt config file).
+
+With it set, `ttt` writes one line to `claims/<host>.jsonl` in that folder before it loads or unloads a model. It does the same for `load`, `unload`, `download`, `update` and `rm` when you run them through `ttt tiiny`. `ttt tiiny import`, `ttt api`, `tiiny-import-model.sh` and `tiiny-embedder-watchdog.sh` write nothing. If the line cannot be written, for example because the folder is missing, `ttt` warns and does the command anyway. One exception: on a network share that hangs, the command waits for the share.
+
+Use one account on each computer. The first one to write owns the file, so a second account gets the warning.
+
+Give the reason with `--why`, before the word `tiiny`:
+
+````text
+ttt --why "making room for the image model" unload Qwen/Qwen3-8B
+ttt --why "not used since the summer" tiiny rm Qwen/Qwen3-8B
+````
+
+| Key | What it holds |
+|---|---|
+| `v`, `id`, `t` | format version, a unique ID, seconds since 1970 |
+| `unit`, `addr` | the device's name, if you picked one, and its address |
+| `action`, `model` | `load`, `unload`, `download`, `update` or `delete`; the model ID, or `*` for `unload --all` |
+| `who` | `TTT_CALLER` if set; else `claude@` and the start of the session ID in a Claude Code session; else your user name |
+| `why` | the text of `--why`, at most 200 characters |
+| `session`, `job`, `host`, `tool` | the Claude Code session ID, the Slurm job ID, the computer, and `ttt` |
+
+A line says that someone asked for a change, not that the change happened. Do not put a secret in the reason: your group can read the file.
+
+`ttt changes` shows what happened. It reads `changes.jsonl` in the same folder. `ttt` does not write that file: a watcher that you run does, by comparing the device's model list over time with the claims. `ttt` does not include such a watcher. Each line of the file is one JSON object with `unit`, `model`, `event`, `at`, `who`, `why` and `match`. (Made-up records:)
+
+````text
+$ ttt changes
+time              unit     event    model               who              why
+2026-01-02 03:04  mytiiny  loaded   Qwen/Qwen3-8B       claude@01234567  a test
+2026-01-02 03:06  mytiiny  loaded   openai/gpt-oss-20b  my-script?
+2026-01-02 03:07  mytiiny  deleted  Qwen/Qwen3-8B       unexplained
+````
+
+A `?` after a name means that the time fits, but nobody claimed the change (`match` is `consistent` or `weak`). `made-room` in the record means that the model was dropped to load another one; the name is that of whoever loaded it. `unexplained` means that nothing fits (`none`). `log not available` means that the watcher could not read one of its sources (`no-log`). `-n 5` shows the last 5, `-C mytiiny` shows one device, and `--json` prints the records as they are. If `TTT_DEVICE` is set, only that device is shown.
 
 ## When something breaks
 

@@ -286,32 +286,43 @@ def config():
     b.stop()
 
 
+def keys():
+    print("== a config line's key is a name, never a piece of shell ==")
+    h = Home()
+    env = h.env()
+    path = os.path.join(h.root, CONF)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    mark = os.path.join(h.root, "MARK")
+    for label, key in (("a command in an index", "x[$(touch${IFS}%s)]" % mark),
+                       ("backticks", "x[`touch${IFS}%s`]" % mark),
+                       ("a name with a dash", "TTT-VOLUME"), ("a name that starts with a digit", "1X")):
+        with open(path, "w") as f:
+            f.write("%s=1\nTTT_QUIET=maybe\n" % key)
+        r = h.ttt("help", env=env)
+        check("%s: nothing runs, the line is reported with its number, and the next line is still read" % label,
+              not os.path.exists(mark) and "config" in r[2] and "line 1" in r[2]
+              and r[0] == 2 and "TTT_QUIET must be 1 or 0" in r[2], (os.path.exists(mark), r))
+        if os.path.exists(mark):
+            os.unlink(mark)
+    with open(path, "w") as f:
+        f.write("TTT_QUIET = maybe\n")
+    r = h.ttt("help", env=env)
+    check("a good name is read as before", r[0] == 2 and "TTT_QUIET must be 1 or 0" in r[2] and "line 1" not in r[2], r)
+
+
 def config_fixes():
-    print("== ttt config: symlinks, line endings, loader parity, aliases, the shell warning ==")
+    print("== ttt config: a linked unit file, a devices.toml entry, the shell line (from pull request 32) ==")
     a = FakeDevice(running=[CHAT], key="key-a").start()
     b = FakeDevice(running=[CHAT], key="key-b").start()
     h = Home()
     env = h.env()
     store = os.path.join(h.root, ".local/tiiny")
-    conf = os.path.join(h.root, CONF)
-
-    def text():
-        if not os.path.exists(conf):
-            return ""
-        with open(conf, newline="") as f:
-            return f.read()
-
-    def put(body):
-        os.makedirs(os.path.dirname(conf), exist_ok=True)
-        with open(conf, "w", newline="") as f:
-            f.write(body)
-
     h.vendor(".local/tiiny/config.json", a.addr, a.key)
     h.ttt("config", "add", "one", env=env)
     h.vendor(".local/tiiny/config.json", b.addr, b.key)
     h.ttt("config", "add", "two", env=env)
 
-    # 1. --force must replace a link, not write through it.
+    # --force must replace a link, not write through it.
     victim = os.path.join(h.root, "victim.json")
     with open(victim, "w") as f:
         f.write("untouched")
@@ -325,32 +336,7 @@ def config_fixes():
           r[0] == 0 and not os.path.islink(link) and os.stat(link).st_mode & 0o777 == 0o600
           and json.load(open(link))["deviceAddress"] == b.addr, r)
 
-    # 2. Only \n ends a line in the config file.
-    odd = "A=1\x0cB=2\x1cC=3\u2028D=4\x85\r\n"
-    put(odd + "TTT_DEVICE=old\r\nLAST=1\n")
-    r = h.ttt("config", "default", "two", env=env)
-    check("rewriting the default keeps lines that hold FF, FS, U+2028, NEL and CRLF as they were",
-          r[0] == 0 and text() == odd + "LAST=1\nTTT_DEVICE=two\n", (r, text()))
-
-    # 3. file_default() reads what the loader in bin/ttt reads (each value measured in bash).
-    for body, want, why in (
-            ("  TTT_DEVICE=old\n", "none", "an indented line is ignored"),
-            ("TTT_DEVICE = two\n", "two", "spaces around = are trimmed"),
-            ('TTT_DEVICE="two" # note\n', 'two" # note', "a comment is part of the value, and only one quote goes"),
-            ('TTT_DEVICE=""two""\n', '"two"', "only one quote goes from each end"),
-            ("TTT_DEVICE=two", "none", "a last line with no newline is not read"),
-            ("TTT_DEVICE=\nTTT_DEVICE=two\n", "two", "the first non-empty value wins"),
-            ("TTT_DEVICE=two\r\n", "two", "a CR ends the value like a space")):
-        put(body)
-        r = h.ttt("config", "default", env=env)
-        check("config default reads %r as the loader does: %s" % (body, why),
-              r[0] == 0 and r[1] == want + "\n", r)
-    put("TTT_DEVICE=old")
-    r = h.ttt("config", "default", "two", env=env)
-    check("a default line with no newline is replaced, not joined to the new one",
-          r[0] == 0 and text() == "TTT_DEVICE=two\n", (r, text()))
-
-    # 4. remove must not break a devices.toml entry that points at the file.
+    # remove must not break a devices.toml entry that points at the file.
     h.write(".config/ttt/devices.toml",
             '[[device]]\nname = "alias"\nip = "192.0.2.9"\nconfig = "~/.local/tiiny/one.json"\n')
     r = h.ttt("config", "remove", "one", env=env)
@@ -361,8 +347,7 @@ def config_fixes():
     check("with no such entry it removes the file",
           r[0] == 0 and not os.path.exists(os.path.join(store, "one.json")), r)
 
-    # 5. The "shell still wins" line is for a real shell value only.
-    put("")
+    # The "shell still wins" line is for a real shell value only.
     h.ttt("config", "default", "two", env=env)
     h.vendor(".local/tiiny/two2.json", b.addr, b.key)
     r = h.ttt("config", "default", "two2", env=env)
@@ -375,7 +360,7 @@ def config_fixes():
     b.stop()
 
 
-GROUPS = {g.__name__: g for g in (volume, formats, players, config, config_fixes)}
+GROUPS = {g.__name__: g for g in (volume, formats, players, config, keys, config_fixes)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:

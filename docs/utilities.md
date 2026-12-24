@@ -199,7 +199,7 @@ Results go to **stdout**, progress and warnings to **stderr**, so they compose
 like any other Unix tool, and a dialog is just another stage:
 
 ```bash
-ttt listen | ttt prompt --template card.md | duckeye -Q -        # speech → selector → code
+ttt listen | ttt prompt --template ./card.md | duckeye -Q -        # speech → selector → code
 (echo "summarise in two sentences:"; cat notes.md) | ttt prompt | ttt say --play
 ttt prompt --dialog                                              # same command, zenity front end
 ```

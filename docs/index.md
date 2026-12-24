@@ -82,6 +82,7 @@ ttt prompt ["<text>"] [--template F]    ask the device; reads stdin, writes stdo
 ttt dialog ["<text>"]                   the same, in a zenity entry + answer window
 ttt duckeye "<request>" [--dry-run]     device writes a duckeye command, run as argv
 ttt config [add NAME | default NAME]    name your devices, pick the default
+ttt config [list | set KEY VALUE]       settings, also for one device (-C NAME)
 ttt load   <alias|ID>  /  ttt unload    aliases from ~/.config/ttt/models
 ttt models                              what's loaded right now
 ttt top                                 NPU budget + what's resident
@@ -102,7 +103,7 @@ are the explicit spellings. Results go to stdout, progress to stderr — so the
 commands compose:
 
 ```bash
-ttt listen | ttt prompt --template card.md | duckeye -Q -    # speech → selector → code
+ttt listen | ttt prompt --template ./card.md | duckeye -Q -    # speech → selector → code
 (echo "summarise this:"; cat notes.md) | ttt prompt | ttt say --play
 ```
 

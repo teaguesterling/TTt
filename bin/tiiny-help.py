@@ -5,6 +5,7 @@ Layout for a narrow (phone) terminal: the command or flag on its own line, its
 description indented below. Never two columns. The one-screen index is usage()
 in `ttt`.
 """
+import os
 import re
 import shutil
 import sys
@@ -17,8 +18,17 @@ OUT = ("--out FILE", "Where to write the result.")
 PLAY = ("--play", "Play the audio when it is ready.")
 VOLUME = ("--volume N", "With --play: how loud, 0 to 100, like your desktop's volume slider "
                         "(default: TTT_VOLUME, else 100). The saved file is not changed.")
-MODEL = ("--model ID", "Use this model, not the default one. --model-list prints the "
+MODEL = ("-m, --model ID", "Use this model, not the default one. --model-list prints the "
                        "models for this command that are installed, and stops.")
+CHATMODEL = ("-m, --model ID", "Ask this chat model, not the one that is loaded: an id, an alias or "
+                           "a role (fast, smart, coder). If it is not loaded, ttt loads it. "
+                           "--model-list prints the chat models that are installed, first "
+                           "the one that this command would use, and stops.")
+AGENT = ("-A, --agent NAME|FILE",
+         "Use an agent: one markdown file whose text is the system prompt. Its first lines "
+         "can name a model: and a template:. --model and -T on the command line win over "
+         "them. NAME is agents/NAME.md in the ttt config directory, or an agent that ships "
+         "with ttt; a value with a / is a file. --agent-list prints the agents, and stops.")
 STDIN = "TEXT can be an argument, - for stdin, --text TEXT, or --file FILE."
 RESTORE = ("-R, --restore", "Afterwards, unload this model and load again what the device "
                             "unloaded for it. TTT_RESTORE=1 does this every time.")
@@ -27,6 +37,16 @@ STAYS = (" The model it loads stays loaded. If the device unloads other models t
 LOADS = " When no chat model is loaded, it loads one (%s)."
 FAST, CODER = LOADS % "fast", LOADS % "coder"
 VENDOR = "Runs the vendor CLI on the selected device and exits with its code."
+
+TEMPLATE = ("-T, --template NAME|FILE",
+            "Put the text where the template says {{input}}, or after it when it has no "
+            "{{input}}. NAME is templates/NAME.md in the ttt config directory "
+            "($XDG_CONFIG_HOME/ttt, or .config/ttt in your home). A value with a / is a file: ./card.md is card.md in this "
+            "folder. A file here is never found by its bare name.")
+# -T is plain text work on these: no model reads the template itself.
+TEMPLATE_EACH = ("-T, --template NAME|FILE",
+                 "Put each text where the template says {{input}} (embed: each item; "
+                 "rerank: each candidate, not the query). NAME and FILE: see ttt prompt --help.")
 
 # command: (usage lines, description, [(flag, description)])
 HELP = {
@@ -45,18 +65,19 @@ HELP = {
                 ("--chars N", "With --librarian: longest passage."),
                 ("--corpus FILE", "With --librarian: tiibrarian's paths file."),
                 ("--raw", "With --librarian: show the passages only."),
-                SMART]),
+                CHATMODEL, SMART]),
     "prompt": (["ttt prompt [TEXT]"],
                "Text in, text out, for pipes. Reads stdin when there is no argument." + FAST, [
-                   ("--template FILE", "Put the text where FILE says {{input}}."),
+                   TEMPLATE,
                    ("--dialog", "Ask and answer as ttt dialog does, with its --as and --via."),
                    ("--as plain|rich", "With --dialog: see ttt dialog."),
-                   ("--via zenity|terminal|browser|tk", "With --dialog: see ttt dialog.")]),
+                   ("--via zenity|terminal|browser|tk", "With --dialog: see ttt dialog."),
+                   CHATMODEL]),
     "dialog": (["ttt dialog [TEXT]"],
                "Like prompt, for a person: it asks when you give no text, and it shows the "
                "answer. Stdout still gets the answer as the model wrote it, so a dialog "
                "also works in a pipe." + FAST, [
-                   ("--template FILE", "Put the text where FILE says {{input}}."),
+                   TEMPLATE,
                    ("--as plain|rich", "plain (the default) shows the answer as written. rich "
                     "lays it out: headings, lists, tables, code. The layout comes from "
                     "duckeye, else from the Python rich module."),
@@ -64,7 +85,28 @@ HELP = {
                     "--via: zenity when there is a display and zenity, else tkinter, else the terminal. "
                     "browser makes one HTML page and opens it (xdg-open, or the program in "
                     "TTT_OPENER). tk needs the python3-tk package. A --via that cannot work "
-                    "is an error; the default never is.")]),
+                    "is an error; the default never is."),
+                   ("--choices TEXT", "Give it two times or more, with the question as TEXT: "
+                    "the dialog shows the choices and prints the one you pick. No model is "
+                    "asked. Cancel is exit 1. --via takes zenity, terminal or tk here."),
+                   ("--other", "With --choices: also take an answer that you type."),
+                   CHATMODEL, JSON]),
+    "options": (["ttt options QUESTION"],
+                "The model lays out 2 to 5 choices for a question: a label for each, and one "
+                "line on what it costs or gives. A pipe gets number, label and line with tabs "
+                "between them. " + STDIN + FAST, [
+                    ("-n N", "Ask for exactly N choices, 2 to 9."),
+                    ("-T, --template NAME|FILE", "Text that the model reads with the question, "
+                     "such as what is in the pantry. The question goes where the template says "
+                     "{{input}}, or after it. NAME and FILE: see ttt prompt --help."),
+                    ("--pick", "Show the choices and ask for one. The output is the label you "
+                     "pick, so `ttt options Q --pick | next` works. Cancel is exit 1."),
+                    ("--other", "With --pick: also take an answer that you type."),
+                    ("--via zenity|terminal|tk", "With --pick: where to ask. With no --via, the "
+                     "first that works: zenity, tkinter, the terminal."),
+                    ("--json", "The list as JSON objects with label and detail. With --pick, "
+                     "the picked object."),
+                    CHATMODEL, SMART]),
     "code": (["ttt code TEXT"], "Ask the device to write code. " + STDIN + CODER, [SMART]),
     "review": (["ttt review FILE"],
                "A first-pass code review of one file: real defects, with line numbers. "
@@ -108,6 +150,13 @@ HELP = {
     "usage": (["ttt usage"],
               "Requests and tokens per model over the last 7 days, as the device "
               "counts them.", [JSON]),
+    "changes": (["ttt changes"],
+                "Which models were loaded, dropped, downloaded or deleted, by whom, and why. "
+                "Reads changes.jsonl in the folder that TTT_CHANGES_DIR names; a watcher "
+                "outside ttt writes that file. -C NAME shows one device. A ? after a name "
+                "means: this fits the time, but nobody claimed the change. Exit code 3: "
+                "there is no log.", [
+                    ("-n N", "Show the last N changes, not the last 20."), JSON]),
     "apps": (["ttt apps"],
              "The apps installed on the device, whether each runs, and its port. "
              "Starts and stops nothing.", [JSON]),
@@ -130,7 +179,8 @@ HELP = {
            'your device writes the program (-C picks the device), and the request goes to it '
            'over plain HTTP. A woollama or cascade provider in ~/.lackpy/config.toml wins '
            'over it; other kinds (ollama, anthropic) do not. It ignores a .lackpy/ folder '
-           'in the directory it reads. Needs lackpy.', [
+           'in the directory it reads. Needs lackpy. This command will move to a plugin, so '
+           'ttt help no longer lists it.', [
                ("--path DIR", "Work in DIR.")]),
     "image": (["ttt image TEXT"],
               "Make a picture from a description." + STAYS + " Needs the vendor tiiny CLI, which uses the key in its vendor "
@@ -175,12 +225,16 @@ HELP = {
         ("--full", "A track three times as long, with --seconds of preview."),
         MODEL, PLAY, VOLUME, OUT, RESTORE]),
     "config": (["ttt config", "ttt config add NAME", "ttt config default [NAME]",
-                "ttt config remove NAME"],
+                "ttt config remove NAME", "ttt config list", "ttt config keys",
+                "ttt config get KEY", "ttt config set KEY VALUE", "ttt config unset KEY"],
                "The devices this computer knows, and which one ttt uses by default. Alone, "
                "it lists them. add names the device tiiny is logged in to now; do it once "
                "for each device, then pick one with -C NAME. default sets the one to use "
-               "without -C, or prints it. remove forgets a name. None of these contacts "
-               "a device.", [
+               "without -C, or prints it. remove forgets a name. list prints the settings "
+               "that are set, each with its source; keys prints every setting. get prints "
+               "one value (exit 1 if it has none). set and unset change the ttt config "
+               "file; with -C NAME or --device NAME they change the setting of that "
+               "device only. None of these contacts a device.", [
                    ("--from FILE", "With add: name the device in this vendor config file."),
                    ("--force", "With add: replace a name that exists."),
                    ("--none", "With default: go back to the device tiiny is logged in to.")]),
@@ -232,7 +286,16 @@ HELP = {
 
 COMMON = ("Any command takes -C NAME|FILE (or --device NAME) to pick the device, "
           "-q to hide progress lines, and -v to show each request. "
+          "-m, -T and --smart may stand before the command or behind it. "
           "Exit codes: 0 ok, 1 failed, 2 bad usage, 3 something is missing.")
+
+
+# Short examples under a command's flags. Keep each line short: it must fit a phone.
+EXAMPLES = {
+    "ask": ['ttt ask "why is the sky blue?"',
+            'echo "2+2?" | ttt ask -',
+            'ttt ask --smart "plan a trip"'],
+}
 
 
 def render(cmd, width):
@@ -249,17 +312,40 @@ def render(cmd, width):
     out += wrap(text, "  ")
     for flag, desc in flags:
         out += [""] + wrap(flag) + wrap(desc, "  ")
+    if cmd in EXAMPLES:
+        out += ["", "Examples"] + ["  " + ex for ex in EXAMPLES[cmd]]
     out += [""] + wrap(COMMON)
     return "\n".join(out)
+
+
+for _c in ("ask", "code", "review", "judge", "decide", "say", "music", "image"):
+    HELP[_c][2].insert(0, TEMPLATE)
+for _c in ("embed", "rerank"):
+    HELP[_c][2].insert(0, TEMPLATE_EACH)
+for _c in ("ask", "prompt", "dialog", "options", "judge", "decide", "code", "review"):
+    if CHATMODEL not in HELP[_c][2]:
+        HELP[_c][2].append(CHATMODEL)
+    HELP[_c][2].append(AGENT)
+
+
+def template_names():
+    """The names that -T takes: templates/NAME.md in the ttt config directory."""
+    d = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                     "ttt", "templates")
+    try:
+        return sorted(f[:-3] for f in os.listdir(d) if f.endswith(".md") and not f.startswith("."))
+    except OSError:
+        return []
 
 
 # --- completion ----------------------------------------------------------------
 # The flags come from HELP, so help and completion cannot disagree.
 
-GLOBAL = ["-C", "--config", "--device", "-R", "--restore", "--keep", "-q", "--quiet",
+GLOBAL = ["-C", "--config", "--device", "-R", "--restore", "--keep", "--why", "-q", "--quiet",
           "-v", "--verbose"]
 PICKS = {"--engine": ["tiiny", "rapidocr"], "--batch-format": ["lines", "jsonl", "yaml"]}
-LISTS = {"--model": "--model-list", "--voice": "--voice-list", "--engine": "--engine-list"}
+LISTS = {"--model": "--model-list", "--voice": "--voice-list", "--engine": "--engine-list",
+         "--agent": "--agent-list"}
 FILES, DIRS = "__files__", "__dirs__"   # for the shell to fill in
 PLAIN = re.compile(r"[A-Za-z0-9._:/@+=-]+")
 
@@ -325,12 +411,23 @@ def complete(words):
             cmd = w
             break
     prev = before[-1] if before else ""
+    if cmd == "config":
+        rest = [w for w in before[before.index("config") + 1:] if not w.startswith("-")]
+        if not rest:
+            return ["add", "default", "remove", "list", "keys", "get", "set", "unset"]
+        if rest[0] in ("get", "set", "unset") and len(rest) == 1:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config-keys.tsv")) as f:
+                return [ln.split("\t")[0] for ln in f if ln.strip() and not ln.startswith("#")]
     if prev == "--device":
         return lib().known_devices()
     if prev in ("-C", "--config"):
         return lib().known_devices() + [FILES]
     flags = flags_of(cmd) if cmd in HELP else {}
     if flags.get(prev):
+        if prev in ("-T", "--template"):
+            return template_names() + [FILES]
+        if prev in ("-A", "--agent"):
+            return [ln.split("\t")[0] for ln in lib().names().agent_list()] + [FILES]
         if prev == "--voice":
             return list(lib().VOICES)
         if prev == "--model":
@@ -345,7 +442,7 @@ def complete(words):
     if cur.startswith("-"):
         return list(flags) + GLOBAL
     if cmd is None:
-        return sorted(HELP)
+        return sorted(c for c in HELP if c != "do")    # it will move to a plugin
     if cmd in HELP and any(w in u.split() for u in HELP[cmd][0] for w in ("FILE", "IMAGE", "AUDIO")):
         return [FILES]
     return []

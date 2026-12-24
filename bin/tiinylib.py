@@ -191,6 +191,43 @@ def _net():
     return OPENER
 
 
+def names():
+    """bin/tiiny-names.py as a module (its file name has a dash)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "tiiny_names", os.path.join(os.path.dirname(os.path.abspath(__file__)), "tiiny-names.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def with_agent(messages):
+    """`messages` with the -A agent's body as the first part of the system message.
+    bin/ttt names the agent file in TTT_SYSTEM_FILE; without one, nothing changes."""
+    path = os.environ.get("TTT_SYSTEM_FILE")
+    if not path:
+        return messages
+    body = names().split_agent(path)[1].strip()
+    if not body:
+        return messages
+    if messages and messages[0].get("role") == "system":
+        own = messages[0].get("content") or ""
+        return [dict(messages[0], content=body + "\n\n" + own)] + list(messages[1:])
+    return [{"role": "system", "content": body}] + list(messages)
+
+
+def fill_template(text):
+    """`text` where the -T template says {{input}}; with no placeholder, the
+    template, a blank line, the text. bin/ttt names the file in TTT_TEMPLATE_FILE."""
+    path = os.environ.get("TTT_TEMPLATE_FILE")
+    if not path:
+        return text
+    with open(path, encoding="utf-8") as f:
+        template = f.read().rstrip("\n")
+    full = template.replace("{{input}}", text)
+    return full if full != template else template + "\n\n" + text
+
+
 def printable(text):
     """Replace control characters, so device or model text cannot drive the terminal."""
     return re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", text)
@@ -560,6 +597,9 @@ class Device:
         `image`, `music` and others can take the chat model out for a while and load
         it again, all under the lock. So no model is only final once we had our turn.
         """
+        want = os.environ.get("TTT_CHAT_MODEL")     # --model on a chat command
+        if want:
+            return self._named_chat_model(want)
         models = self.chat_models()
         if not models and self.queue:
             with self.lock():
@@ -583,8 +623,43 @@ class Device:
             self._start_and_wait(model, lambda: model in self.chat_models())
         return model
 
+    def _named_chat_model(self, name):
+        """The chat model that --model names: an id, an alias or a role. If it is
+        not loaded, load it; the device unloads what it must, and ttt says so."""
+        model = self.resolve_model(name)
+        if model in self.chat_models():
+            _HOW.setdefault(model, "--model")
+            return model
+        self.require_installed(model)
+        if is_service_model(model):
+            raise DeviceError("%s is not a chat model; see the ids with:  ttt models" % model, "no-model")
+        with self.lock():
+            if model not in self.chat_models():  # another process may have loaded it
+                # -R puts nothing back for a chat command: say how. The two lists are
+                # only for that word, so a device that cannot give one stops nothing.
+                before = self._running_or_none() if restore_wanted() else None
+                self._no_room_notice(model)
+                note(printable("loading %s (--model) on the device…" % model))
+                self._start_and_wait(model, lambda: model in self.chat_models())
+                if restore_wanted():
+                    now = self._running_or_none() if before is not None else None
+                    if now is None:
+                        note("ttt: -R cannot tell which models the device unloaded for --model; "
+                             "see what runs with:  ttt state")
+                    for gone in (m for m in before or [] if now is not None and m not in now):
+                        note(printable("ttt: -R does not load a model again after --model here; "
+                                       "to do it:  ttt load %s" % gone))
+        _HOW.setdefault(model, "--model")
+        return model
+
     def running(self):
         return self.api("/models/running", timeout=10).get("running") or []
+
+    def _running_or_none(self):
+        try:
+            return self.running()
+        except DeviceError:
+            return None
 
     def installed(self):
         """Ids of every model downloaded to the device."""
@@ -621,12 +696,18 @@ class Device:
         for a model it does not have, and then never reports it loaded."""
         if model not in self.installed():
             # TTT_MODEL_FLAG: the model came from --model, so the command has a list.
+            # TTT_MODEL_SOURCE: it came from the model setting; say where that is.
+            source = os.environ.get("TTT_MODEL_SOURCE")
             raise DeviceError("%s is not installed on %s; get it with:  %s%s"
                               % (model, self.label, self.download_hint(model),
-                                 "  (see --model-list)" if os.environ.get("TTT_MODEL_FLAG") else ""),
+                                 "  (see --model-list)" if os.environ.get("TTT_MODEL_FLAG")
+                                 else "  (it is the model setting: %s)" % source if source else ""),
                               "not-installed")
 
     def _verb(self, model, verb, timeout):
+        if os.environ.get("TTT_CHANGES_DIR"):
+            import tiinychanges
+            tiinychanges.claim("load" if verb == "start" else "unload", model, self.name, self.addr)
         self.api("/models/%s/%s" % (urllib.parse.quote(model, safe=""), verb), {}, timeout=timeout)
 
     def stop(self, model):
@@ -834,7 +915,7 @@ class Device:
             timeout = 0
         if not 0 < timeout < 1e6:
             raise DeviceError("TTT_TIMEOUT must be a number of seconds above 0", "config")
-        body = {"model": model, "messages": messages, "max_tokens": max_tokens, **extra}
+        body = {"model": model, "messages": with_agent(messages), "max_tokens": max_tokens, **extra}
         if think is not None:
             body["chat_template_kwargs"] = {"enable_thinking": think}
             if not think:
@@ -874,7 +955,7 @@ class Device:
 
         Streaming keeps tokens flowing, so the device's idle timeout does not fire.
         """
-        body = {"model": model, "messages": messages, "max_tokens": max_tokens, "stream": True}
+        body = {"model": model, "messages": with_agent(messages), "max_tokens": max_tokens, "stream": True}
         if think is not None:
             body["chat_template_kwargs"] = {"enable_thinking": think}
         parts, finish, done, event = [], None, False, ""
@@ -1166,8 +1247,32 @@ def vendor_flags(passthrough=False, address=True):
     return flags
 
 
+def _claim_vendor(flags, args):
+    """Record who asks the vendor CLI for a model change. The unit comes from what the CLI gets."""
+    import tiinychanges
+    change = tiinychanges.vendor_change(args)
+    if not change:
+        return
+    given = dict(zip(flags, flags[1:]))  # --config PATH, --device-address ADDR
+    words = [w for a in args for w in a.split("=", 1)]
+    own = {k: v for k, v in zip(words, words[1:]) if k in tiinychanges.TAKES_VALUE}
+    given.update(own)
+    path = given.get("--config") or _expand(VENDOR_DEFAULT)
+    try:
+        addr = given.get("--device-address") or _vendor_address(path)
+    except DeviceError:
+        addr = ""
+    # The same name that resolve() gives the device: the selected name, or the file of a selected path.
+    sel = os.environ.get("TTT_SELECT_CONFIG") or os.environ.get("TTT_DEVICE") or ""
+    if "--config" in own or not sel or os.sep in sel or sel.endswith(".json"):
+        sel = os.path.splitext(os.path.basename(os.path.realpath(path)))[0]
+    tiinychanges.claim(change[0], change[1], sel, addr or "")
+
+
 def exec_vendor(flags, args):
     sys.stdout.flush()
+    if os.environ.get("TTT_CHANGES_DIR"):
+        _claim_vendor(flags, args)
     try:
         os.execvp("tiiny", ["tiiny"] + flags + args)
     except FileNotFoundError:
@@ -1249,9 +1354,19 @@ def _cli(argv):
         def show():
             d = resolve()
             have, up = d.installed(), d.running()
-            ids = [m for m in ROLES[role] if m in have]
-            if user_alias(role) and user_alias(role) not in ids:
-                ids.insert(0, user_alias(role))  # the user's own line for this role
+            if role == "chat":
+                # A chat command: every installed chat model, and first the one that
+                # this command uses (--model, the agent's model:, the loaded one, the role).
+                want = os.environ.get("TTT_CHAT_MODEL")
+                loaded = [] if want else d.chat_models()
+                first = (d.resolve_model(want) if want else loaded[0] if loaded
+                         else d.pick(os.environ.get("TTT_CHAT_ROLE") or "fast", have))
+                ids = [m for r in ("fast", "smart", "coder") for m in ROLES[r] if m in have]
+                ids = [m for m in dict.fromkeys(([first] if first else []) + ids)]
+            else:
+                ids = [m for m in ROLES[role] if m in have]
+                if user_alias(role) and user_alias(role) not in ids:
+                    ids.insert(0, user_alias(role))  # the user's own line for this role
             for m in ids:
                 mark = "  loaded" if m in up else "  installed" if m in have else "  not installed"
                 print(printable(m) + (mark if sys.stdout.isatty() else ""))
@@ -1304,6 +1419,9 @@ def _cli(argv):
     elif what == "tiiny":
         own = any(a.split("=", 1)[0] == "--device-address" for a in argv[1:])
         exec_vendor(vendor_flags(passthrough=True, address=not own), argv[1:])
+    elif what == "claim":  # for a caller that captures what the vendor CLI prints
+        if os.environ.get("TTT_CHANGES_DIR"):
+            _claim_vendor(vendor_flags(), argv[1:])
     elif what == "manage":
         exec_vendor(vendor_flags(), argv[1:])
     elif what == "key":
