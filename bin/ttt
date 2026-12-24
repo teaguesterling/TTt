@@ -30,9 +30,21 @@ case "${1:-}" in
 esac
 # Global flags, accepted before or after the subcommand. Everything after a
 # `tiiny` subcommand belongs to the vendor CLI and is left untouched.
-_args=()
+_args=(); AGENT_ARG=""; AGENT_LIST=0
 while [ $# -gt 0 ]; do
   case "$1" in
+    # An agent is read before the command's role is set, so its flag is global.
+    # status, top and models hand their words to the vendor CLI: not ours there.
+    -A|--agent|--agent=*|--agent-list)
+      case "${_args[0]:-}" in
+        status|top|models) _args+=("$1"); shift; continue;;
+      esac
+      case "$1" in
+        --agent-list) AGENT_LIST=1; shift;;
+        --agent=*) AGENT_ARG="${1#*=}"; shift;;
+        *) [ -n "${2:-}" ] || { echo "ttt: $1 needs a value" >&2; exit 2; }
+           AGENT_ARG="$2"; shift 2;;
+      esac;;
     --config|-C|--device)
       [ -n "${2:-}" ] || { echo "ttt: $1 needs a value" >&2; exit 2; }
       if [ "$1" = --device ]; then export TTT_DEVICE="$2"; else export TTT_SELECT_CONFIG="$2"; fi
@@ -396,9 +408,48 @@ case "$cmd" in
   ask|prompt|dialog|options|duckeye|rerank) export TTT_CHAT_ROLE=fast;;
 esac
 
+# The chat model and the agent are ttt's to set, like the role: a value from
+# the environment is dropped. The order for the model is --model, then the
+# agent's model:, then --smart, then the role.
+unset TTT_CHAT_MODEL TTT_SYSTEM_FILE
+AGENT_FILE=""; AGENT_MODEL=""; AGENT_TEMPLATE=""; AGENT_STEPS=""; AGENT_BUILTIN=""; AGENT_MCP=()
+CHAT_CMD=0
+case "$cmd" in ask|prompt|dialog|options|judge|decide|code|review) CHAT_CMD=1;; esac
+if [ -n "$AGENT_ARG" ] || [ "$AGENT_LIST" = 1 ]; then
+  [ "$CHAT_CMD" = 1 ] || { echo "ttt $cmd: --agent (-A) is for the chat commands" >&2; exit 2; }
+fi
+# On the router path ttt does not pick the model, so the flags that pick or
+# shape it are refused there, not dropped.
+if [ "${TTT_VIA_WOOLLAMA:-}" = 1 ]; then
+  case "$cmd" in code|review|judge|decide)
+    _w=""; [ -z "$AGENT_ARG" ] || _w="--agent (-A)"
+    for _a in "$@"; do
+      case "$_a" in --) break;; --model|--model=*) _w="--model";; --model-list) _w="--model-list";; esac
+    done
+    [ -z "$_w" ] || { echo "ttt $cmd: $_w does not work with TTT_VIA_WOOLLAMA=1: the router picks the model" >&2; exit 2; };;
+  esac
+fi
+if [ "$AGENT_LIST" = 1 ]; then exec "$PY" "$HERE/tiiny-names.py" agent-list; fi
+if [ -n "$AGENT_ARG" ]; then
+  _out="$("$PY" "$HERE/tiiny-names.py" agent "$AGENT_ARG")" || exit 2
+  mapfile -t _agent <<<"$_out"
+  AGENT_FILE="${_agent[0]}"; AGENT_MODEL="${_agent[1]:-}"; AGENT_TEMPLATE="${_agent[2]:-}"
+  AGENT_STEPS="${_agent[3]:-}"; AGENT_BUILTIN="${_agent[4]:-}"; AGENT_MCP=("${_agent[@]:5}")
+  if [ -n "$AGENT_BUILTIN" ] || [ ${#AGENT_MCP[@]} -gt 0 ]; then
+    echo "ttt $cmd: the agent $AGENT_ARG needs tools, and this version of ttt has none for an agent" >&2; exit 2
+  fi
+  export TTT_SYSTEM_FILE="$AGENT_FILE"
+  [ -z "$AGENT_MODEL" ] || export TTT_CHAT_MODEL="$AGENT_MODEL"
+fi
+
 # These take their own flags, so they leave before ttt's flag parser.
 if [ "$cmd" = tiiny ]; then tlx "$HERE/tiinylib.py" tiiny "$@"; fi
-if [ "$cmd" = decide ]; then exec "$PY" "$HERE/tiiny-decide.py" "$@"; fi
+if [ "$cmd" = decide ]; then
+  case " $* " in *" --model-list "*) need_device; tlx "$HERE/tiinylib.py" model-list chat;; esac
+  # Before the person's own words, so a -T of theirs comes later and wins.
+  [ -z "$AGENT_TEMPLATE" ] || set -- --template "$AGENT_TEMPLATE" "$@"
+  exec "$PY" "$HERE/tiiny-decide.py" "$@"
+fi
 if [ "$cmd" = config ]; then TTT_CONFIG="$TTT_CONFIG" tlx "$HERE/tiiny-config.py" "$@"; fi
 if [ "$cmd" = state ]; then tlx "$HERE/tiinylib.py" state "$@"; fi
 if [ "$cmd" = classify ]; then
@@ -526,6 +577,7 @@ fill_template() {
   if [ "$full" = "$t" ]; then full="$t"$'\n\n'"$1"; fi
   printf '%s' "$full"
 }
+[ -n "$TEMPLATE_ARG" ] || TEMPLATE_ARG="$AGENT_TEMPLATE"   # -T wins over the agent's template:
 case "$cmd" in status|top|models) ;; *) template_path; TEMPLATE_ARG="$TEMPLATE_FILE";; esac
 
 # Where a person picks one option: --via, or the first that works (zenity,
@@ -582,10 +634,15 @@ fi
   || { echo "ttt $cmd: --other goes with --choices (or with ttt options --pick)" >&2; exit 2; }
 [ "$PICK" = 0 ] || [ "$cmd" = options ] || { echo "ttt $cmd: --pick is for ttt options" >&2; exit 2; }
 
+# --model on a command that asks the chat model names that model
+# (tiinylib.require_chat_model). It wins over the agent's model:, set above.
+if [ "$CHAT_CMD" = 1 ] && [ -n "$MODEL_ARG" ]; then export TTT_CHAT_MODEL="$MODEL_ARG"; fi
+
 # A list flag prints the choices for this command and runs nothing: no payload,
 # no model loaded. The voices and the engines need no device.
 if [ -n "$LIST_ARG" ]; then
   case "$LIST_ARG:$cmd" in
+    model:ask|model:prompt|model:dialog|model:options|model:judge|model:code|model:review) _role=chat;;
     voice:say) tlx "$HERE/tiinylib.py" voice-list;;
     engine:ocr) printf 'tiiny\nrapidocr\n'; exit 0;;
     model:say) _role=tts;;
@@ -638,13 +695,6 @@ case "$cmd" in
 esac
 
 if [ "$SMART" = 1 ] && [ -n "${TTT_CHAT_ROLE:-}" ]; then export TTT_CHAT_ROLE=smart; fi
-# --model on a command that asks the chat model names that model
-# (tiinylib.require_chat_model). Like the role, it is ttt's to set.
-unset TTT_CHAT_MODEL
-case "$cmd" in
-  ask|prompt|dialog|options) [ -z "$MODEL_ARG" ] || export TTT_CHAT_MODEL="$MODEL_ARG"
-    unset TTT_MODEL_FLAG;;      # these have no --model-list for a message to name
-esac
 if [ "$SMART" = 1 ] && [ -n "$KEY" ]; then
   case "$cmd" in
     ask|code|review)

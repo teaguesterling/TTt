@@ -191,6 +191,33 @@ def _net():
     return OPENER
 
 
+def names():
+    """bin/tiiny-names.py as a module (its file name has a dash)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "tiiny_names", os.path.join(os.path.dirname(os.path.abspath(__file__)), "tiiny-names.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def with_agent(messages):
+    """`messages` with the -A agent's body as the first part of the system message.
+    bin/ttt names the agent file in TTT_SYSTEM_FILE; without one, nothing changes."""
+    path = os.environ.get("TTT_SYSTEM_FILE")
+    if not path:
+        return messages
+    body = names().split_agent(path)[1].strip()
+    if not body:
+        return messages
+    if messages and messages[0].get("role") == "system":
+        own = messages[0].get("content") or ""
+        if own.startswith(body):       # a tool loop sends the same list again
+            return messages
+        return [dict(messages[0], content=body + "\n\n" + own)] + list(messages[1:])
+    return [{"role": "system", "content": body}] + list(messages)
+
+
 def fill_template(text):
     """`text` where the -T template says {{input}}; with no placeholder, the
     template, a blank line, the text. bin/ttt names the file in TTT_TEMPLATE_FILE."""
@@ -884,7 +911,7 @@ class Device:
             timeout = 0
         if not 0 < timeout < 1e6:
             raise DeviceError("TTT_TIMEOUT must be a number of seconds above 0", "config")
-        body = {"model": model, "messages": messages, "max_tokens": max_tokens, **extra}
+        body = {"model": model, "messages": with_agent(messages), "max_tokens": max_tokens, **extra}
         if think is not None:
             body["chat_template_kwargs"] = {"enable_thinking": think}
             if not think:
@@ -924,7 +951,7 @@ class Device:
 
         Streaming keeps tokens flowing, so the device's idle timeout does not fire.
         """
-        body = {"model": model, "messages": messages, "max_tokens": max_tokens, "stream": True}
+        body = {"model": model, "messages": with_agent(messages), "max_tokens": max_tokens, "stream": True}
         if think is not None:
             body["chat_template_kwargs"] = {"enable_thinking": think}
         parts, finish, done, event = [], None, False, ""
@@ -1299,9 +1326,19 @@ def _cli(argv):
         def show():
             d = resolve()
             have, up = d.installed(), d.running()
-            ids = [m for m in ROLES[role] if m in have]
-            if user_alias(role) and user_alias(role) not in ids:
-                ids.insert(0, user_alias(role))  # the user's own line for this role
+            if role == "chat":
+                # A chat command: every installed chat model, and first the one that
+                # this command uses (--model, the agent's model:, the loaded one, the role).
+                want = os.environ.get("TTT_CHAT_MODEL")
+                loaded = [] if want else d.chat_models()
+                first = (d.resolve_model(want) if want else loaded[0] if loaded
+                         else d.pick(os.environ.get("TTT_CHAT_ROLE") or "fast", have))
+                ids = [m for r in ("fast", "smart", "coder") for m in ROLES[r] if m in have]
+                ids = [m for m in dict.fromkeys(([first] if first else []) + ids)]
+            else:
+                ids = [m for m in ROLES[role] if m in have]
+                if user_alias(role) and user_alias(role) not in ids:
+                    ids.insert(0, user_alias(role))  # the user's own line for this role
             for m in ids:
                 mark = "  loaded" if m in up else "  installed" if m in have else "  not installed"
                 print(printable(m) + (mark if sys.stdout.isatty() else ""))

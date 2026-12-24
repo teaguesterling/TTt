@@ -189,6 +189,8 @@ def main(argv=None):
                     help="allow thinking and a longer reply")
     ap.add_argument("--json", action="store_true", help="print the record as JSON")
     ap.add_argument("--response", metavar="FILE|-", help="parse this reply; do not call the device")
+    ap.add_argument("--model", metavar="ID",
+                    help="ask this chat model: an id, an alias or a role (not with --route)")
     ap.add_argument("-T", "--template", metavar="NAME|FILE",
                     help="put the question where the template says {{input}}")
     a = ap.parse_args(argv)
@@ -198,6 +200,10 @@ def main(argv=None):
     try:
         if os.environ.get("TTT_VIA_WOOLLAMA") == "1" and not (route or a.response):
             raise DecisionError("TTT_VIA_WOOLLAMA=1: pass --route <name>")
+        if a.model and a.route:
+            raise DecisionError("give --route or --model, not both")
+        if a.model:
+            os.environ["TTT_CHAT_MODEL"], os.environ["TTT_MODEL_FLAG"] = a.model, "1"
         if not a.question.strip():
             raise DecisionError("the question is empty")
         check_options(a.option)  # before the device call, not after it
