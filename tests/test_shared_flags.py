@@ -14,7 +14,10 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # `python3 -I` drops the script's directory
 import test_device as td  # noqa: E402
+import test_options as to  # noqa: E402
+from fakedevice import CHAT, EMB, MUSIC, RERANK, TTS, FakeDevice  # noqa: E402
 from test_device import Home, check  # noqa: E402
+from test_phase2b import QIMG  # noqa: E402
 
 BIN = os.path.join(os.path.dirname(HERE), "bin")
 
@@ -122,7 +125,128 @@ def find():
     check("an unknown kind: exit 2, no traceback", refused(r), r)
 
 
-GROUPS = {g.__name__: g for g in (find,)}
+class Unit:
+    """A home with a config template, a device with every service model, and
+    a work folder to stand in."""
+
+    def __init__(self, reply="fine", **templates):
+        self.h = Home()
+        self.cwd = os.path.join(self.h.root, "work")
+        os.makedirs(self.cwd)
+        have = [CHAT, EMB, TTS, RERANK, MUSIC, QIMG]
+        self.dev = FakeDevice(running=[CHAT, EMB, TTS, RERANK], installed=have, reply=reply).start()
+        self.env = dict(self.h.legacy(self.dev), PATH=self.h.bin + os.pathsep + "/usr/bin:/bin")
+        for name, text in (templates or {"pantry": "Use {{input}} now"}).items():
+            put(os.path.join(self.h.root, ".config/ttt/templates", name + ".md"), text + "\n")
+
+    def ttt(self, *argv, stdin="", **env):
+        return to.no_tty([td.TTT, *argv], dict(self.env, **env), stdin=stdin, cwd=self.cwd)
+
+    def bodies(self, suffix):
+        return [q.get("body") for q in self.dev.requests if q["path"].endswith(suffix)]
+
+    def asked(self):
+        """Every request that makes the device work."""
+        return [q["path"] for q in self.dev.requests
+                if q["path"].endswith(("/chat/completions", "/embeddings", "/rerank", "/audio/speech"))]
+
+
+def template():
+    print("== -T: a template by name, on every command that takes a text ==")
+    u = Unit()
+    r = u.ttt("prompt", "-T", "pantry", "hello")
+    check("prompt -T NAME: the config template is filled", r[0] == 0 and "Use hello now" in to.said(u.dev), (r, to.said(u.dev)))
+    for cmd in ("ask", "code", "options"):
+        u = Unit(reply=to.ANSWER if cmd == "options" else "fine")
+        r = u.ttt(cmd, "-T", "pantry", "hello")
+        check("%s -T NAME: the filled text reaches the device" % cmd,
+              r[0] == 0 and "Use hello now" in to.said(u.dev), (r[0], r[2][-300:], to.said(u.dev)[:200]))
+    u = Unit(pantry="Look for races. {{input}}")
+    put(os.path.join(u.cwd, "a.py"), "x = 1\n")
+    r = u.ttt("review", "a.py", "-T", "pantry")
+    said = to.said(u.dev)
+    check("review -T NAME: the template fills the user message, and the file text is the input",
+          r[0] == 0 and "Look for races. Review this file: a.py" in said and "x = 1" in said, (r[0], r[2][-300:], said[-300:]))
+    u = Unit(pantry="Grade in French.")
+    put(os.path.join(u.cwd, "rub.txt"), "1. x\n")
+    put(os.path.join(u.cwd, "cand.txt"), "it is x\n")
+    r = u.ttt("judge", "rub.txt", "cand.txt", "-T", "pantry")
+    said = to.said(u.dev)
+    check("judge -T NAME: the template text comes before the rubric block",
+          r[0] == 0 and "Grade in French.\n\nRUBRIC" in said, (r[0], r[2][-300:], said[-300:]))
+    u = Unit(reply='{"choice": "a", "scores": {"a": 8, "b": 3}, "reason": "cheaper"}')
+    r = u.ttt("decide", "which", "--option", "a", "--option", "b", "-T", "pantry")
+    check("decide -T NAME: the question is filled",
+          r[0] == 0 and "Use which now" in to.said(u.dev), (r[0], r[2][-300:], to.said(u.dev)[:300]))
+
+    u = Unit()
+    r = u.ttt("prompt", "-T", "nope", "hello")
+    check("-T with a name that is not there: exit 2, the config path is named, and the device is asked nothing",
+          r[0] == 2 and ".config/ttt/templates/nope.md" in r[2] and not u.asked(), (r, u.asked()))
+    put(os.path.join(u.cwd, "card.md"), "Card: {{input}}\n")
+    r = u.ttt("prompt", "--template", "card.md", "hello")
+    check("--template with a bare file name in this folder: exit 2, and the message gives ./card.md",
+          r[0] == 2 and "./card.md" in r[2] and not u.asked(), (r, u.asked()))
+    r = u.ttt("prompt", "--template", "./card.md", "hello")
+    check("--template ./FILE is the file in this folder", r[0] == 0 and "Card: hello" in to.said(u.dev), r)
+    r = u.ttt("prompt", "-T", "./no/such.md", "hello")
+    check("-T with a path that is not there: exit 1 and `no such template`, as before",
+          r[0] == 1 and "no such template" in r[2], r)
+
+    u = Unit(time="The time is {{input}}.")
+    r = u.ttt("say", "-T", "time", "12:05", "--out", "o.wav")
+    got = u.bodies("/audio/speech")
+    check("say -T NAME: the speech request has the filled text",
+          r[0] == 0 and len(got) == 1 and "The time is 12:05." in str(got[0]), (r[0], r[2][-300:], got))
+    u = Unit(pantry="A wet street at night. {{input}}")
+    r = u.ttt("image", "-T", "pantry", "a fox", "--out", "o.png")
+    argv = open(u.h.tiiny_log).read() if os.path.exists(u.h.tiiny_log) else ""
+    check("image -T NAME: the picture request has the filled text",
+          r[0] == 0 and "A wet street at night. a fox" in argv, (r[0], r[2][-300:], argv[-300:]))
+    u = Unit(pantry="Slow jazz. {{input}}")
+    r = u.ttt("music", "-T", "pantry", "rain", "--seconds", "5", "--out", "o.wav")
+    got = [q for q in u.dev.requests if "/music/generate" in q["path"]]
+    check("music -T NAME: the music request has the filled text",
+          bool(got) and "Slow jazz. rain" in str(got[0].get("body")), (r[0], r[2][-300:], [q["path"] for q in got]))
+    u = Unit(passage="passage: {{input}}")
+    r = u.ttt("embed", "-T", "passage", "a", "b")
+    got = u.bodies("/embeddings")
+    check("embed -T NAME: each item is filled",
+          r[0] == 0 and len(got) == 1 and got[0]["input"] == ["passage: a", "passage: b"], (r[0], r[2][-300:], got))
+    u = Unit(passage="passage: {{input}}")
+    r = u.ttt("embed", "-T", "passage", "a")
+    got = u.bodies("/embeddings")
+    check("embed -T NAME with one text: it is filled, and stays one text",
+          r[0] == 0 and len(got) == 1 and got[0]["input"] == "passage: a", (r[0], r[2][-300:], got))
+    u = Unit(passage="passage: {{input}}")
+    r = u.ttt("rerank", "q", "-T", "passage", "a", "b")
+    got = u.bodies("/rerank")
+    check("rerank -T NAME: each candidate is filled, and the query is not",
+          r[0] == 0 and len(got) == 1 and got[0]["documents"] == ["passage: a", "passage: b"] and got[0]["query"] == "q",
+          (r[0], r[2][-300:], got))
+
+    u = Unit()
+    for words in (("load", CHAT), ("logs",), ("duckeye", "find x"), ("ocr", "a.png"), ("fits", CHAT)):
+        r = u.ttt(*words, "-T", "pantry")
+        check("ttt %s -T: exit 2, the message says what the flag is for, and the device is asked nothing" % words[0],
+              r[0] == 2 and "--template (-T) is for a command that takes a text" in r[2] and not u.asked(), (r, u.asked()))
+
+    u = Unit()
+    # bin/ttt runs the python3 on PATH: a wrapper there counts the lookup helper.
+    count = os.path.join(u.h.root, "names.count")
+    td.script(os.path.join(u.h.bin, "python3"),
+              '#!/bin/sh\ncase " $* " in *tiiny-names.py*) echo x >> %s;; esac\nexec %s "$@"\n'
+              % (count, shutil.which("python3")))
+    put(os.path.join(u.cwd, "pantry.md"), "Here: {{input}}\n")
+    r = u.ttt("prompt", "-T", "./pantry.md", "hi")
+    n1 = len(open(count).read().split()) if os.path.exists(count) else 0
+    r2 = u.ttt("prompt", "-T", "pantry", "hi")
+    n2 = len(open(count).read().split()) if os.path.exists(count) else 0
+    check("a path starts no lookup helper; a name starts it once",
+          r[0] == 0 and r2[0] == 0 and (n1, n2) == (0, 1), (r[0], r2[0], r2[2][-200:], n1, n2))
+
+
+GROUPS = {g.__name__: g for g in (find, template)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:

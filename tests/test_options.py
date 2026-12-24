@@ -639,8 +639,10 @@ def lead():
     h = Home()
     dev, env = om.unit(h, reply=ANSWER)
     rub = os.path.join(h.root, "r.txt"); open(rub, "w").write("1. x\n")
-    for words in (("embed", "hi", "-T", "x"), ("rerank", "q", "a", "b", "-T", "x"), ("judge", rub, rub, "-T", "x"),
-                  ("embed", "hi", "--template", "x"), ("say", "hi", "-T", "x")):
+    # Plan C gives -T to every command that takes a text, so the refusal is pinned
+    # on commands that take none.
+    for words in (("load", CHAT, "-T", "x"), ("fits", CHAT, "-T", "x"), ("ocr", rub, "-T", "x"),
+                  ("logs", "--template", "x"), ("duckeye", "find x", "-T", "x")):
         n = len(dev.requests)
         r = no_tty(ttt(h, *words), env, cwd=h.root)
         check("ttt %s %s: exit 2, it says whose flag it is, and the device is asked nothing" % (words[0], words[-2]),
