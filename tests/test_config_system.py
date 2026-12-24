@@ -313,7 +313,140 @@ def model():
               and "--model-list" not in r[2] and not u.asked(), (r, u.asked()))
 
 
-GROUPS = {g.__name__: g for g in (flags, reader, model)}
+USED = []
+
+
+def chome(data=None, link=False):
+    """(a unit with five named devices, the path of its config file)."""
+    u = sf.Unit()
+    USED.append(u)
+    for name in ("kitchen", "other", "a", "b", "kitchen.image"):
+        u.h.unit(name, u.dev)
+    path = os.path.join(u.h.root, ".config/ttt/config")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if link:
+        real = os.path.join(u.h.root, "dotfiles-config")
+        os.symlink(real, path)
+    if data is not None:
+        with open(path, "wb") as f:
+            f.write(data)
+    return u, path
+
+
+def crun(u, *words, **env):
+    full = {k: v for k, v in dict(u.env, **env).items() if v is not None}
+    return to.no_tty([td.TTT, *words], full, cwd=u.cwd)
+
+
+def raw(path):
+    if not os.path.exists(path):
+        return None
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def commands():
+    print("== ttt config list | get | set | unset | keys ==")
+    keys = [ln.split("\t") for ln in open(os.path.join(sf.BIN, "config-keys.tsv")).read().splitlines() if ln and not ln.startswith("#")]
+    u, path = chome()
+    r = crun(u, "config", "keys")
+    lines = r[1].splitlines()
+    check("config keys: one line for each row of the key table, with the help text",
+          r[0] == 0 and len(lines) == len(keys) and all(any(ln.startswith(k[0] + " ") and k[4] in ln for ln in lines) for k in keys), r)
+
+    def edit(label, before, words, after, env=None, code=0, err=()):
+        u, path = chome(before)
+        r = crun(u, *words, **(env or {}))
+        ok = r[0] == code and raw(path) == after and all(e in r[2] for e in err)
+        check(label, ok, (r, raw(path)))
+
+    edit("set volume 40 with no file: the file is `volume = 40`", None, ("config", "set", "volume", "40"), b"volume = 40\n")
+    edit("set on a file with comments and other lines: every other line is byte-equal", b"# mine\nTTT_VOICE=M1\n\nquiet = 0\n",
+         ("config", "set", "volume", "40"), b"# mine\nTTT_VOICE=M1\n\nquiet = 0\nvolume = 40\n")
+    edit("set when TTT_VOLUME=30 is in the file: that line is replaced", b"# a\nTTT_VOLUME=30\nquiet = 0\n",
+         ("config", "set", "volume", "40"), b"# a\nvolume = 40\nquiet = 0\n")
+    edit("set when the key is on two lines, in both forms: one line remains", b"volume = 1\nquiet = 0\nTTT_VOLUME=2\n",
+         ("config", "set", "volume", "40"), b"volume = 40\nquiet = 0\n")
+    edit("-C kitchen config set model X: the device line", None, ("-C", "kitchen", "config", "set", "model", "X"), b"device.kitchen.model = X\n")
+    edit("-C nope config set: exit 2, no file (R3)", None, ("-C", "nope", "config", "set", "model", "X"), None, code=2)
+    edit("-C ./f.json config set: exit 2 (R3)", b"quiet = 0\n", ("-C", "./f.json", "config", "set", "model", "X"), b"quiet = 0\n", code=2)
+    edit("-C ./f.json config unset: exit 2 (R3)", b"model = X\n", ("-C", "./f.json", "config", "unset", "model"), b"model = X\n", code=2)
+    for words in (("volme", "40"), ("volume", "loud"), ("quiet", "maybe"), ("device.kitchen.model", "X"), ("voice", "a\nb"), ("TTT_VOLUME", "40")):
+        edit("config set %s %r: exit 2, the file is not changed" % words, b"quiet = 0\n", ("config", "set") + words, b"quiet = 0\n", code=2)
+    edit("-C kitchen config set device x: exit 2 (a general key)", b"quiet = 0\n", ("-C", "kitchen", "config", "set", "device", "x"), b"quiet = 0\n", code=2)
+    edit("--device kitchen config set model X: the device line (R9)", None, ("--device", "kitchen", "config", "set", "model", "X"), b"device.kitchen.model = X\n")
+    edit("TTT_DEVICE=kitchen in the environment, config set model X: the general line (R9)", None, ("config", "set", "model", "X"),
+         b"model = X\n", env={"TTT_DEVICE": "kitchen"})
+    edit("device = kitchen in the file, config set model X: the general line (R9)", b"device = kitchen\n", ("config", "set", "model", "X"),
+         b"device = kitchen\nmodel = X\n")
+    edit("-C kitchen.image config set: exit 2, the name cannot have device keys", None, ("-C", "kitchen.image", "config", "set", "model", "X"),
+         None, code=2, err=("device keys",))
+    edit("-C a --device b config set model X: -C wins", None, ("-C", "a", "--device", "b", "config", "set", "model", "X"), b"device.a.model = X\n")
+    edit("config default kitchen on a file with TTT_DEVICE=a and device = b: one line for the key",
+         b"TTT_DEVICE=a\ndevice = b\nquiet = 0\n", ("config", "default", "kitchen"), b"quiet = 0\nTTT_DEVICE=kitchen\n")
+    u, path = chome(b"TTT_DEVICE=a\ndevice = kitchen\n")
+    r = crun(u, "config")
+    check("ttt config reads both forms of the device key; the later line is the default", r[0] == 0 and "* kitchen" in r[1], r)
+    u, path = chome(b"device = kitchen\n")
+    r = crun(u, "config", TTT_DEVICE="other")
+    check("device = kitchen in the file, TTT_DEVICE=other in the shell: the shell-wins line, as today",
+          r[0] == 0 and "TTT_DEVICE=other in your shell wins" in r[1], r)
+    for env in ({"TTT_DEVICE": "kitchen"}, {}):
+        r = crun(u, "config", **env)
+        check("the same file, %s: no shell-wins line" % (env or "no TTT_DEVICE in the shell"), r[0] == 0 and "in your shell" not in r[1] and "* kitchen" in r[1], r)
+    u, path = chome(b"volume = 40\ndevice.kitchen.volume = 20\n")
+    r = crun(u, "config", "get", "volume")
+    check("get volume: the file value", (r[0], r[1]) == (0, "40\n"), r)
+    r = crun(u, "config", "get", "volume", TTT_VOLUME="70")
+    check("get volume with TTT_VOLUME=70: the environment value", (r[0], r[1]) == (0, "70\n"), r)
+    r = crun(u, "config", "get", "voice")
+    check("get of a key with no value: exit 1 and no output", (r[0], r[1]) == (1, ""), r)
+    r = crun(u, "config", "get", "volme")
+    check("get volme: exit 2", r[0] == 2 and "volme" in r[2], r)
+    r, r2 = crun(u, "-C", "kitchen", "config", "get", "volume"), crun(u, "-C", "other", "config", "get", "volume")
+    check("-C kitchen config get volume: the device value; -C other: the general value", (r[1], r2[1]) == ("20\n", "40\n"), (r, r2))
+    edit("unset volume: the line is gone, the others byte-equal", b"# a\nvolume = 40\nTTT_VOLUME=3\nquiet = 0\n", ("config", "unset", "volume"), b"# a\nquiet = 0\n")
+    edit("unset of a key that is not set: exit 0 with a note", b"quiet = 0\n", ("config", "unset", "volume"), b"quiet = 0\n", err=("not set",))
+    edit("-C kitchen config unset volume: the device line only", b"volume = 40\ndevice.kitchen.volume = 20\n",
+         ("-C", "kitchen", "config", "unset", "volume"), b"volume = 40\n")
+    u, path = chome(b"volume = 40\ndevice.kitchen.voice = M1\ndevice.ghost.volume = 3\n")
+    r = crun(u, "-C", "kitchen", "config", "list", TTT_SAY_LANG="de")
+    row = {ln.split()[0]: ln for ln in r[1].splitlines() if ln.split()}
+    check("list: each set key with its value and its source",
+          r[0] == 0 and "40" in row.get("volume", "") and "file (line 1)" in row.get("volume", "")
+          and "M1" in row.get("voice", "") and "device kitchen (line 2)" in row.get("voice", "")
+          and "de" in row.get("say.lang", "") and "environment" in row.get("say.lang", "") and "model" not in row, r)
+    check("list: a device line for a device that is not known gives a warning with the line number", "ghost" in r[2] and "line 3" in r[2], r[2])
+    edit("set while the environment has the key: exit 0 and a note that the environment wins", None, ("config", "set", "volume", "40"),
+         b"volume = 40\n", env={"TTT_VOLUME": "70"}, err=("environment",))
+    u, path = chome(link=True)
+    with open(os.path.join(u.h.root, "dotfiles-config"), "wb") as f:
+        f.write(b"quiet = 0\n")
+    r = crun(u, "config", "set", "volume", "40")
+    check("the file is a symbolic link: the link stays, and its target has the line",
+          r[0] == 0 and os.path.islink(path) and raw(path) == b"quiet = 0\nvolume = 40\n", (r, os.path.islink(path), raw(path)))
+    edit("no final end-of-line: the old last line gets one and keeps its text", b"quiet = 0", ("config", "set", "volume", "40"), b"quiet = 0\nvolume = 40\n")
+    edit("a CRLF file: a replaced line gets CRLF, the others are byte-equal", b"# a\r\nTTT_VOLUME=30\r\nquiet = 0\r\n",
+         ("config", "set", "volume", "40"), b"# a\r\nvolume = 40\r\nquiet = 0\r\n")
+    edit("a CRLF file: an added line gets CRLF", b"quiet = 0\r\n", ("config", "set", "volume", "40"), b"quiet = 0\r\nvolume = 40\r\n")
+    edit("config default kitchen on a CRLF file: every other line keeps its CR", b"# a\r\nquiet = 0\r\n", ("config", "default", "kitchen"),
+         b"# a\r\nquiet = 0\r\nTTT_DEVICE=kitchen\r\n")
+    odd = "voice = a\x0cb\nsay.lang = x\u2028y\n".encode()
+    edit("a value with a form feed or U+2028: that line stays one line, byte-equal", odd, ("config", "set", "volume", "40"), odd + b"volume = 40\n")
+    edit("TTT_DEVICE=kitchen, config set volume 40, and the device has its own value: the general line, and a note (R9)",
+         b"device.kitchen.volume = 20\n", ("config", "set", "volume", "40"), b"device.kitchen.volume = 20\nvolume = 40\n",
+         env={"TTT_DEVICE": "kitchen"}, err=("20", "ttt -C kitchen config set volume 40"))
+    for words, want in ((("config", ""), ("list", "get", "set", "unset", "keys")), (("config", "set", ""), ("volume", "ocr.engine", "model")),
+                        (("config", "get", "o"), ("ocr.engine", "opener")), (("config", "unset", ""), ("volume",))):
+        r = crun(u, "__complete", *words)
+        check("Tab after `ttt %s`: %s" % (" ".join(words).strip(), ", ".join(want)), r[0] == 0 and all(w in r[1].split() for w in want), r)
+    r = crun(u, "config", "--help")
+    check("config --help has the new usage lines",
+          r[0] == 0 and all(x in r[1] for x in ("ttt config list", "ttt config get KEY", "ttt config set KEY VALUE", "ttt config unset KEY", "ttt config keys")), r[1][:600])
+    check("no case of this group sent a request to the device", not any(x.dev.requests for x in USED), [len(x.dev.requests) for x in USED])
+
+
+GROUPS = {g.__name__: g for g in (flags, reader, model, commands)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
