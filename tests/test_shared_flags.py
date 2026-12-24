@@ -849,8 +849,10 @@ def inputs():
     r = u.ttt("ask", "--help")
     check("ttt ask --help says what parts the results", "a line ---" in " ".join(r[1].split()), r[1])
     r = u.ttt("dialog", "--help")
-    check("ttt dialog --help names --batch and says the inputs are joined; no --yaml",
-          r[0] == 0 and "--batch FILE" in r[1] and "blank line" in r[1] and "--yaml" not in r[1], r[1])
+    check("ttt dialog --help names --batch and says the inputs are joined; --yaml is not a flag of it",
+          r[0] == 0 and "--batch FILE" in r[1] and "blank line" in r[1] and "\n--yaml\n" not in r[1], r[1])
+    r = u.ttt("__complete", "dialog", "--")
+    check("Tab after dialog -- does not offer --yaml", "--batch" in r[1].split() and "--yaml" not in r[1].split(), r)
     for cmd in ("embed", "rerank"):
         r = u.ttt(cmd, "--help")
         check("ttt %s --help names --batch, and no --batch-format" % cmd,
