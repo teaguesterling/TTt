@@ -1,4 +1,5 @@
 # ttt config — plain KEY=VALUE (NOT shell; no command substitution or exec).
+# KEY is a plain name (letters, digits, _); a line with another key is reported and not read.
 # Copy to ~/.config/ttt/config (or point $TTT_CONFIG at it).
 #
 # Precedence:  --flag  >  environment variable  >  this file  >  built-in default.
