@@ -554,6 +554,25 @@ def mcp():
                 and msgs[:1] and msgs[0].startswith("tool error:") and u.left() == []), (r, msgs, u.left())
     case("a call to die(): the run ends with a message and no traceback; no server process is left", dead)
 
+    def slow_start():
+        u = unit(["never asked"])
+        u.mcp("echo", env={"ECHO_START_WAIT": "600"})
+        began = time.time()
+        r = u.ttt("ask", "-M", "./echo.json", "x", TTT_TOOL_TIMEOUT="2")
+        took = time.time() - began
+        time.sleep(0.5)
+        return (r[0] == 1 and took < 20 and "did not start" in r[2] and "Traceback" not in r[2]
+                and not to.chats(u.dev) and u.left() == []), (r, took, u.left())
+    case("a server that does not come up, TTT_TOOL_TIMEOUT=2: exit 1 with a message within the limit, "
+         "the model is not asked, and no server process is left", slow_start)
+
+    def grandchild():
+        u = unit([call("child"), "done"])
+        r = u.ttt("ask", "-M", "./echo.json", "x")
+        time.sleep(0.5)
+        return r[0] == 0 and r[1] == "done\n" and u.left() == [], (r, u.left())
+    case("a tool that starts a child process which stays: after the run, no child is left", grandchild)
+
     def limit():
         u = unit([call("echo", text="again")])
         r = u.ttt("ask", "-M", "./echo.json", "x", TTT_MAX_STEPS="2")
@@ -568,7 +587,7 @@ def mcp():
         r = u.ttt("ask", "-A", "helper", "-M", "./echo.json", "x")
         names = u.offered()
         return (r[0] == 0 and any(n.startswith("echo") for n in names) and any(n.startswith("held") for n in names)
-                and len(names) == 10), (r, names)
+                and len(names) == 12), (r, names)
     case("an agent with mcp: and a -M file: the tools of both servers are in the request", both)
 
     def steps_of(u):
