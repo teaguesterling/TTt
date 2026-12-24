@@ -648,7 +648,85 @@ def words():
           r[0] == 0 and {"--mcp", "--max-steps"} <= set(r[1].split()), r)
 
 
-GROUPS = {g.__name__: g for g in (fake, loop, settings, mcpfile, mcp, codesteps, words)}
+# The system message of `ask --code` before the shipped agent, with {path} for the folder.
+CODE_SYSTEM = (
+    "You are a precise code-intelligence agent working in the repo at {path}. "
+    "Answer the user's question by calling tools to gather FACTS — never guess "
+    "about code you haven't inspected. Analyze the PROJECT'S OWN code — ignore "
+    "vendored dependency trees (.venv, node_modules, site-packages); scope globs "
+    "to the project source (e.g. src/**/*.py or the top-level package), not blanket "
+    "**/*.py. Prefer the fewest calls that establish the "
+    "answer, then state it plainly and concisely.\n\n"
+    "squackit AST selectors are CSS-like (NOT XPath, NOT `function[name=...]`):\n"
+    "  .fn = any function   .cls = any class   .fn#NAME = function named NAME   .cls#NAME = class named NAME\n"
+    "  .fn:has(.call#X) = functions that call X\n"
+    "Every path and glob is relative to the repo root; absolute paths and `..` are refused.\n"
+    "The `source` arg is a file glob, e.g. **/*.py . Example: find(source='**/*.py', selector='.fn#ensure').\n"
+    "To LOCATE definitions use `find` (returns paths); `find_names` returns only names.\n"
+    "To understand ONE symbol (definition, callers, callees) use `investigate(name)`.")
+
+
+def shipped():
+    global skipped
+    print("== the shipped agents: code and librarian ==")
+    u = Tools()
+    log = os.path.join(u.h.root, "helper.log")
+    stub = os.path.join(u.h.root, "stubpy")
+    # A Python stand-in: the probe (-c) passes; a helper start is recorded, not run.
+    with open(stub, "w") as f:
+        f.write('#!/bin/sh\n[ "$1" = -c ] && exit 0\n'
+                '{ printf "%%s\\n" "$@"; echo "system=$TTT_SYSTEM_FILE"; } > %s\n' % log)
+    os.chmod(stub, 0o755)
+
+    def started(*words, **env):
+        if os.path.exists(log):
+            os.remove(log)
+        r = u.ttt(*words, TTT_CODE_PY=stub, TIIBRARIAN_PY=stub, **env)
+        got = open(log).read().splitlines() if os.path.exists(log) else None
+        if got:
+            got[0] = os.path.basename(got[0])
+        return r, got
+
+    r1, a1 = started("ask", "-A", "code", "q")
+    r2, a2 = started("ask", "--code", "q")
+    check("ask -A code and ask --code start the same helper with the same arguments",
+          r1[0] == r2[0] == 0 and a1 is not None and a1 == a2 and a1[0] == "tiiny-ask.py"
+          and a1[-1].endswith("share/agents/code.md"), (r1, a1, a2))
+    r1, a1 = started("ask", "-A", "librarian", "--topk", "3", "q")
+    r2, a2 = started("ask", "--librarian", "--topk", "3", "q")
+    check("ask -A librarian --topk 3 and ask --librarian --topk 3 start the same helper with the same arguments",
+          r1[0] == r2[0] == 0 and a1 is not None and a1 == a2 and a1[0] == "tiiny-librarian.py"
+          and "--topk" in a1 and a1[-1].endswith("share/agents/librarian.md"), (r1, a1, a2))
+    r, got = started("prompt", "-A", "code", "q")
+    check("prompt -A code: exit 2, a built-in agent works on ask only",
+          r[0] == 2 and "ask" in r[2] and got is None and not u.asked(), (r, got))
+    u.mcp("echo")
+    r, got = started("ask", "-A", "code", "-M", "./echo.json", "q")
+    check("ask -A code -M FILE: exit 2, with the reason", r[0] == 2 and "-M" in r[2] and got is None, (r, got))
+    r = u.ttt("ask", "--agent-list")
+    lines = dict(ln.split("\t", 1) for ln in r[1].splitlines() if "\t" in ln)
+    check("--agent-list has code and librarian with their descriptions",
+          r[0] == 0 and len(lines.get("code", "")) > 10 and len(lines.get("librarian", "")) > 10, r)
+    u.agent("code", "---\ndescription: mine\n---\nMy own code agent.\n")
+    r, got = started("ask", "-A", "code", "hi")
+    msgs, _ = u.chat()
+    check("a config agents/code.md with no builtin: is a plain agent, the person's first",
+          r[0] == 0 and got is None and msgs[:1] and msgs[0]["content"].strip() == "My own code agent.", (r, got, msgs[:1]))
+
+    if not shutil.which("squackit"):
+        skipped += 1
+        print("  skip  the system message of ask --code (no squackit)")
+        return
+    import test_ask_code_sandbox as sb
+    h, proj = sb.project()
+    r, _, sent = sb.run(h, proj, [])
+    first = json.loads(sent)[0]["messages"] if r[0] == 0 else []
+    check("the system message of ask --code is the text from before the shipped agent",
+          r[0] == 0 and first[:1] and first[0]["content"] == CODE_SYSTEM.replace("{path}", proj)
+          and [m["role"] for m in first[:2]] == ["system", "user"], (r, first[:1]))
+
+
+GROUPS = {g.__name__: g for g in (fake, loop, settings, mcpfile, mcp, codesteps, words, shipped)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
