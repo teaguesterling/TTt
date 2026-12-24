@@ -86,9 +86,17 @@ fi
 #   --flag  >  env var  >  config file  >  built-in default.
 TTT_CONFIG="${TTT_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/ttt/config}"
 if [ -f "$TTT_CONFIG" ]; then
+  _n=0
   while IFS='=' read -r _k _v; do
+    _n=$((_n + 1))
     _k="${_k%%[[:space:]]*}"; _k="${_k##[[:space:]]}"
     case "$_k" in ''|'#'*) continue;; esac
+    # The key must be a plain name before bash expands anything with it: an index
+    # such as x[$(cmd)] would run cmd in the ${!_k} below.
+    if ! [[ "$_k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+      echo "ttt: $TTT_CONFIG line $_n: the name before = is not a setting name; the line is not read" >&2
+      continue
+    fi
     [ -n "${!_k:-}" ] && continue                     # env already set -> it wins
     _v="${_v#"${_v%%[![:space:]]*}"}"; _v="${_v%"${_v##*[![:space:]]}"}"  # trim
     _v="${_v#\"}"; _v="${_v%\"}"                       # strip surrounding quotes
