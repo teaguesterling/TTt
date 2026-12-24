@@ -1217,7 +1217,7 @@ Blue.
 - `-T` on the command line wins over the agent's `template:`.
 - A key that ttt does not read (such as `tools:` in a Claude Code agent file) gives a warning, and the file still works.
 - `mcp:` gives the model tools, as `-M` does: see "Tools" below. `max_steps:` sets the step limit for them.
-- Two agents ship with ttt, `code` and `librarian`. They work on `ttt ask` only: `ttt ask -A code` is `ttt ask --code`, and `ttt ask -A librarian` is `ttt ask --librarian`. Their line `builtin:` names ttt's own tools, so they take no `-M`. To change the prompt, put your own `agents/code.md` in the ttt config directory and keep the line `builtin: code`. In it, `{path}` is the folder.
+- Two agents ship with ttt, `code` and `librarian`. They work on `ttt ask` only: `ttt ask -A code` is `ttt ask --code`, and `ttt ask -A librarian` is `ttt ask --librarian`. Their line `builtin:` names ttt's own tools, so they take no `-M`. To change the prompt, put your own `agents/code.md` in the ttt config directory and keep the line `builtin: code`. In it, `{path}` is the folder. An agent of your own also goes with them: with `ttt ask -A terse --code`, the model gets the text of `terse` first, then the code prompt.
 - With `TTT_VIA_WOOLLAMA=1`, the router picks the model. So `-A`, `--model` and `--model-list` are refused on `code`, `review`, `judge` and `decide`.
 
 `ttt do` still works, and it will move to a plugin. `ttt help` no longer lists it.
@@ -1247,7 +1247,8 @@ You wrote that the beans go in after the last frost.
 - With tools, the answer is printed when it is complete, not as it arrives. `-v` prints one line for each tool call, with the name and the time, and never the arguments or the result.
 - The model is asked at most 12 times. `--max-steps N` changes that, then `TTT_MAX_STEPS`, then the agent's `max_steps:`, then the `tools.max_steps` setting. With no answer at the limit, ttt prints one line and the exit code is 1. `ttt ask --code` has the same limit and the same exit code; before this version it was exit 0.
 - The model gets at most 8000 characters of one tool result (`TTT_TOOL_CHARS`, then `tools.chars`), and a last line says how much was cut. A picture in a result becomes the line `[image omitted]`.
-- A tool call has 120 seconds (`TTT_TOOL_TIMEOUT`, then `tools.timeout`). A call that is late, or a server that stops, gives the model the text `tool error: …`, and the run goes on.
+- A tool call has 120 seconds (`TTT_TOOL_TIMEOUT`, then `tools.timeout`). A call that is late, or a server that stops, gives the model the text `tool error: …`, and the run goes on. The start of the servers has the same limit, and 10 seconds at least: with a server that does not come up, ttt prints one line and the exit code is 1. When the run ends, ttt also ends the programs that a server started and left (on Linux; a program that made itself a daemon is not seen).
+- `ttt config set` refuses 0 for `tools.max_steps`, `tools.chars` and `tools.timeout`. For `tools.pass` and `tools.deny` it refuses a comma: put a blank between the names, or give one on each line.
 - `-M` needs the `fastmcp` package. ttt looks for a Python that has it: the one that `TTT_CODE_PY` names, the one behind `squackit`, then its own. With none, the exit code is 3.
 - With `TTT_VIA_WOOLLAMA=1`, `-M` and `--max-steps` are refused on `code`, `review`, `judge` and `decide`.
 - `--max-steps` with no tools is exit 2. `ttt ask --code` and `ttt ask --librarian` have their own tools and take no `-M`.

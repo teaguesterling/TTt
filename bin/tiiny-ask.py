@@ -387,9 +387,12 @@ SELECTOR_GUIDE = (
 def system_prompt(path):
     """The body of the agent file (share/agents/code.md, or the person's own with
     `builtin: code`), with the folder where it says {path}, then the selector guide.
-    The name leaves the environment: tiinylib would add the body a second time."""
-    agent = os.environ.pop("TTT_SYSTEM_FILE", "") or os.path.join(
-        os.path.dirname(HERE), "share", "agents", "code.md")
+    The name leaves the environment: tiinylib would add the body a second time.
+    With -A NAME of the person's own, bin/ttt names the shipped file in
+    TTT_BUILTIN_FILE; that agent stays in TTT_SYSTEM_FILE, and tiinylib puts its
+    body before this prompt."""
+    agent = (os.environ.pop("TTT_BUILTIN_FILE", "") or os.environ.pop("TTT_SYSTEM_FILE", "")
+             or os.path.join(os.path.dirname(HERE), "share", "agents", "code.md"))
     if not os.path.isfile(agent):
         refuse(f"the agent file {agent} is not there; ask --code reads its prompt from it "
                "(ttt needs its share/ folder beside bin/)")

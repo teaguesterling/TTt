@@ -13,6 +13,7 @@ answer is streamed: it is printed when the model stops calling tools.
 import argparse
 import asyncio
 import json
+import logging
 import os
 import signal
 import sys
@@ -31,6 +32,10 @@ except ImportError:
     print("tiiny-chat: needs fastmcp; run it through ttt, which finds a python that has it",
           file=sys.stderr)
     sys.exit(3)
+
+# The MCP client logs each line of a server that is not JSON-RPC, with a traceback.
+# ttt gives its own one line for a server that fails.
+logging.getLogger("mcp").setLevel(logging.CRITICAL)
 
 NONE = object()
 START_FLOOR = 10   # seconds
