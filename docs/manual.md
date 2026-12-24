@@ -1252,6 +1252,71 @@ You wrote that the beans go in after the last frost.
 - With `TTT_VIA_WOOLLAMA=1`, `-M` and `--max-steps` are refused on `code`, `review`, `judge` and `decide`.
 - `--max-steps` with no tools is exit 2. `ttt ask --code` and `ttt ask --librarian` have their own tools and take no `-M`.
 
+### Many inputs: `--text`, `--file`, `--batch`
+
+The commands that take a text take more than one. `--text` and `--file` can be given again, and `--batch FILE` gives one input for each line of a file.
+
+| Input | What it is |
+|---|---|
+| `--text TEXT`, given again for more | one input each |
+| `--file FILE`, given again for more | the whole file is one input |
+| `--batch FILE` | each line of the file that is not empty is an input |
+| `TEXT`, or `-` for a pipe | one input, as before |
+
+They add up in this order: `--text`, `--file`, `--batch`, then the argument. `-` (the pipe) can be named one time.
+
+What you get depends on the command:
+
+| Commands | With more than one input |
+|---|---|
+| `ask`, `prompt`, `code`, `review`, `options` | one result for each input, with a line `---` between them |
+| `image`, `say`, `music` | one file for each input, and stdout gets the paths |
+| `dialog`, `options --pick`, `prompt --dialog` | the inputs are one text, with a blank line between them |
+| `embed`, `rerank` | `--file` is one item for each line, as before; `--batch FILE` is the same as `--file` |
+| `classify` | see [Quick answers from a decision model](#quick-answers-from-a-decision-model) |
+
+The transcripts below are from the test device of the test suite, not from a real unit.
+
+```
+$ ttt ask --text "Capital of France?" --text "Capital of Italy?"
+Paris.
+---
+Rome.
+$ ttt ask --batch questions.txt --json
+{"n": 1, "label": "Capital of France?", "text": "Capital of France?", "result": "Paris."}
+{"n": 2, "label": "Capital of Italy?", "text": "Capital of Italy?", "result": "Rome."}
+$ ttt ask --batch questions.txt --yaml
+n: 1
+label: "Capital of France?"
+text: |2-
+  Capital of France?
+result: |2-
+  Paris.
+---
+n: 2
+label: "Capital of Italy?"
+text: |2-
+  Capital of Italy?
+result: |2-
+  It is Rome.
+  It was the capital before, too.
+$ ttt image --text "a fox" --text "a hen" --out farm.png
+farm-1.png
+farm-2.png
+```
+
+- **An answer can hold a line `---` of its own.** Then the plain output cannot be parted again. `--json` and `--yaml` give records that can: one JSON object on a line, or one YAML document for each input. A record has `n`, `label` (the first 40 characters of the input), `text` and `result`.
+- `--batch-format` says how to read the batch: `lines` (the default), `jsonl` or `yaml`. `jsonl` and `yaml` also read the records of `--json` and `--yaml`, and the input is then the `result` of each record. So one run can feed the next: `ttt ask --batch q.txt --json | ttt prompt -T shorten --batch - --batch-format jsonl`.
+- A record that has an `error` and no `result` is left out of a batch, with a warning.
+- `-T` is applied to each input. The `text` of a record is the input, not the filled template.
+- If the device refuses one input (it is too long, for example), its result is `ERROR`, a tab and its label, or a record with `error`. The cause goes to stderr with the number of the input, the other inputs still run, and the exit code is 1.
+- If the device itself fails, the run stops there. The results before it are printed, and stderr names the input.
+- `image`, `say` and `music`: `--out NAME.EXT` gives `NAME-1.EXT`, `NAME-2.EXT`, and so on. `--out -` takes one input only.
+- With `-R`, the models go back one time, after the last input.
+- The results are printed when each input is complete, not as the answer arrives. One input with no `--batch` is as before.
+- `review` is the one command where each argument is an input: `ttt review a.py b.py` gives two reviews.
+- `options --json` with one input prints its list, as before. With more than one, each record's `result` is the list.
+
 ### Image: see the picture
 
 `ttt image` writes a PNG and prints its path. Three flags let you see it.
