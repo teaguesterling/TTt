@@ -12,6 +12,7 @@ import sys
 import time
 
 os.environ["FASTMCP_ENV_FILE"] = "/dev/null"
+os.environ["FASTMCP_LOG_LEVEL"] = "ERROR"  # no start line on stderr: a test counts the lines of ttt
 from fastmcp import FastMCP  # noqa: E402
 
 PIDS = sys.argv[1] if len(sys.argv) > 1 else ""

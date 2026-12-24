@@ -270,6 +270,8 @@ def settings():
 
 SECRETS = ("TIINY_AUTH_KEY", "TIINY_API_KEY", "TIINY_KEY", "TIINY_TOKEN", "TIINY_TOKEN_FILE",
            "TIINY_MAIN_PASSWORD", "TIINY_HOST", "WOOLLAMA_URL", "TTT_X", "TL_Y", "OTHER_SECRET")
+# The test home sets these two to reach the fake device: their names are checked, not replaced.
+LIVE = ("TIINY_AUTH_KEY", "TIINY_HOST")
 ECHO = os.path.join(HERE, "mcp_echo.py")
 
 
@@ -496,7 +498,7 @@ def mcp():
 
     def no_secret():
         u = unit([call("env"), "done"])
-        r = u.ttt("ask", "-M", "./echo.json", "x", **{n: "SECRET-" + n for n in SECRETS if n != "TIINY_HOST"})
+        r = u.ttt("ask", "-M", "./echo.json", "x", **{n: "SECRET-" + n for n in SECRETS if n not in LIVE})
         got = "\n".join(u.tool_messages())
         return (r[0] == 0 and "PATH=" in got and "SECRET-" not in got and u.dev.key not in got
                 and not any(n + "=" in got for n in SECRETS)), (r, got[:600])
@@ -505,7 +507,7 @@ def mcp():
     def passed():
         u = unit([call("env"), "done"])
         sf.put(u.conf, "tools.pass = OTHER_SECRET\ntools.pass = TIINY_*\n")
-        r = u.ttt("ask", "-M", "./echo.json", "x", **{n: "SECRET-" + n for n in SECRETS if n != "TIINY_HOST"})
+        r = u.ttt("ask", "-M", "./echo.json", "x", **{n: "SECRET-" + n for n in SECRETS if n not in LIVE})
         got = "\n".join(u.tool_messages())
         return (r[0] == 0 and "OTHER_SECRET=SECRET-OTHER_SECRET" in got
                 and not any(line.startswith(("TIINY_", "WOOLLAMA", "TTT_", "TL_")) for line in got.splitlines())), (r, got[:600])
