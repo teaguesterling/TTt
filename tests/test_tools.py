@@ -714,10 +714,21 @@ def shipped():
           r[0] == 0 and got is None and msgs[:1] and msgs[0]["content"].strip() == "My own code agent.", (r, got, msgs[:1]))
 
     if not shutil.which("squackit"):
-        skipped += 1
-        print("  skip  the system message of ask --code (no squackit)")
+        skipped += 2
+        print("  skip  the system message of ask --code; a ttt with no share/ folder (no squackit)")
         return
     import test_ask_code_sandbox as sb
+    h, proj = sb.project()
+    alone = os.path.join(h.root, "alone", "bin")
+    shutil.copytree(BIN, alone, ignore=shutil.ignore_patterns(".venv", "__pycache__"))
+    dev = FakeDevice(running=[CHAT], reply="done").start()
+    p = subprocess.run([os.path.join(alone, "ttt"), "ask", "--code", proj, "where is main"],
+                       capture_output=True, text=True, timeout=200, cwd=h.root, stdin=subprocess.DEVNULL,
+                       env=h.legacy(dev, SQUACKIT=shutil.which("squackit")))
+    check("a ttt with no share/ folder beside bin/: ask --code says which file it needs, with no traceback",
+          p.returncode == 3 and "share/agents/code.md" in p.stderr and "Traceback" not in p.stderr
+          and not to.chats(dev), (p.returncode, p.stderr[-400:]))
+    dev.stop()
     h, proj = sb.project()
     r, _, sent = sb.run(h, proj, [])
     first = json.loads(sent)[0]["messages"] if r[0] == 0 else []

@@ -482,12 +482,6 @@ def agent():
     r = u.ttt("ask", "-A", "nope", "hi")
     check("-A with a name that is not there: exit 2, both places are named, the device is asked nothing",
           r[0] == 2 and ".config/ttt/agents/nope.md" in r[2] and "share/agents/nope.md" in r[2] and not u.asked(), (r, u.asked()))
-    for front in ("builtin: code",):      # `mcp:` works since stage C2: tests/test_tools.py
-        u = Unit()
-        u.agent("tooled", "---\n%s\n---\nbody\n" % front)
-        r = u.ttt("ask", "-A", "tooled", "hi")
-        check("stage C1: an agent with `%s` is refused, because this ttt has no tools yet" % front,
-              r[0] == 2 and "tools" in r[2] and not u.asked(), (r, u.asked()))
     u = Unit()
     u.agent("terse", TERSE)
     for words in (("say", "hi"), ("embed", "hi"), ("load", CHAT)):

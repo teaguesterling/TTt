@@ -150,6 +150,9 @@ def same_squackit():
     # A copy of bin/ with a venv beside it, and a different squackit on PATH.
     copy = os.path.join(h.root, "copy", "bin")
     shutil.copytree(os.path.dirname(td.TTT), copy, ignore=shutil.ignore_patterns(".venv"))
+    share = os.path.join(os.path.dirname(os.path.dirname(td.TTT)), "share")
+    if os.path.isdir(share):          # the shipped agents: ask --code reads its prompt there
+        shutil.copytree(share, os.path.join(h.root, "copy", "share"))
     os.makedirs(os.path.join(copy, ".venv", "bin"))
     beside = os.path.join(copy, ".venv", "bin", "squackit")
     for name, path in (("beside", beside), ("on-path", os.path.join(h.bin, "squackit"))):
