@@ -141,15 +141,17 @@ if [ -f "$TTT_CONFIG" ]; then
     case "$_k" in *.*) _first[${_k%%.*}]=1;; esac
   done < "$HERE/config-keys.tsv"
   _cw() { echo "ttt: $TTT_CONFIG line $1: $2" >&2; }
+  # ASCII spaces only, whatever the locale says: tiiny-config.py has the same list.
+  _ws=$' \t\v\f\r'
   _n=0
   while IFS= read -r _line || [ -n "$_line" ]; do
     _n=$((_n + 1)); _line="${_line%$'\r'}"
-    _line="${_line#"${_line%%[![:space:]]*}"}"
+    _line="${_line#"${_line%%[!$_ws]*}"}"
     case "$_line" in ''|'#'*) continue;; esac
     case "$_line" in *=*) ;; *) _cw "$_n" "the line has no =; it is not read"; continue;; esac
     _k="${_line%%=*}"; _v="${_line#*=}"
-    _k="${_k%"${_k##*[![:space:]]}"}"
-    _v="${_v#"${_v%%[![:space:]]*}"}"; _v="${_v%"${_v##*[![:space:]]}"}"
+    _k="${_k%"${_k##*[!$_ws]}"}"
+    _v="${_v#"${_v%%[!$_ws]*}"}"; _v="${_v%"${_v##*[!$_ws]}"}"
     _v="${_v#\"}"; _v="${_v%\"}"
     _id=""; _dn=""
     if [[ "$_k" =~ ^[A-Z_][A-Z0-9_]*$ ]]; then

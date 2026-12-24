@@ -15,6 +15,8 @@ listed too, but that file is the user's to edit. Nothing here contacts a device,
 and no key is ever printed.
 """
 import argparse
+import contextlib
+import fcntl
 import os
 import re
 import sys
@@ -25,6 +27,7 @@ import tiinylib as t
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 ENV_NAME = re.compile(r"[A-Z_][A-Z0-9_]*")
 BOOL = ("1", "0", "true", "false", "yes", "no", "on", "off")
+WS = " \t\v\f\r"        # the spaces that the reader in ttt removes: ASCII only
 
 
 def table():
@@ -105,11 +108,11 @@ def read_raw(path):
 def parse(line):
     """One line of the config file -> (device name or "", environment name, value),
     or None for a line that sets nothing. The rules are those of the reader in ttt."""
-    line = line.rstrip("\r").lstrip()
+    line = line.rstrip("\r").lstrip(WS)
     if not line or line.startswith("#") or "=" not in line:
         return None
     key, value = line.split("=", 1)
-    key, value = key.rstrip(), value.strip()
+    key, value = key.rstrip(WS), value.strip(WS)
     value = value[1:] if value.startswith('"') else value
     value = value[:-1] if value.endswith('"') else value
     if ENV_NAME.fullmatch(key):
@@ -140,6 +143,28 @@ def change(env, device, new):
     first of them, or comes last. Lines are split on \\n only, and each other line
     keeps its bytes. -> how many lines went."""
     path = settings_file()
+    with locked(path):
+        return _change(path, env, device, new)
+
+
+@contextlib.contextmanager
+def locked(path):
+    """One writer at a time: a second ttt waits here, then reads what the first
+    wrote. The lock is on the folder of the file, so no lock file stays behind."""
+    folder = os.path.dirname(os.path.realpath(path))
+    try:
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        fd = os.open(folder, os.O_RDONLY)
+    except OSError as e:
+        raise t.DeviceError("cannot write %s: %s" % (path, e), "config") from None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _change(path, env, device, new):
     text = read_raw(path)
     end = "\r\n" if text.split("\n", 1)[0].endswith("\r") else "\n"
     lines = text.split("\n")
@@ -160,7 +185,7 @@ def change(env, device, new):
     if new is not None and not placed:
         out.append(new + end.rstrip("\n"))
     if gone or new is not None:
-        write(path, "".join(ln + "\n" for ln in out), 0o644)
+        write(path, "".join(ln + "\n" for ln in out))      # a new file: 0600
     return gone
 
 
@@ -256,7 +281,7 @@ def check_value(key, kind, value):
         raise Usage("%s takes a number, not '%s'" % (key, t.printable(value)))
     if kind == "bool" and value.lower() not in BOOL:
         raise Usage("%s takes 1 or 0, not '%s'" % (key, t.printable(value)))
-    if value != value.strip() or value[:1] == '"' or value[-1:] == '"':
+    if value != value.strip(WS) or value[:1] == '"' or value[-1:] == '"':
         raise Usage("a value cannot start or end with a space or a quote mark")
 
 

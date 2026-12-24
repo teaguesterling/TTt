@@ -1321,12 +1321,12 @@ This transcript is from a test home with one named device and no real device beh
 
 **Older lines.** A line with an environment name in upper case, such as `TTT_VOLUME=40`, is exported as it stands, as before. `TTT_VOLUME` and `volume` are one key.
 
-**What the file can do.** The file is trusted like a shell start file: a person who can write it can change what `ttt` and its child programs do. A line with an upper-case environment name is exported to them. `ttt` does not read these names from the file, and gives a warning: `PATH`, `BASH_ENV`, `ENV`, `IFS`, `PYTHONPATH`, `PYTHONSTARTUP` and each name that starts with `LD_`. That list is not complete. Keep the file writable only by you.
+**What the file can do.** The file is trusted like a shell start file: a person who can write it can change what `ttt` and its child programs do. A line with an upper-case environment name is exported to them. `ttt` does not read these names from the file, and gives a warning: `PATH`, `BASH_ENV`, `ENV`, `IFS`, `PYTHONPATH`, `PYTHONSTARTUP` and each name that starts with `LD_`. That list is not complete. Keep the file writable only by you. `ttt config set` makes a new file readable only by you (mode 0600), and keeps the mode of a file that exists. Only spaces and tabs around a key or a value are removed; another kind of space, such as a no-break space, stays a part of the name or the value.
 
 Three kinds of line have no effect, and each gives a warning with the line number:
 
 - a name from the list above;
-- a name that is no setting and is not all in upper case, such as `volme = 40` or `http_proxy=x`;
+- a name that is no setting and is not all in upper case, such as `volme = 40` or `http_proxy=x` (set a name such as `http_proxy` in your shell, or use its upper-case form);
 - a line with no `=`, or with a name that has other characters, such as `x[0]=1`.
 
 A key on two lines: the later line wins, with a warning that names both lines. Before this version, the first line won.
