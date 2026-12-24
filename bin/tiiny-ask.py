@@ -36,6 +36,7 @@ except ImportError:
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import tiinylib  # noqa: E402  (which device, its key, and the request)
+import tiinytools  # noqa: E402  (the tool loop and its limits)
 
 
 def squackit_bin():
@@ -64,7 +65,7 @@ def squackit_bin():
           "           Install squackit, or set SQUACKIT=/path/to/squackit.", file=sys.stderr)
     raise SystemExit(3)
 ROUTE = os.environ.get("TIINY_ROUTE", "default")  # device model id; 'default' = the loaded one
-MAX_STEPS = 12
+RESULT_CHARS = 2000  # of one tool result; squackit's answers are short
 # squackit's default modules, minus `conversations`: that one reads every Claude
 # Code log under ~/.claude/projects into memory at startup (measured: 300 s and
 # 7 GB on one workstation, against 5 s and 0.3 GB without), and no tool below uses
@@ -399,22 +400,22 @@ async def ask(question, path, quiet):
         with pack(path) as copy:
             # The real path: a link such as ~/.local/bin/squackit is not in the jail.
             command = with_copy(jail, copy.fileno(), full) + [os.path.realpath(squackit)]
+            broke = False
             try:
                 answer = await converse(question, path, quiet, command)
             except Exception:
                 if not os.pread(full, 4, 0):
                     raise
-                answer = None  # said below: /work was full, and that broke the run
+                answer, broke = None, True  # said below: /work was full, and that broke the run
             if os.pread(full, 4, 0):
                 refuse("the copy ran out of space in the jail's /work (the copy plus "
                        f"{WORK_MARGIN_MB} MB), so squackit's answers cannot be trusted; "
                        "point `ask --code` at a smaller folder")
             if answer is not None:
                 print(answer)
-
-def schema_of(tool):
-    # fastmcp warns on `inputSchema` since MCP SDK v2; older fastmcp has only that.
-    return tool.input_schema if hasattr(tool, "input_schema") else tool.inputSchema
+            elif not broke:
+                print("(tiiny-ask: reached step limit without a final answer)", file=sys.stderr)
+                raise SystemExit(1)
 
 
 async def converse(question, path, quiet, command):
@@ -425,11 +426,7 @@ async def converse(question, path, quiet, command):
     def log(m):
         if not quiet: tiinylib.note(m)
     async with Client(cfg) as sq:
-        avail = {t.name: t for t in await sq.list_tools()}
-        oai = [{"type": "function", "function": {
-                    "name": n, "description": TOOLSET[n],
-                    "parameters": schema_of(avail[n]) or {"type": "object", "properties": {}}}}
-               for n in TOOLSET if n in avail]
+        oai = tiinytools.as_functions(await sq.list_tools(), TOOLSET)
         log(f"[tiiny-ask] repo={path} model={ROUTE} tools={[t['function']['name'] for t in oai]}")
         messages = [
             {"role": "system", "content":
@@ -442,31 +439,16 @@ async def converse(question, path, quiet, command):
              f"answer, then state it plainly and concisely.\n\n{SELECTOR_GUIDE}"},
             {"role": "user", "content": question},
         ]
-        for step in range(1, MAX_STEPS + 1):
-            ch = chat(messages, oai, max_tokens=900)
-            msg = ch["message"]; messages.append(msg)
-            calls = msg.get("tool_calls") or []
-            if not calls:
-                return (msg.get("content") or "").strip()
-            for c in calls:
-                name = c["function"]["name"]
-                try: args = json.loads(c["function"]["arguments"] or "{}")
-                except Exception: args = {}
-                log(f"  · {name}({json.dumps(args)[:100]})")
-                try:
-                    why = refusal(name, args, path)
-                    if why:
-                        out = f"refused: {why}"
-                    else:
-                        res = await sq.call_tool(name, args)
-                        out = "".join(getattr(b, "text", "") for b in (res.content or []))
-                        # paths stay relative to the project, as the model must give them
-                        out = out.replace(WORK + "/", "")[:2000]
-                        if not out.strip(): out = "(no results)"
-                except Exception as e:
-                    out = f"tool error: {e}"
-                messages.append({"role": "tool", "tool_call_id": c["id"], "content": out})
-        print("(tiiny-ask: reached step limit without a final answer)", file=sys.stderr)
+
+        def gate(name, args):
+            log(f"  · {name}({json.dumps(args)[:100]})")
+            return refusal(name, args, path)
+
+        # paths stay relative to the project, as the model must give them
+        return await tiinytools.loop(
+            sq, messages, lambda m, tools: chat(m, tools, max_tokens=900), oai,
+            max_steps=tiinytools.steps(), limit=RESULT_CHARS, timeout=tiinytools.timeout(),
+            refuse=gate, rewrite=lambda text: text.replace(WORK + "/", ""))
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
