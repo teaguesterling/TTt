@@ -50,11 +50,20 @@ class Names:
     def here(self, rel, text="x"):
         return put(os.path.join(self.cwd, rel), text)
 
-    def find(self, kind, value):
+    def run(self, *words):
         env = {"PATH": "/usr/bin:/bin", "HOME": self.h.root, "XDG_CONFIG_HOME": self.cfg}
-        p = subprocess.run([sys.executable, "-I", self.script, "find", kind, value], cwd=self.cwd,
+        p = subprocess.run([sys.executable, "-I", self.script, *words], cwd=self.cwd,
                            env=env, capture_output=True, text=True, timeout=30)
-        return p.returncode, p.stdout.strip(), p.stderr
+        return p.returncode, p.stdout, p.stderr
+
+    def find(self, kind, value):
+        r = self.run("find", kind, value)
+        return r[0], r[1].strip(), r[2]
+
+    def agent(self, value):
+        """(rc, the output lines, stderr) of `agent VALUE`."""
+        r = self.run("agent", value)
+        return r[0], r[1].split("\n")[:-1] if r[1] else [], r[2]
 
 
 def same(a, b):
@@ -123,6 +132,98 @@ def find():
     check("a path that does not exist: exit 2", refused(r), r)
     r = n.find("skills", "x")
     check("an unknown kind: exit 2, no traceback", refused(r), r)
+
+
+LIBRARIAN = """---
+name: librarian
+description: Answers from the tiibrarian corpus, with citations.
+model: fast            # a role, an alias or a model id; optional
+mcp: librarian         # a name or a path, or a list of them; optional
+template: cite         # a name or a path; optional
+max_steps: 6           # optional
+---
+You answer only from the passages that the tools return. Cite each claim as [n].
+"""
+
+
+def agentfile():
+    print("== tiiny-names.py agent: one markdown file, read without PyYAML ==")
+    n = Names()
+    a = n.config("agents/librarian.md", LIBRARIAN)
+    mcp = n.config("mcp/librarian.json", "{}")
+    cite = n.config("templates/cite.md")
+    r = n.agent("librarian")
+    check("the example of the design: path, model, template, max_steps, builtin, then the MCP file",
+          r[0] == 0 and len(r[1]) == 6 and same(r[1][0], a) and r[1][1] == "fast" and same(r[1][2], cite)
+          and r[1][3] == "6" and r[1][4] == "" and same(r[1][5], mcp) and not r[2], r)
+    r2 = n.run("agent-body", a)
+    check("agent-body prints the system prompt, without the frontmatter",
+          r2[0] == 0 and r2[1].strip() == "You answer only from the passages that the tools return. Cite each claim as [n].", r2)
+
+    for label, lines in (("[a, ./b.json]", "mcp: [a, ./b.json]"), ("- item lines", "mcp:\n  - a\n  - ./b.json")):
+        n = Names()
+        d = os.path.join(n.h.root, "elsewhere")
+        a = put(os.path.join(d, "x.md"), "---\n%s\n---\nbody\n" % lines)
+        ca, b = n.config("mcp/a.json", "{}"), put(os.path.join(d, "b.json"), "{}")
+        r = n.agent(a)
+        check("mcp as %s: two files; a path starts at the agent file's folder" % label,
+              r[0] == 0 and len(r[1]) == 7 and same(r[1][5], ca) and same(r[1][6], b), r)
+
+    n = Names()
+    n.config("agents/p.md", "---\nmcp: pantry\ntemplate: pantry\n---\nbody\n")
+    cm, ct = n.config("mcp/pantry.json", "{}"), n.config("templates/pantry.md")
+    n.here("pantry", "{}")
+    r = n.agent("p")
+    check("inside an agent file a name never means a file in the current folder",
+          r[0] == 0 and same(r[1][2], ct) and same(r[1][5], cm), r)
+    n.config("agents/q.md", "---\nmcp: nope\n---\nbody\n")
+    r = n.agent("q")
+    check("an agent that names an MCP file that is not there: exit 2, the place is named",
+          r[0] == 2 and "mcp/nope.json" in r[2] and "Traceback" not in r[2], r)
+
+    n = Names()
+    n.config("agents/cc.md", "---\nname: cc\ncolor: red\ntools: Read, Grep\n---\nbody\n")
+    r = n.agent("cc")
+    check("an unknown key and a Claude Code tools: line: exit 0, one warning for each",
+          r[0] == 0 and r[2].count("color") == 1 and r[2].count("tools") == 1 and len(r[2].strip().split("\n")) == 2, r)
+    n.config("agents/plain.md", "Just a prompt.\n")
+    r = n.agent("plain")
+    r2 = n.run("agent-body", r[1][0]) if r[1] else (1, "", "")
+    check("no frontmatter: the whole file is the body",
+          r[0] == 0 and r[1][1:5] == ["", "", "", ""] and r2[1].strip() == "Just a prompt.", (r, r2))
+    n.config("agents/quoted.md", '---\nmodel: "smart"\nbuiltin: \'code\'\n---\nbody\n')
+    r = n.agent("quoted")
+    check("quotes around a value are removed", r[0] == 0 and r[1][1] == "smart" and r[1][4] == "code", r)
+
+    for label, front in (("max_steps: many", "max_steps: many"), ("max_steps: 0", "max_steps: 0"),
+                         ("a carriage return in a value", "model: a\rb"), ("a NUL in a value", "model: a\x00b"),
+                         ("a model that starts with a dash", "model: -x"),
+                         ("a line with no colon", "nonsense")):
+        n = Names()
+        n.config("agents/bad.md", "---\n%s\n---\nbody\n" % front)
+        r = n.agent("bad")
+        check("%s: exit 2, a message of ttt's own, no output" % label,
+              r[0] == 2 and not r[1] and r[2].startswith("ttt: ") and "Traceback" not in r[2], r)
+    n = Names()
+    n.config("agents/open.md", "---\nmodel: fast\nbody with no end line\n")
+    r = n.agent("open")
+    check("no closing --- line: exit 2", r[0] == 2 and not r[1] and r[2].startswith("ttt: "), r)
+    big = "word " * 210000
+    a = n.config("agents/big.md", "---\nmodel: fast\n---\n" + big)
+    r = n.agent("big")
+    r2 = n.run("agent-body", a)
+    check("a 1 MB body: read, and agent-body prints all of it",
+          r[0] == 0 and r2[0] == 0 and r2[1].strip() == big.strip(), (r[0], r[2][:200], len(r2[1])))
+
+    n = Names()
+    n.config("agents/mine.md", "---\ndescription: My own.\n---\nbody\n")
+    n.config("agents/code.md", "---\ndescription: Mine, in place of the shipped one.\n---\nbody\n")
+    put(os.path.join(n.shipped, "code.md"), "---\ndescription: Shipped code.\n---\nbody\n")
+    put(os.path.join(n.shipped, "librarian.md"), "---\ndescription: Shipped\tlibrarian.\n---\nbody\n")
+    r = n.run("agent-list")
+    check("agent-list: NAME, a tab, DESCRIPTION; the person's first, and a shipped one that the person replaced is left out",
+          r[0] == 0 and r[1].split("\n")[:-1] == ["code\tMine, in place of the shipped one.", "mine\tMy own.",
+                                                   "librarian\tShipped librarian."], r)
 
 
 class Unit:
@@ -258,7 +359,7 @@ def template():
           r[0] == 0 and r2[0] == 0 and (n1, n2) == (0, 1), (r[0], r2[0], r2[2][-200:], n1, n2))
 
 
-GROUPS = {g.__name__: g for g in (find, template)}
+GROUPS = {g.__name__: g for g in (find, template, agentfile)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
