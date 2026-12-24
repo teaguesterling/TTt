@@ -160,7 +160,63 @@ def broken():
     check("20 writers at once give 20 whole lines", n == 20, n)
 
 
-GROUPS = {g.__name__: g for g in (own, vendor, who, broken)}
+def shown():
+    print("== ttt changes ==")
+    recs = [dict(v=1, unit="unit-a", model="q/one", event="loaded", at="2026-01-02T03:04:05-08:00",
+                 who="claude@01234567", how="ttt", why="a test", match="claimed", default_after="q/one"),
+            dict(v=1, unit="unit-b", model="q/two", event="dropped", at="2026-01-02T03:05:05-08:00",
+                 not_before="2026-01-02T03:04:05-08:00", who="", how="", why="", match="none"),
+            dict(v=1, unit="unit-a", model="q/three", event="loaded", at="2026-01-02T03:06:05-08:00",
+                 who="ua:pi", how="woollama", why="", match="consistent"),
+            dict(v=1, unit="unit-a", model="q/four\x1b[31m", event="deleted", at="2026-01-02T03:07:05-08:00",
+                 who="", how="", why="", match="no-log")]
+    h = Home()
+    text = "".join(json.dumps(r) + "\n" for r in recs)
+    h.write("log/changes.jsonl", text)
+    env = h.env(TTT_CHANGES_DIR=h.root + "/log")
+    r = h.ttt("changes", env=env)
+    rows = r[1].splitlines()
+    check("one line for each change, newest last, under a header",
+          r[0] == 0 and len(rows) == 5 and "q/one" in rows[1] and "q/four" in rows[4], r)
+    rows += [""] * 5
+    check("time, unit, event, model, who and why are there",
+          all(w in rows[1] for w in ("2026-01-02 03:04", "unit-a", "loaded", "q/one", "claude@01234567", "a test")),
+          rows[1])
+    check("no claim is `unexplained`", "unexplained" in rows[2], rows[2])
+    check("a weaker match ends in ?", "ua:pi?" in rows[3], rows[3])
+    check("no woollama data is `log not available`, not unexplained",
+          "log not available" in rows[4] and "unexplained" not in rows[4], rows[4])
+    check("an escape sequence is not printed raw", r[0] == 0 and "\x1b" not in r[1], r)
+    r = h.ttt("changes", "-n", "2", env=env)
+    check("-n 2 shows the last two", r[0] == 0 and "q/two" not in r[1] and "q/three" in r[1], r)
+    for flag in ("-C", "--device"):
+        r = h.ttt(flag, "unit-b", "changes", env=env)
+        check("%s UNIT filters, and needs no device" % flag, r[0] == 0 and "q/two" in r[1] and "q/one" not in r[1], r)
+    r = h.ttt("changes", "--json", env=env)
+    try:
+        got = [json.loads(x) for x in r[1].splitlines()]
+    except ValueError as e:
+        got = e
+    check("--json gives the records as they are", r[0] == 0 and got == recs, r)
+    for bad in ("x", "0", "-1"):
+        r = h.ttt("changes", "-n", bad, env=env)
+        check("-n %s is a usage error" % bad, r[0] == 2 and "-n" in r[2] and "Traceback" not in r[2], r)
+    h.write("log/changes.jsonl", text + '{"v": 1, "unit"\n[1]\n{"unit": 5, "model": null}\n')
+    r = h.ttt("changes", env=env)
+    check("lines that are not records are counted, and the rest is shown",
+          r[0] == 0 and "q/one" in r[1] and "2 lines could not be read" in r[2], r)
+    h.write("log/changes.jsonl", "")
+    r = h.ttt("changes", env=env)
+    check("an empty log says so", r[0] == 0 and "no changes" in r[1] + r[2], r)
+    r = h.ttt("changes", env=h.env())
+    check("with no setting it names the setting", r[0] == 2 and "TTT_CHANGES_DIR" in r[2], r)
+    r = h.ttt("changes", env=h.env(TTT_CHANGES_DIR=h.root + "/none"))
+    check("with no log it says that a watcher writes it", r[0] == 3 and "watcher" in r[2], r)
+    r = h.ttt("changes", "--help")
+    check("it has a help page", r[0] == 0 and "TTT_CHANGES_DIR" in r[1], r)
+
+
+GROUPS = {g.__name__: g for g in (own, vendor, who, broken, shown)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
