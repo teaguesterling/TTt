@@ -213,7 +213,7 @@ def reader():
     for text in ("volume = 40\nvolume = 50\n", "TTT_VOLUME=40\nTTT_VOLUME=50\n", "TTT_VOLUME=40\nvolume = 50\n"):
         r, got, _ = child(text)
         check("a key on two lines (%s): the later line wins, with one warning that names both lines" % text.split("\n")[0],
-              got.get(V) == "50" and r[2].count("line 2") == 1 and "line 1" in r[2], (r[2][:300], got.get(V)))
+              got.get(V) == "50" and r[2].count("is also on line 1") == 1 and "line 2" in r[2], (r[2][:300], got.get(V)))
     for name in ("LD_PRELOAD", "LD_LIBRARY_PATH", "BASH_ENV", "ENV", "PYTHONPATH", "PYTHONSTARTUP"):
         r, got, _ = child("%s=/nowhere/x\nvolume = 40\n" % name, **{name: None})
         check("%s in the file: a warning, a child does not see the value, the next line is read" % name,
