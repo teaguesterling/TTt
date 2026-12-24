@@ -291,6 +291,9 @@ def pick_zenity(options, title, other):
         rows += [str(i), clean(o["label"]), clean(o["detail"])]
     if other:
         rows += ["0", OTHER, ""]
+    # zenity 4.0.1 (measured) shifts every cell when one starts with -, also after
+    # `--`. A word joiner before it is not shown, and the answer is a row number.
+    rows = ["\u2060" + c if c.startswith("-") else c for c in rows]
     # zenity reads the text of a list as Pango markup (4.0.1, measured), so it is escaped.
     p = subprocess.run(["zenity", "--list", "--title=ttt", "--text=" + html.escape(clean(title), quote=False),
                         "--width=640",
@@ -298,8 +301,10 @@ def pick_zenity(options, title, other):
                         "--print-column=1", "--hide-header", "--"] + rows,
                        capture_output=True, text=True)
     got = p.stdout.strip().split("|")[0]
-    if p.returncode or not got.isdigit() or int(got) > len(options):
+    if p.returncode or not got:
         return None
+    if not (got.isascii() and got.isdigit()) or int(got) > len(options) or (got == "0" and not other):
+        raise RuntimeError("zenity answered %r, which is not a row" % got[:40])
     if got == "0":
         e = subprocess.run(["zenity", "--entry", "--title=ttt", "--width=420", "--text=" + clean(title)],
                            capture_output=True, text=True)
@@ -315,7 +320,8 @@ def pick_terminal(options, title, other):
         for i, o in enumerate(options, 1):
             tty.write("  %d  %s%s\n" % (i, clean(o["label"]),
                                          "  —  " + clean(o["detail"]) if o["detail"] else ""))
-        ask = "Number%s (Enter to cancel): " % (", or type your own" if other else "")
+        ask = "Number%s (Enter to cancel): " % (
+            ", or type your own (digits only are a row number)" if other else "")
         for _ in range(3):
             tty.write(ask)
             tty.flush()
@@ -323,12 +329,12 @@ def pick_terminal(options, title, other):
             answer = line.strip()
             if not line or not answer or answer.lower() == "q":
                 return None
-            if answer.isdigit() and 1 <= int(answer) <= len(options):
+            if (answer.isascii() and answer.isdigit()) and 1 <= int(answer) <= len(options):
                 return dict(options[int(answer) - 1], index=int(answer) - 1)
             for i, o in enumerate(options):
                 if clean(o["label"]).lower() == answer.lower():
                     return dict(o, index=i)
-            if other and not answer.isdigit():
+            if other and not (answer.isascii() and answer.isdigit()):
                 return typed(answer)
             tty.write("That is not one of them.\n")
     return None

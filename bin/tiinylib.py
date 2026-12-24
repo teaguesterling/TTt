@@ -598,9 +598,15 @@ class Device:
             raise DeviceError("%s is not a chat model; see the ids with:  ttt models" % model, "no-model")
         with self.lock():
             if model not in self.chat_models():  # another process may have loaded it
+                before = self.running()
                 self._no_room_notice(model)
                 note(printable("loading %s (--model) on the device…" % model))
                 self._start_and_wait(model, lambda: model in self.chat_models())
+                if restore_wanted():  # -R puts nothing back for a chat command: say how
+                    now = self.running()
+                    for gone in (m for m in before if m not in now):
+                        note(printable("ttt: -R does not load a model again after --model here; "
+                                       "to do it:  ttt load %s" % gone))
         _HOW.setdefault(model, "--model")
         return model
 

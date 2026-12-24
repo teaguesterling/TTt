@@ -499,6 +499,12 @@ case "$cmd" in
   *) [ -z "$AS_ARG$VIA_ARG" ] || { echo "ttt $cmd: --as and --via are for ttt dialog and ttt image" >&2; exit 2; };;
 esac
 [ "$OPEN" = 0 ] || [ "$cmd" = image ] || { echo "ttt $cmd: --open is for ttt image" >&2; exit 2; }
+# A template that a command does not use was once dropped without a word.
+case "$cmd" in
+  prompt|dialog|options|status|top|models) ;;
+  *) [ -z "$TEMPLATE_ARG" ] \
+       || { echo "ttt $cmd: --template (-T) is for ttt prompt, ttt dialog and ttt options" >&2; exit 2; };;
+esac
 
 # Where a person picks one option: --via, or the first that works (zenity,
 # tkinter, the terminal). This runs before the device is asked anything.
