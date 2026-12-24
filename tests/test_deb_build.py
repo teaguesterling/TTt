@@ -154,6 +154,14 @@ def package_shape(tmp):
     check("curl is recommended; the optional parts are suggested, and none is a hard dependency",
           "curl" in field(deb, "Recommends") and all(p in field(deb, "Suggests") for p in ("ffmpeg", "zenity", "python3-tk"))
           and not re.search(r"ffmpeg|zenity|python3-tk|fastmcp|lackpy|duckdb", depends), (field(deb, "Recommends"), field(deb, "Suggests")))
+    # Installed-Size from the file sizes only (not disk blocks): each regular file
+    # rounded up to 1 KiB, plus 1 for each folder and link, DEBIAN not counted.
+    kib = 0
+    for ln in listing(deb):
+        cols = ln.split(None, 5)
+        kib += -(-int(cols[2]) // 1024) if cols[0][0] == "-" else 1
+    check("Installed-Size is computed from the file sizes, not from disk blocks",
+          field(deb, "Installed-Size") == str(kib), (field(deb, "Installed-Size"), kib))
     names = run(["sh", "-c", "ar t %s" % deb]).stdout.split()
     control = run(["sh", "-c", "dpkg-deb -e %s %s/ctl && ls %s/ctl" % (deb, tmp, tmp)]).stdout.split()
     check("no maintainer script", not {"preinst", "postinst", "prerm", "postrm"} & set(control), control)
@@ -221,6 +229,11 @@ def maintainer(tmp):
     m = field(deb, "Maintainer")
     check("the default is neutral: no name from this machine", re.fullmatch(r"[A-Za-z ]+ <[^@ ]+@example\.invalid>", m)
           and os.environ.get("USER", "-") not in m, m)
+    for bad in ("", "a <a@example.invalid>\nInstalled-Size: 1", "a <a@example.invalid>\rX: y"):
+        left = set(os.listdir(out))
+        r = build(repo, out, TTT_DEB_MAINTAINER=bad)
+        check("a maintainer that is empty or holds a newline or carriage return is refused (%r)" % bad[:12],
+              r.returncode != 0 and "TTT_DEB_MAINTAINER" in r.stderr and set(os.listdir(out)) == left, (r.returncode, r.stderr))
     os.unlink(deb)
     r = build(repo, out, TTT_DEB_MAINTAINER="Pack Ager <pack@example.invalid>")
     deb = r.stdout.split()[-1]
@@ -238,6 +251,13 @@ def repeatable(tmp):
         sums.append(r.stdout.split()[0] if r.returncode == 0 else r.stderr)
     check("twice, with another time zone, locale and TMPDIR, the sha256 is equal", sums[0] == sums[1] and len(sums[0]) == 64, sums)
     check("a SOURCE_DATE_EPOCH from outside does not change the bytes (the commit time rules)", sums[0] == sums[2], sums)
+    out = os.path.join(tmp, "r", "out5")
+    os.makedirs(out)
+    r = run(["taskset", "-c", "0", "bash", os.path.join(repo, SCRIPT), out], cwd=repo)
+    check("on one CPU the bytes are the same as on all of them", r.returncode == 0 and r.stdout.split()[0] == sums[0], (r.stdout, r.stderr))
+    full = git(repo, "rev-parse", "HEAD").stdout.strip()
+    check("the sha in the version is the first 7 characters of the full sha",
+          ("." + full[:7] + "-1homelab1") in field(r.stdout.split(None, 1)[1].strip(), "Version"), full)
     old = os.umask(0o077)
     try:
         out = os.path.join(tmp, "r", "out3")
