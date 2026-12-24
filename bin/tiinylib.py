@@ -1035,8 +1035,19 @@ def tools_answer(messages, max_tokens, think=False):
         if os.environ.get(name):
             argv += [flag, os.environ[name]]
     sys.stdout.flush()
-    done = subprocess.run(argv, input=json.dumps(messages), text=True, stdout=subprocess.PIPE,
-                          env=dict(os.environ, FASTMCP_ENV_FILE="/dev/null"))
+    # Not subprocess.run: on ctrl-c it kills the runner at once. The runner got the
+    # same ctrl-c, and it needs some seconds to end what its tool servers left.
+    with subprocess.Popen(argv, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          env=dict(os.environ, FASTMCP_ENV_FILE="/dev/null")) as runner:
+        try:
+            out = runner.communicate(json.dumps(messages))[0]
+        except KeyboardInterrupt:
+            try:
+                runner.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                runner.kill()
+            raise
+    done = subprocess.CompletedProcess(argv, runner.returncode, out)
     if done.returncode:
         sys.exit(done.returncode)
     return done.stdout[:-1] if done.stdout.endswith("\n") else done.stdout

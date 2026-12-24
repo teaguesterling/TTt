@@ -51,10 +51,20 @@ def _stat(pid):
     return None if rest[0] == "Z" else (int(rest[1]), rest[19])
 
 
+def adopt_orphans():
+    """On Linux, a process below this one whose parent ends becomes a child of this
+    one, not of init. So descendants() also finds the children of a tool server
+    that is closed, and a program that made itself a daemon."""
+    try:
+        import ctypes
+        ctypes.CDLL(None).prctl(36, 1, 0, 0, 0)     # PR_SET_CHILD_SUBREAPER
+    except (OSError, AttributeError):
+        pass
+
+
 def descendants():
     """{pid: start time} of every process below this one: the tool servers and what
-    they started. Empty where there is no /proc. A process that left its parent
-    before this (a daemon) is not seen."""
+    they started. Empty where there is no /proc."""
     try:
         stats = {int(p): _stat(p) for p in os.listdir("/proc") if p.isdigit()}
     except OSError:
@@ -98,7 +108,7 @@ async def converse(a, messages):
         return device.chat(msgs, model, a.max_tokens, think=think, timeout=400,
                            tools=functions, tool_choice="auto")
 
-    answer, procs = NONE, {}
+    answer = NONE
     session = Client(config)
     try:
         try:
@@ -110,7 +120,6 @@ async def converse(a, messages):
                 await session.__aenter__()
                 tools = await session.list_tools()
         except TimeoutError:
-            procs = descendants()
             raise t.DeviceError("a tool server did not start in %g s (the tools.timeout setting, "
                                 "or TTT_TOOL_TIMEOUT; %d s at least)" % (start, START_FLOOR), "tools") from None
         try:
@@ -120,7 +129,6 @@ async def converse(a, messages):
                 session, messages, chat, functions, max_steps=steps, limit=limit, timeout=seconds,
                 on_call=lambda name, took: t.trace("tool %s %.1f s" % (t.printable(name), took)))
         finally:
-            procs = descendants()
             await session.__aexit__(None, None, None)
     except t.DeviceError:
         raise
@@ -128,7 +136,9 @@ async def converse(a, messages):
         if answer is NONE:      # with an answer in hand, a server that fails to close costs nothing
             raise t.DeviceError("a tool server failed: %s" % (str(e) or type(e).__name__), "tools") from None
     finally:
-        reap(procs)
+        # Also after a time limit or ctrl-c: what is still below this process now is
+        # what the servers left (see adopt_orphans).
+        reap(descendants())
     if answer is None:
         raise t.DeviceError("no answer in %d steps with tools; --max-steps N gives the model more"
                             % steps, "tools")
@@ -147,6 +157,7 @@ def main():
     ap.add_argument("--think", choices=("on", "off", "default"), default="off")
     a = ap.parse_args()
     messages = json.load(sys.stdin)
+    adopt_orphans()
     t.run(a.who, lambda: print(asyncio.run(converse(a, messages))))
 
 
