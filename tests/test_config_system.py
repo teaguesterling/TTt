@@ -383,7 +383,7 @@ def commands():
          None, code=2, err=("device keys",))
     edit("-C a --device b config set model X: -C wins", None, ("-C", "a", "--device", "b", "config", "set", "model", "X"), b"device.a.model = X\n")
     edit("config default kitchen on a file with TTT_DEVICE=a and device = b: one line for the key",
-         b"TTT_DEVICE=a\ndevice = b\nquiet = 0\n", ("config", "default", "kitchen"), b"quiet = 0\nTTT_DEVICE=kitchen\n")
+         b"TTT_DEVICE=a\ndevice = b\nquiet = 0\n", ("config", "default", "kitchen"), b"TTT_DEVICE=kitchen\nquiet = 0\n")
     u, path = chome(b"TTT_DEVICE=a\ndevice = kitchen\n")
     r = crun(u, "config")
     check("ttt config reads both forms of the device key; the later line is the default", r[0] == 0 and "* kitchen" in r[1], r)
