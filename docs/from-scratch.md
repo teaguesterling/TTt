@@ -20,6 +20,16 @@ the device's address from it and gets the key by running `tiiny auth key`. That 
 setup: **no Wine, no `pcsvr`, no bridge host, no vendor `.exe`.** Then step 8
 if you want the woollama router, step 9 if you want the watcher.
 
+Three more lines are worth the minute, and none is needed:
+
+```bash
+ttt config add mytiiny && ttt config default mytiiny   # a name for the unit; -C mytiiny picks it
+source <(ttt completion bash)                          # Tab completion, for this shell
+ttt config keys                                        # the settings you can set
+```
+
+[The manual](manual.md) goes on from here.
+
 Read [`architecture.md`](architecture.md) first if you want to know *why* the
 stack is shaped this way. This file is the *how*.
 
