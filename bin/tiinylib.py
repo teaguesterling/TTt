@@ -1009,12 +1009,44 @@ def router():
     return Device(addr, "local", "woollama's fixed token", "woollama", queue=False)
 
 
+def tools_on():
+    """This run has tools: bin/ttt found -M files or an agent with `mcp:`."""
+    return os.environ.get("TTT_TOOLS_RUN") == "1"
+
+
+def tools_answer(messages, max_tokens, think=False):
+    """The answer to `messages` from the runner with tools (tiiny-chat.py), which
+    needs the Python that has fastmcp. Its failure is this command's failure: the
+    runner has printed the cause."""
+    import subprocess
+    argv = [os.environ["TTT_TOOLS_PY"],
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "tiiny-chat.py"),
+            "--who", os.environ.get("TTT_TOOLS_WHO", "chat"), "--max-tokens", str(max_tokens),
+            "--think", {True: "on", False: "off", None: "default"}[think]]
+    for path in os.environ.get("TTT_MCP_FILES", "").split("\n"):
+        if path:
+            argv += ["--mcp", path]
+    for flag, name in (("--max-steps", "TTT_STEPS_FLAG"), ("--agent-steps", "TTT_AGENT_STEPS")):
+        if os.environ.get(name):
+            argv += [flag, os.environ[name]]
+    sys.stdout.flush()
+    done = subprocess.run(argv, input=json.dumps(messages), text=True, stdout=subprocess.PIPE,
+                          env=dict(os.environ, FASTMCP_ENV_FILE="/dev/null"))
+    if done.returncode:
+        sys.exit(done.returncode)
+    return done.stdout[:-1] if done.stdout.endswith("\n") else done.stdout
+
+
 def stream_reply(messages, max_tokens, route="", smart=False):
     """For `ttt code/review/judge`: print the reply as it arrives -> finish_reason.
 
     `route` names a woollama route; without one the device is called directly with
-    its resident chat model, thinking off unless --smart.
+    its resident chat model, thinking off unless --smart. With tools nothing is
+    streamed: the answer is printed when the model has it.
     """
+    if tools_on() and not route:
+        print(tools_answer(messages, max_tokens, None if smart else False))
+        return "stop"
     device = router() if route else resolve()
     model = route or device.require_chat_model()
     got = []

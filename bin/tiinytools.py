@@ -12,6 +12,7 @@ variable, and lists it in TTT_CONFIG_SOURCES: that is how a setting is told from
 a value of the shell.
 """
 import asyncio
+import fnmatch
 import json
 import os
 import time
@@ -19,6 +20,8 @@ import time
 import tiinylib as t
 
 MAX_STEPS, CHARS, TIMEOUT = 12, 8000, 120
+# A tool server never gets these, whatever a setting or an MCP file says.
+DENY = ("TIINY_*", "WOOLLAMA*", "TTT_*", "TL_*")
 SETTING = {"TTT_MAX_STEPS": "tools.max_steps", "TTT_TOOL_CHARS": "tools.chars",
            "TTT_TOOL_TIMEOUT": "tools.timeout"}
 
@@ -146,3 +149,51 @@ def tool_config():
             "max_steps": os.environ.get("TTT_MAX_STEPS", ""),
             "chars": os.environ.get("TTT_TOOL_CHARS", ""),
             "timeout": os.environ.get("TTT_TOOL_TIMEOUT", "")}
+
+
+def server_env(environ, own, say=True):
+    """What ttt adds to the environment of one tool server, beyond the short list
+    that the MCP client passes by itself: the names of the pass list that `environ`
+    holds, with `own` (the server's env map) over them, less each name that a deny
+    pattern matches. A name that goes from `own` gets one line, without its value."""
+    config = tool_config()
+    deny = list(DENY) + config["deny"]
+    out = {n: v for n, v in environ.items()
+           if any(fnmatch.fnmatchcase(n, p) for p in config["pass"])}
+    out.update(own)
+    for name in sorted(out):
+        if any(fnmatch.fnmatchcase(name, p) for p in deny):
+            del out[name]
+            if say and name in own:
+                t.warn("ttt: a tool server does not get %s from its env map: the name is on the deny list"
+                       % t.printable(name))
+    return out
+
+
+def read_mcp(paths, say=True):
+    """MCP files -> one {"mcpServers": {…}}, each server with the environment of
+    server_env. ValueError names the file, and the server where there is one."""
+    servers, source = {}, {}
+    for path in paths:
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError) as e:
+            raise ValueError("%s is not an MCP file: %s" % (path, e)) from None
+        found = data.get("mcpServers") if isinstance(data, dict) else None
+        if not isinstance(found, dict) or not found:
+            raise ValueError("%s is not an MCP file: it has no mcpServers map" % path)
+        for name, entry in found.items():
+            if name in servers:
+                raise ValueError("the tool server %s is in %s and in %s: give each server one name"
+                                 % (t.printable(name), source[name], path))
+            own = entry.get("env", {}) if isinstance(entry, dict) else None
+            if own is None or not isinstance(own, dict) or not all(isinstance(v, str) for v in own.values()):
+                raise ValueError("%s: the server %s is not a map, or its env is not a map of text"
+                                 % (path, t.printable(name)))
+            entry = {k: v for k, v in entry.items() if k != "env"}
+            env = server_env(os.environ, own, say)
+            if env:
+                entry["env"] = env
+            servers[name], source[name] = entry, path
+    return {"mcpServers": servers}

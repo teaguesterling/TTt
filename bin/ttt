@@ -30,7 +30,7 @@ case "${1:-}" in
 esac
 # Global flags, accepted before or after the subcommand. Everything after a
 # `tiiny` subcommand belongs to the vendor CLI and is left untouched.
-_args=(); AGENT_ARG=""; AGENT_LIST=0; _late=(); _late_raw=()
+_args=(); AGENT_ARG=""; AGENT_LIST=0; MCP_ARGS=(); STEPS_ARG=""; STEPS_SET=0; _late=(); _late_raw=()
 # The TTT_ names that the environment had at the start, before a flag or the config
 # file set one. `ttt config list` tells an environment value from a file value by it.
 export TTT_ENV_AT_START="${!TTT_@}"
@@ -47,6 +47,19 @@ while [ $# -gt 0 ]; do
         --agent=*) AGENT_ARG="${1#*=}"; shift;;
         *) [ -n "${2:-}" ] || { echo "ttt: $1 needs a value" >&2; exit 2; }
            AGENT_ARG="$2"; shift 2;;
+      esac;;
+    # Tools: -M names an MCP file (repeatable), --max-steps how often the model is
+    # asked. Both are read here, so `decide`, which has its own parser, takes them too.
+    -M|--mcp|--mcp=*|--max-steps|--max-steps=*)
+      case "${_args[0]:-}" in
+        status|top|models) _args+=("$1"); shift; continue;;
+      esac
+      case "$1" in
+        --mcp=*) MCP_ARGS+=("${1#*=}"); shift;;
+        --max-steps=*) STEPS_ARG="${1#*=}"; STEPS_SET=1; shift;;
+        *) [ -n "${2:-}" ] || { echo "ttt: $1 needs a value" >&2; exit 2; }
+           if [ "$1" = --max-steps ]; then STEPS_ARG="$2"; STEPS_SET=1; else MCP_ARGS+=("$2"); fi
+           shift 2;;
       esac;;
     # -m, -T and --smart may stand before the command. One that does is moved
     # behind the command word, so each command's own parser reads it as before.
@@ -374,6 +387,9 @@ import os, tiinylib as t
 
 def go():
     d = t.resolve()
+    if t.tools_on():     # -M, or an agent with tools: the same question, through the tool loop
+        d.require_chat_model()
+        return print(t.tools_answer([{"role": "user", "content": os.environ["FULL"]}], int(os.environ["MAXTOK"])))
     print(d.ask(os.environ["FULL"], d.require_chat_model(), int(os.environ["MAXTOK"])))
 
 t.run(os.environ["WHO"], go)
@@ -561,11 +577,18 @@ esac
 # the environment is dropped. The order for the model is --model, then the
 # agent's model:, then --smart, then the role.
 unset TTT_CHAT_MODEL TTT_SYSTEM_FILE
+unset TTT_TOOLS_RUN TTT_TOOLS_PY TTT_MCP_FILES TTT_STEPS_FLAG TTT_AGENT_STEPS TTT_TOOLS_WHO
 AGENT_FILE=""; AGENT_MODEL=""; AGENT_TEMPLATE=""; AGENT_STEPS=""; AGENT_BUILTIN=""; AGENT_MCP=()
 CHAT_CMD=0
 case "$cmd" in ask|prompt|dialog|options|judge|decide|code|review) CHAT_CMD=1;; esac
 if [ -n "$AGENT_ARG" ] || [ "$AGENT_LIST" = 1 ]; then
   [ "$CHAT_CMD" = 1 ] || { echo "ttt $cmd: --agent (-A) is for the chat commands" >&2; exit 2; }
+fi
+if [ ${#MCP_ARGS[@]} -gt 0 ] && [ "$CHAT_CMD" != 1 ]; then
+  echo "ttt $cmd: -M (--mcp) is for the chat commands" >&2; exit 2
+fi
+if [ "$STEPS_SET" = 1 ]; then
+  case "$STEPS_ARG" in ""|*[!0-9]*|0*) echo "ttt $cmd: --max-steps takes a whole number above 0, not '$STEPS_ARG'" >&2; exit 2;; esac
 fi
 # On the router path ttt does not pick the model, so the flags that pick or
 # shape it are refused there, not dropped.
@@ -575,7 +598,9 @@ if [ "${TTT_VIA_WOOLLAMA:-}" = 1 ]; then
     for _a in "$@"; do
       case "$_a" in --) break;; --model|--model=*) _w="--model";; --model-list) _w="--model-list";; esac
     done
-    [ -z "$_w" ] || { echo "ttt $cmd: $_w does not work with TTT_VIA_WOOLLAMA=1: the router picks the model" >&2; exit 2; };;
+    [ -z "$_w" ] || { echo "ttt $cmd: $_w does not work with TTT_VIA_WOOLLAMA=1: the router picks the model" >&2; exit 2; }
+    _w=""; [ ${#MCP_ARGS[@]} -eq 0 ] || _w="-M (--mcp)"; [ "$STEPS_SET" = 0 ] || _w="${_w:---max-steps}"
+    [ -z "$_w" ] || { echo "ttt $cmd: $_w does not work with TTT_VIA_WOOLLAMA=1: tools are for a model on the device" >&2; exit 2; };;
   esac
 fi
 if [ "$AGENT_LIST" = 1 ]; then exec "$PY" "$HERE/tiiny-names.py" agent-list; fi
@@ -584,16 +609,53 @@ if [ -n "$AGENT_ARG" ]; then
   mapfile -t _agent <<<"$_out"
   AGENT_FILE="${_agent[0]}"; AGENT_MODEL="${_agent[1]:-}"; AGENT_TEMPLATE="${_agent[2]:-}"
   AGENT_STEPS="${_agent[3]:-}"; AGENT_BUILTIN="${_agent[4]:-}"; AGENT_MCP=("${_agent[@]:5}")
-  if [ -n "$AGENT_BUILTIN" ] || [ ${#AGENT_MCP[@]} -gt 0 ]; then
+  if [ -n "$AGENT_BUILTIN" ]; then
     echo "ttt $cmd: the agent $AGENT_ARG needs tools, and this version of ttt has none for an agent" >&2; exit 2
+  fi
+  if [ ${#AGENT_MCP[@]} -gt 0 ] && [ "${TTT_VIA_WOOLLAMA:-}" = 1 ]; then
+    case "$cmd" in code|review|judge|decide)
+      echo "ttt $cmd: the agent $AGENT_ARG has tools, and they do not work with TTT_VIA_WOOLLAMA=1" >&2; exit 2;;
+    esac
   fi
   export TTT_SYSTEM_FILE="$AGENT_FILE"
   [ -z "$AGENT_MODEL" ] || export TTT_CHAT_MODEL="$AGENT_MODEL"
 fi
 
+# Tools. The MCP files are those of the agent, then each -M: a value with a / is a
+# path, any other is a name in the ttt config directory. Every check that needs no
+# device runs here: the files, then a Python that has fastmcp. A chat command then
+# asks through tiinylib.tools_answer, which starts tiiny-chat.py under that Python.
+MCP_FILES=(${AGENT_MCP[@]+"${AGENT_MCP[@]}"})
+for _m in ${MCP_ARGS[@]+"${MCP_ARGS[@]}"}; do
+  case "$_m" in
+    */*) [ -f "$_m" ] || { echo "ttt $cmd: no such MCP file: $_m" >&2; exit 2; }
+         MCP_FILES+=("$_m");;
+    *) _f="$("$PY" "$HERE/tiiny-names.py" find mcp "$_m")" || exit 2
+       MCP_FILES+=("$_f");;
+  esac
+done
+if [ ${#MCP_FILES[@]} -gt 0 ]; then
+  PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" "$PY" -c '
+import sys, tiinytools
+try:
+    tiinytools.read_mcp(sys.argv[2:], say=False)
+except ValueError as e:
+    sys.exit("ttt %s: %s" % (sys.argv[1], e))' "$cmd" "${MCP_FILES[@]}" || exit 2
+  TTT_TOOLS_PY="$(code_py)" || {
+    case $? in
+      2) echo "ttt $cmd: TTT_CODE_PY=$TTT_CODE_PY cannot import fastmcp on Python 3.11+" >&2; exit 3;;
+      *) missing "fastmcp for -M" "install fastmcp, or name a python that has it in TTT_CODE_PY";;
+    esac; }
+  TTT_MCP_FILES="$(printf '%s\n' "${MCP_FILES[@]}")"
+  export TTT_TOOLS_RUN=1 TTT_TOOLS_PY TTT_MCP_FILES TTT_TOOLS_WHO="$cmd"
+  export TTT_STEPS_FLAG="$STEPS_ARG" TTT_AGENT_STEPS="$AGENT_STEPS"
+fi
+steps_need_tools() { echo "ttt $cmd: --max-steps is for a command that runs tools (-M, an agent with tools, or ask --code)" >&2; exit 2; }
+
 # These take their own flags, so they leave before ttt's flag parser.
 if [ "$cmd" = tiiny ]; then tlx "$HERE/tiinylib.py" tiiny "$@"; fi
 if [ "$cmd" = decide ]; then
+  [ "$STEPS_SET" = 0 ] || [ ${#MCP_FILES[@]} -gt 0 ] || steps_need_tools
   case " $* " in *" --model-list "*)
     # The same order as the run itself: --model, the agent's model:, --smart, the setting.
     _m=""; _s=0; _p=""
@@ -797,6 +859,15 @@ fi
   || { echo "ttt $cmd: --other goes with --choices (or with ttt options --pick)" >&2; exit 2; }
 [ "$PICK" = 0 ] || [ "$cmd" = options ] || { echo "ttt $cmd: --pick is for ttt options" >&2; exit 2; }
 
+# --max-steps without tools was a slip: say so before anything runs.
+if [ "$STEPS_SET" = 1 ] && [ ${#MCP_FILES[@]} -eq 0 ]; then
+  { [ "$cmd" = ask ] && { [ "$CODE" = 1 ] || [ "$PATH_SET" = 1 ]; }; } || steps_need_tools
+fi
+if [ ${#MCP_FILES[@]} -gt 0 ] && [ "$cmd" = ask ]; then
+  [ "$CODE" = 0 ] && [ "$PATH_SET" = 0 ] || { echo "ttt ask: --code has its own tools; it does not take -M or an agent with tools" >&2; exit 2; }
+  [ "$LIBRARIAN" = 0 ] || { echo "ttt ask: --librarian has its own search; it does not take -M or an agent with tools" >&2; exit 2; }
+fi
+
 # --model on a command that asks the chat model names that model
 # (tiinylib.require_chat_model). It wins over the agent's model:, set above.
 # The model setting (TTT_DEFAULT_MODEL) comes below --model, the agent's model:
@@ -928,7 +999,8 @@ case "$cmd" in
       # `default`: the helper uses the loaded model. --smart turns its reasoning on.
       SQUACKIT="$(squackit_path)" \
       TIINY_ROUTE=default TIINY_THINK="$SMART" TIINY_IP="$IP" TIINY_AUTH_KEY="$KEY" \
-        TTT_KEY_SOURCE="$TL_KEY_SOURCE" exec "$CPY" "$HERE/tiiny-ask.py" "$ASK_Q" --path "$PATH_ARG"
+        TTT_KEY_SOURCE="$TL_KEY_SOURCE" exec "$CPY" "$HERE/tiiny-ask.py" "$ASK_Q" --path "$PATH_ARG" \
+        ${STEPS_ARG:+--max-steps "$STEPS_ARG"}
     fi
     device_chat "$ASK_Q" "ask"
     ;;

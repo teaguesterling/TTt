@@ -390,7 +390,7 @@ def chat(messages, tools, max_tokens):
     return d.chat(messages, model, max_tokens, think=os.environ.get("TIINY_THINK") == "1",
                   timeout=400, tools=tools, tool_choice="auto")
 
-async def ask(question, path, quiet):
+async def ask(question, path, quiet, steps=None):
     squackit = squackit_bin()
     if not os.path.isdir(path):
         refuse(f"{path} is not a folder")
@@ -402,7 +402,7 @@ async def ask(question, path, quiet):
             command = with_copy(jail, copy.fileno(), full) + [os.path.realpath(squackit)]
             broke = False
             try:
-                answer = await converse(question, path, quiet, command)
+                answer = await converse(question, path, quiet, command, steps)
             except Exception:
                 if not os.pread(full, 4, 0):
                     raise
@@ -418,7 +418,7 @@ async def ask(question, path, quiet):
                 raise SystemExit(1)
 
 
-async def converse(question, path, quiet, command):
+async def converse(question, path, quiet, command, steps=None):
     # --init false: a .fledgling-init.sql runs as SQL before squackit's own sandbox
     # closes. It is not in the copy either.
     serve = ["mcp", "serve", "--init", "false"] + [a for m in MODULES for a in ("-m", m)]
@@ -447,7 +447,7 @@ async def converse(question, path, quiet, command):
         # paths stay relative to the project, as the model must give them
         return await tiinytools.loop(
             sq, messages, lambda m, tools: chat(m, tools, max_tokens=900), oai,
-            max_steps=tiinytools.steps(), limit=RESULT_CHARS, timeout=tiinytools.timeout(),
+            max_steps=tiinytools.steps(steps), limit=RESULT_CHARS, timeout=tiinytools.timeout(),
             refuse=gate, rewrite=lambda text: text.replace(WORK + "/", ""))
 
 if __name__ == "__main__":
@@ -455,5 +455,6 @@ if __name__ == "__main__":
     ap.add_argument("question")
     ap.add_argument("--path", default=os.getcwd(), help="repo root to analyze (default: cwd)")
     ap.add_argument("--quiet", action="store_true", help="suppress the tool trail on stderr")
+    ap.add_argument("--max-steps", help="how many times the model is asked (default 12)")
     a = ap.parse_args()
-    tiinylib.run("ask --code", lambda: asyncio.run(ask(a.question, os.path.abspath(a.path), a.quiet)))
+    tiinylib.run("ask --code", lambda: asyncio.run(ask(a.question, os.path.abspath(a.path), a.quiet, a.max_steps)))

@@ -143,8 +143,11 @@ def ask_device(messages, route, max_tokens, smart=False):
         device = tiinylib.router() if via_router else tiinylib.resolve()
         model = route or device.require_chat_model("smart" if smart and not via_router else None)
         tiinylib.note(f"deciding on {model}…")
-        text, finish = device.stream(messages, model, max_tokens,
-                                     think=None if via_router or smart else False)
+        if tiinylib.tools_on() and not via_router:
+            text, finish = tiinylib.tools_answer(messages, max_tokens, None if smart else False), "stop"
+        else:
+            text, finish = device.stream(messages, model, max_tokens,
+                                         think=None if via_router or smart else False)
     except tiinylib.DeviceError as e:
         raise DeviceError(str(e)) from None
     if finish == "length":
