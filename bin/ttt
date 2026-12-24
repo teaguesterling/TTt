@@ -393,6 +393,11 @@ Exit codes
   0 ok          1 failed
   2 bad usage   3 something missing
 
+Examples
+  ttt ask "why is the sky blue?"
+  ttt say "hello" --play
+  ttt -C office status
+
 ttt <cmd> --help for details
 EOF
   exit "${1:-0}"
@@ -653,6 +658,20 @@ fi
 # (tiinylib.require_chat_model). It wins over the agent's model:, set above.
 if [ "$CHAT_CMD" = 1 ] && [ -n "$MODEL_ARG" ]; then export TTT_CHAT_MODEL="$MODEL_ARG"; fi
 
+# Checked before the device spends a minute on audio that could not be played.
+if [ -n "$VOLUME_ARG" ] && [ "$PLAY" = 0 ]; then
+  echo "ttt $cmd: --volume goes with --play" >&2; exit 2
+fi
+VOLUME="${VOLUME_ARG:-${TTT_VOLUME:-100}}"; VOLUME="${VOLUME%\%}"
+if [ "$PLAY" = 1 ]; then
+  case "$VOLUME" in ""|*[!0-9]*|????*) VOLUME=101;; esac
+  if [ "$((10#$VOLUME))" -gt 100 ]; then
+    if [ -n "$VOLUME_ARG" ]; then echo "ttt $cmd: --volume takes a number from 0 to 100" >&2
+    else echo "ttt $cmd: TTT_VOLUME must be a number from 0 to 100" >&2; fi
+    exit 2
+  fi
+fi
+
 # A list flag prints the choices for this command and runs nothing: no payload,
 # no model loaded. The voices and the engines need no device.
 if [ -n "$LIST_ARG" ]; then
@@ -666,20 +685,6 @@ if [ -n "$LIST_ARG" ]; then
   esac
   need_device
   tlx "$HERE/tiinylib.py" model-list "$_role"
-fi
-
-# Checked before the device spends a minute on audio that could not be played.
-if [ -n "$VOLUME_ARG" ] && [ "$PLAY" = 0 ]; then
-  echo "ttt $cmd: --volume goes with --play" >&2; exit 2
-fi
-VOLUME="${VOLUME_ARG:-${TTT_VOLUME:-100}}"; VOLUME="${VOLUME%\%}"
-if [ "$PLAY" = 1 ]; then
-  case "$VOLUME" in ""|*[!0-9]*|????*) VOLUME=101;; esac
-  if [ "$((10#$VOLUME))" -gt 100 ]; then
-    if [ -n "$VOLUME_ARG" ]; then echo "ttt $cmd: --volume takes a number from 0 to 100" >&2
-    else echo "ttt $cmd: TTT_VOLUME must be a number from 0 to 100" >&2; fi
-    exit 2
-  fi
 fi
 
 # play WHO FILE TEMPORARY: play it; a temporary file goes once it has been heard.
@@ -1961,5 +1966,5 @@ t.run("api", go)
 PYEOF
     ;;
 
-  *) echo "unknown command: $cmd" >&2; usage 1;;
+  *) printf 'unknown command: %s\ntry: ttt --help\n' "$cmd" >&2; exit 2;;
 esac
