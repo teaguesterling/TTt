@@ -118,30 +118,97 @@ set -- ${_args[@]+"${_args[@]}"}
 if [ -n "${_picked:-}" ]; then export TTT_PICKED_BY="$_picked"
 elif [ -z "${TTT_PICKED_BY:-}" ] && [ -n "${TTT_DEVICE:-}" ]; then export TTT_PICKED_BY=TTT_DEVICE
 fi
-# Optional config: ~/.config/ttt/config — plain KEY=VALUE lines (no shell exec),
-# defining per-operation defaults like TTT_OCR_ENGINE / TTT_OCR_MODEL. A value
-# already present in the environment WINS (so an exported env var or a --flag
-# overrides the file); the file only fills what's unset. Precedence overall:
-#   --flag  >  env var  >  config file  >  built-in default.
+# The config file: ttt/config in the config directory. A line is KEY = VALUE.
+# No part of a line is ever run. KEY is one of three forms, and it is checked
+# against them before bash uses it as a name:
+#   NAME           an upper-case environment name; it is exported as it stands
+#   key            a row of config-keys.tsv, such as volume or ocr.engine
+#   device.N.key   the same key, for runs on the device N only
+# The file is trusted like a shell start file, with one short list of names that
+# are not read from it (PATH, LD_*, …). The order of values:
+#   flag  >  environment  >  device key  >  general key  >  built-in default.
+# A key on two lines: the later line wins, with a warning.
 TTT_CONFIG="${TTT_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/ttt/config}"
+TTT_CONFIG_SOURCES=""
 if [ -f "$TTT_CONFIG" ]; then
-  _n=0
-  while IFS='=' read -r _k _v; do
-    _n=$((_n + 1))
-    _k="${_k%%[[:space:]]*}"; _k="${_k##[[:space:]]}"
+  declare -A _env=() _scope=() _first=() _gen=() _gline=() _dev=() _dline=()
+  while IFS=$'\t' read -r _k _e _s _rest; do
     case "$_k" in ''|'#'*) continue;; esac
-    # The key must be a plain name before bash expands anything with it: an index
-    # such as x[$(cmd)] would run cmd in the ${!_k} below.
-    if ! [[ "$_k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
-      echo "ttt: $TTT_CONFIG line $_n: the name before = is not a setting name; the line is not read" >&2
-      continue
+    _env[$_k]="$_e"; _scope[$_k]="$_s"
+    case "$_k" in *.*) _first[${_k%%.*}]=1;; esac
+  done < "$HERE/config-keys.tsv"
+  _cw() { echo "ttt: $TTT_CONFIG line $1: $2" >&2; }
+  _n=0
+  while IFS= read -r _line || [ -n "$_line" ]; do
+    _n=$((_n + 1)); _line="${_line%$'\r'}"
+    _line="${_line#"${_line%%[![:space:]]*}"}"
+    case "$_line" in ''|'#'*) continue;; esac
+    case "$_line" in *=*) ;; *) _cw "$_n" "the line has no =; it is not read"; continue;; esac
+    _k="${_line%%=*}"; _v="${_line#*=}"
+    _k="${_k%"${_k##*[![:space:]]}"}"
+    _v="${_v#"${_v%%[![:space:]]*}"}"; _v="${_v%"${_v##*[![:space:]]}"}"
+    _v="${_v#\"}"; _v="${_v%\"}"
+    _id=""; _dn=""
+    if [[ "$_k" =~ ^[A-Z_][A-Z0-9_]*$ ]]; then
+      case "$_k" in
+        PATH|BASH_ENV|ENV|IFS|PYTHONPATH|PYTHONSTARTUP|LD_*)
+          _cw "$_n" "$_k is not read from the config file"; continue;;
+      esac
+      _id="$_k"
+    elif ! [[ "$_k" =~ ^[A-Za-z_][A-Za-z0-9_.-]*$ ]]; then
+      _cw "$_n" "the name before = is not a setting name; the line is not read"; continue
+    elif [ -n "${_env[$_k]:-}" ]; then
+      _id="${_env[$_k]}"
+    elif [[ "$_k" =~ ^device\.(.+)\.([a-z_]+\.[a-z_]+)$ ]] && [ -n "${_env[${BASH_REMATCH[2]}]:-}" ]; then
+      _dn="${BASH_REMATCH[1]}"; _dk="${BASH_REMATCH[2]}"     # the longest key first
+    elif [[ "$_k" =~ ^device\.(.+)\.([a-z_]+)$ ]] && [ -n "${_env[${BASH_REMATCH[2]}]:-}" ]; then
+      _dn="${BASH_REMATCH[1]}"; _dk="${BASH_REMATCH[2]}"
+    else
+      _cw "$_n" "$_k is not a setting"; continue
     fi
-    [ -n "${!_k:-}" ] && continue                     # env already set -> it wins
-    _v="${_v#"${_v%%[![:space:]]*}"}"; _v="${_v%"${_v##*[![:space:]]}"}"  # trim
-    _v="${_v#\"}"; _v="${_v%\"}"                       # strip surrounding quotes
-    export "$_k=$_v"
+    if [ -n "$_dn" ]; then
+      [ "${_scope[$_dk]}" = any ] || { _cw "$_n" "$_dk is a general setting, not one for a device"; continue; }
+      _id="$_dn|${_env[$_dk]}"
+      [ -z "${_dline[$_id]:-}" ] || _cw "$_n" "$_k is also on line ${_dline[$_id]}; line $_n is used"
+      _dev[$_id]="$_v"; _dline[$_id]="$_n"
+    else
+      [ -z "${_gline[$_id]:-}" ] || _cw "$_n" "$_k is also on line ${_gline[$_id]}; line $_n is used"
+      _gen[$_id]="$_v"; _gline[$_id]="$_n"
+    fi
   done < "$TTT_CONFIG"
+  # The device of this run, in the order of tiinylib: -C NAME, then --device or
+  # TTT_DEVICE, then the file's own default. With -C FILE no device key applies.
+  _dn=""
+  if [ -n "${TTT_SELECT_CONFIG:-}" ]; then
+    case "$TTT_SELECT_CONFIG" in */*|*.json) ;; *) _dn="$TTT_SELECT_CONFIG";; esac
+  elif [ -n "${TTT_DEVICE:-}" ]; then _dn="$TTT_DEVICE"
+  else _dn="${_gen[TTT_DEVICE]:-}"
+  fi
+  case "$_dn" in *.*)
+    if [ -n "${_first[${_dn##*.}]:-}" ]; then
+      echo "ttt: $TTT_CONFIG: device keys cannot be used with the device name $_dn (its last part starts a setting)" >&2
+      _dn=""
+    fi;;
+  esac
+  for _id in "${!_gen[@]}"; do
+    _v="${_gen[$_id]}"; _from="general"; _n="${_gline[$_id]}"
+    if [ -n "$_dn" ] && [ -n "${_dline[$_dn|$_id]:-}" ]; then
+      _v="${_dev[$_dn|$_id]}"; _from="device $_dn"; _n="${_dline[$_dn|$_id]}"
+    fi
+    [ -n "${!_id:-}" ] && continue                    # the environment wins
+    export "$_id=$_v"; TTT_CONFIG_SOURCES+="$_id"$'\t'"$_n"$'\t'"$_from"$'\n'
+  done
+  if [ -n "$_dn" ]; then
+    for _k in "${!_dev[@]}"; do
+      [ "${_k%|*}" = "$_dn" ] || continue
+      _id="${_k##*|}"; [ -z "${_gline[$_id]:-}" ] || continue     # done above
+      [ -n "${!_id:-}" ] && continue
+      export "$_id=${_dev[$_k]}"; TTT_CONFIG_SOURCES+="$_id"$'\t'"${_dline[$_k]}"$'\t'"device $_dn"$'\n'
+    done
+  fi
+  unset _env _scope _first _gen _gline _dev _dline
 fi
+export TTT_CONFIG_SOURCES
 # -q hides notices: progress and confirmations of a command that still succeeds.
 # Errors, warnings and usage always print. -v adds the unit, the model and each
 # request on stderr (tiinylib.trace). Both may come from the config file.

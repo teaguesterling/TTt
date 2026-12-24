@@ -1,0 +1,23 @@
+# The settings of the ttt config file: KEY, the environment name that the code reads,
+# the scope (any: also as device.NAME.KEY; general: not for one device), the type, help.
+# Tab-separated. bin/ttt reads this file at each start; bin/tiiny-config.py reads it too.
+device	TTT_DEVICE	general	text	The device to use when no -C or --device is given.
+model	TTT_DEFAULT_MODEL	any	text	The chat model for the chat commands: an id, an alias or a role. Default: the loaded model, else the command's role.
+quiet	TTT_QUIET	any	bool	1 hides progress lines, as -q does. Default 0.
+verbose	TTT_VERBOSE	any	bool	1 shows each request, as -v does. Default 0.
+restore	TTT_RESTORE	any	bool	1 puts back the models that the device unloaded, as -R does. Default 0.
+volume	TTT_VOLUME	any	int	The volume for --play, 0 to 100. Default 100.
+voice	TTT_VOICE	any	text	The voice for ttt say. Default: the model's own.
+say.lang	TTT_SAY_LANG	any	text	The language for ttt say.
+opener	TTT_OPENER	any	text	The program that opens a picture or a page.
+timeout	TTT_TIMEOUT	any	int	Seconds to wait for an answer.
+load.timeout	TTT_LOAD_TIMEOUT	any	int	Seconds to wait for a model to load.
+ocr.engine	TTT_OCR_ENGINE	any	text	tiiny (a vision model on the device) or rapidocr (this computer). Default tiiny.
+ocr.model	TTT_OCR_MODEL	any	text	The vision model for ttt ocr.
+image.model	TTT_IMAGE_MODEL	any	text	The model for ttt image.
+embed.model	TTT_EMBED_MODEL	any	text	The model for ttt embed.
+tts.model	TTT_TTS_MODEL	any	text	The model for ttt say.
+asr.model	TTT_ASR_MODEL	any	text	The model for ttt asr and ttt listen.
+rerank.model	TTT_RERANK_MODEL	any	text	The model for ttt rerank.
+music.model	TTT_MUSIC_MODEL	any	text	The model for ttt music.
+changes.dir	TTT_CHANGES_DIR	any	text	The folder for the log of model changes. Default: no log.
