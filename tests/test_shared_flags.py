@@ -244,6 +244,27 @@ def agentfile():
     r = n.agent("link")
     check("a symbolic link to an agent file is followed (a ruling: dotfiles are links)", r[0] == 0 and r[1][1] == "smart", r)
 
+    # Delta review of PR 36, D1 and D2.
+    grow = ("import importlib.util as u, os, sys\n"
+            "s = u.spec_from_file_location('names', sys.argv[1]); m = u.module_from_spec(s); s.loader.exec_module(m)\n"
+            "os.path.getsize = lambda p: 0      # the file grew after its size was read\n"
+            "try:\n    m.split_agent(sys.argv[2]); print('READ')\n"
+            "except m.BadAgent as e:\n    print('REFUSED', e)\n")
+    r = subprocess.run([sys.executable, "-c", grow, n.script, os.path.join(n.cfg, "ttt/agents/huge.md")],
+                       capture_output=True, text=True, timeout=60)
+    check("a file that grows past the limit after its size was read is refused, not cut",
+          r.stdout.startswith("REFUSED") and "4 MiB" in r.stdout, (r.stdout[:200], r.stderr[-200:]))
+    fifo = os.path.join(n.cfg, "ttt/agents/pipe.md")
+    os.mkfifo(fifo)
+    for path in (fifo, "/dev/zero", n.cfg):
+        try:
+            r = subprocess.run([sys.executable, n.script, "agent-body", path], capture_output=True, text=True, timeout=10)
+            got = (r.returncode, r.stdout[:40], r.stderr[:200])
+        except subprocess.TimeoutExpired:
+            got = ("hang", "", "")
+        check("agent-body on %s: exit 2 at once, it is not a regular file" % ("a FIFO" if path == fifo else path if path == "/dev/zero" else "a folder"),
+              got[0] == 2 and not got[1] and got[2].startswith("ttt: ") and "Traceback" not in got[2], got)
+
     n = Names()
     n.config("agents/mine.md", "---\ndescription: My own.\n---\nbody\n")
     n.config("agents/code.md", "---\ndescription: Mine, in place of the shipped one.\n---\nbody\n")
