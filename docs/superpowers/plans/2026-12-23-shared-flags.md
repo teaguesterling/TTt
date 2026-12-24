@@ -33,7 +33,7 @@ The plan is one document and three stages. Each stage is one branch from `main` 
 
 | Stage | Tasks | What a person gets |
 |---|---|---|
-| C1 | 1 to 4 | `-T NAME`, `-A NAME`, `--agent-list`, `--model` and `--model-list` on all chat commands, the `ttt do` notice |
+| C1 | 1 to 4 | `-T NAME` on the chat commands and on `say`, `music`, `image`, `embed`, `rerank`; `-A NAME`, `--agent-list`, `--model` and `--model-list` on all chat commands, the `ttt do` notice |
 | C2 | 5 to 8 | `-M FILE`, tools from an agent's `mcp:`, the shipped `code` and `librarian` agents |
 | C3 | 9 | `--text`, repeatable `--file`, `--batch` on the text commands |
 
@@ -50,10 +50,10 @@ Each is a call of the planner where the spec is silent or leaves the choice to t
 7. **`--model-list` comes to the eight chat commands.** It prints the installed chat models and marks the one that the order (`--model`, agent, `--smart`, role) gives. The case in `tests/test_cli_polish.py` that pins "prompt refuses --model-list" is corrected in its own commit.
 8. **`decide` keeps `--route`.** `--model ID` is added and means the same for a device model. Giving both is exit 2.
 9. **Many inputs (stage C3).** One result for each input, in order: `ask`, `prompt`, `code`, `review`, `options` without `--pick`, and `image`, `say`, `music` (Teague, 2026-12-23: a scene or character template works over a list). Joined with a blank line into one input: `dialog`, `options --pick`, `do`. Not changed: `judge` and `decide` (their inputs are not one text), `classify` (has the rule), `embed` and `rerank` (ruling 12), `ocr`, `asr` and `duckeye`.
-10. **Results of many inputs are parted by a line `---`, and `--json` or `--yaml` gives records** (Teague, 2026-12-23). The `---` text is for reading: a model's markdown answer can hold that line, so it is not a safe round trip. `--json` prints one JSON object on a line for each input: `n`, `label`, `text` (the input), and `result` or `error`. `--yaml` prints the same records as YAML documents parted by `---`, with `result` as an indented block, so a `---` inside an answer cannot part them. `--batch-format jsonl` and `--batch-format yaml` read these records back: the item is `result`. One input prints as today, with no `---`; with `--json` or `--yaml` it prints one record. `image`, `say` and `music` print one path on a line for each input, with no `---`.
+10. **Results of many inputs are parted by a line `---`, and `--json` or `--yaml` gives records** (Teague, 2026-12-23). The `---` text is for reading: a model's markdown answer can hold that line, so it is not a safe round trip. `--json` prints one JSON object on a line for each input: `n`, `label`, `text` (the input), and `result` or `error`. `--yaml` prints the same records as YAML documents parted by `---`, with `result` as an indented block, so a `---` inside an answer cannot part them. `--batch-format jsonl` and `--batch-format yaml` read these records back: the item is `result`. One input prints as today, with no `---`; with `--json` or `--yaml` it prints one record (but see ruling 13 for `options`). `image`, `say` and `music` print one path on a line for each input, with no `---`.
 11. **A failed input goes on or stops as in `classify`** (Teague, 2026-12-23). A 400, 413 or 422 for one input puts `ERROR<TAB>label` in the place of its result (an `error` field in a record), warns on stderr with the input's number and label, and goes on; the exit code at the end is 1. Any other failure stops the run: the results before it are printed, the message names the input, and the exit code is that of the failure.
-12. **`embed` and `rerank` keep `--file` as "one item for each line".** This conflicts with the spec's rule that `--file` is one input. The spec also says no flag changes its meaning. I chose the second, and `--batch FILE` is added to both as the shared spelling. **This one needs your word**: on 2026-12-22 you allowed `classify --file` to break. **Kept by Teague, 2026-12-23.** The spec sentence gets the exception, and a second `--file` on `embed` adds its lines after those of the first.
-13. **Plan C adds one output shape: `--json` and `--yaml` for the records of ruling 10.** `--out`, `--as`, `--via`, `--open` stay where plans A and B put them. On `options`, which has `--json` already, `result` is the list that it prints today.
+12. **`embed` and `rerank` keep `--file` as "one item for each line".** This conflicts with the spec's rule that `--file` is one input. The spec also says no flag changes its meaning. I chose the second, and `--batch FILE` is added to both as the shared spelling. **This one needs your word**: on 2026-12-22 you allowed `classify --file` to break. **Kept by Teague, 2026-12-23.** The spec sentence gets the exception, and a second `--file` on `embed` adds its lines after those of the first. The mechanism: `embed` and `rerank` do not use `each_input`; their arms give each `--file`, in order, to the line reader that they have today.
+13. **Plan C adds one output shape: `--json` and `--yaml` for the records of ruling 10.** `--out`, `--as`, `--via`, `--open` stay where plans A and B put them (plan A is merged, so `--out` is there). Three limits. `options` has `--json` already: for one input it prints its bare list as today, and only for many inputs it prints records, with the list as `result`. On `image`, `say` and `music` a record's `result` is the path. `classify --json` keeps its own shape and is not a record; no round trip is promised for it.
 
 ## Review Focus
 
@@ -133,14 +133,14 @@ Run a test file with `python3 tests/<file>.py [group …]`. Before a stage's pul
 ### Task 2: `-T` by name, on every command that takes a text
 
 **Files:**
-- Modify: `bin/ttt` (the `--template|-T` arm, a new `template_text` function, the arms of `ask`, `code`, `review`, `judge`, `options`, `prompt|dialog`, `say`, `music`, `image`, `embed`, `rerank`), `bin/tiiny-decide.py`, `bin/tiiny-help.py`
+- Modify: `bin/ttt` (the `--template|-T` arm, a new `template_text` function, the arms of `ask`, `code`, `review`, `judge`, `options`, `prompt|dialog`, `say`, `music`, `image`, `embed`, `rerank`), `bin/tiiny-decide.py`, `bin/tiiny-help.py`, and the bare `--template FILE` examples: `README.md:84`, `docs/index.md:105`, `docs/utilities.md:202`, `docs/manual.md:188`, `198`, `1148`, `1163`, and the comments at `bin/ttt:1589` and `1629` (line numbers at `main` ff0df5b; find them again with `rg -n -e '--template [a-z]' -e '-T [a-z]+\.md'`)
 - Test: `tests/test_shared_flags.py` (group `template`)
 
 **Interfaces:**
 - Consumes: `tiiny-names.py find templates VALUE`.
 - Produces (bash): `template_path` sets `TEMPLATE_FILE`. When `TEMPLATE_ARG` holds a `/`, it starts no Python. Else it runs `tiiny-names.py find templates`, and exits 2 with that message on failure.
 - Produces (bash): `fill_template TEXT` prints the text with the template applied (`{{input}}` replaced; with no placeholder, the template, a blank line, the text). It is the code that `prompt|dialog` has today, moved into a function.
-- Outside the chat commands the template is plain text work, with no model in it (Teague, 2026-12-23): `say`, `music` and `image` fill it with their text, once, after many inputs are joined. `embed` fills it for each item. `rerank` fills it for each candidate and leaves the query as it is. A command that takes no text (`status`, `models`, `load` and the like) still refuses `-T` with exit 2.
+- Outside the chat commands the template is plain text work, with no model in it (Teague, 2026-12-23): `say`, `music` and `image` fill it with their text, once for each input. `embed` fills it for each item. `rerank` fills it for each candidate and leaves the query as it is. A command that takes no text (`status`, `models`, `load` and the like) still refuses `-T` with exit 2. So do `classify`, `ocr`, `listen`, `duckeye` and `do` in plan C: `classify` leaves `bin/ttt` before the shared parser, and a template for it is later work.
 - Five cases of group `lead` in `tests/test_options.py` (plan B) pin the refusal of `-T` on `embed`, `rerank`, `judge` and `say`. They change to a command with no text, in a commit of their own, before the code changes.
 
 - [ ] **Step 1: Write the failing tests.** The fake device records the chat request; read the user message from it.
@@ -164,7 +164,7 @@ Run a test file with `python3 tests/<file>.py [group …]`. Before a stage's pul
 
 - [ ] **Step 2: Run, see them fail, commit the tests alone.**
 - [ ] **Step 3: Implement.** A missing template path stays exit 1 (today's code, pinned by `tests/test_options.py`). Only a name that is not found is exit 2.
-- [ ] **Step 4: Help.** One shared tuple `TEMPLATE = ("-T, --template NAME|FILE", …)` on the eight commands; `tiiny-help.py` completion offers the names in `$XDG/ttt/templates/` after `-T`.
+- [ ] **Step 4: Help.** One shared tuple `TEMPLATE = ("-T, --template NAME|FILE", …)` on the eight commands; `tiiny-help.py` completion offers the names in `$XDG/ttt/templates/` after `-T`. In the same step, change each bare example in the files above to `./NAME.md`; after it, the `rg` line above finds none.
 - [ ] **Step 5: Run `test_shared_flags.py`, `test_options.py`, `test_cli_polish.py`, `test_decide.py`. Expected: all pass.** Commit.
 
 ### Task 3: Agents without tools; the model order; `--model-list`
@@ -206,6 +206,7 @@ Group `agent` (through `ttt`):
 | agent with `template: pantry` | the template is applied |
 | `-A terse -T other` | `other` wins |
 | `-A nope` | exit 2, both places named, no device request |
+| `TTT_VIA_WOOLLAMA=1` with `-A terse`, with `--model X`, with `--model-list`, each on `code`, `review`, `judge`, `decide` | exit 2; the message names `TTT_VIA_WOOLLAMA`; no request to the device or to woollama (finding F8) |
 | stage C1 only: an agent with `mcp:` or `builtin:` | exit 2: this agent needs tools, and this version of ttt has none; no device request. Stage C2 takes the refusal away, in the commit that makes the tools work (finding F4) |
 | `ttt say -A terse hi` | exit 2: `-A is for the chat commands` |
 | `ttt ask --agent-list` | the list; no device request |
@@ -268,7 +269,7 @@ Group `model`:
 - `result_text(result, limit: int) -> str`. Text parts joined; a part that is not text becomes the line `[image omitted]`; over `limit` it is cut, and the last line is `[cut: N more characters]`; empty is `(no results)`.
 - `async loop(session, messages, chat, functions, *, max_steps, limit, on_call=None, refuse=None, rewrite=None, timeout=120) -> str | None`. `chat(messages, functions) -> {"message": …}`. `on_call(name, seconds)` is called after each call. `refuse(name, args) -> str | None` and `rewrite(text) -> text` are the hooks that keep the jail rules in `tiiny-ask.py`. Returns `None` at the step limit.
 - `steps(flag=None, agent=None) -> int`, `chars() -> int` and `timeout() -> int`, each in the order of the Global Constraints. A value that is not a whole number above 0 is a `DeviceError` (exit 1 through `tiinylib.run`) that names its source: the flag, the variable, the agent file, or `ttt/tools` with its line number.
-- `tool_settings() -> dict` reads `max_steps`, `chars` and `timeout` from `ttt/tools`; `tool_env_lists` (task 7) reads the `pass` and `deny` lines of the same file. Any other key is exit 2 with the file and the line number.
+- `tool_config() -> dict` is the one reader of `ttt/tools` in the config directory. Lines are `key = value`, with `#` comments (the line form of `ttt/models`). The keys are `pass` and `deny` (each may repeat; the value is a variable name or a shell glob), and `max_steps`, `chars`, `timeout` (once each, a whole number above 0). Any other key, a repeated number key, or a line with no `=` is exit 2 with the file and the line number. No file gives empty lists and no numbers. Task 7 uses the same reader for the lists.
 
 - [ ] **Step 1: Failing tests** (group `loop`), against a fake session object in the test (`list_tools`, `call_tool`), so this group needs no fastmcp:
 
@@ -300,7 +301,7 @@ Group `model`:
 **Interfaces:**
 - `read_mcp(paths: list[str]) -> dict`: the joined `{"mcpServers": {…}}`. A file that is not JSON, has no `mcpServers` map, or repeats a server name is `ValueError` with a message that names the file and the server.
 - `server_env(environ, own: dict) -> dict`: what ttt adds to the client's default list for one server. It is the pass-list names that `environ` holds, with `own` (the server's `env` map from the file) laid over them, less every name that a deny pattern matches. `read_mcp` puts the result under the server's `env`. ttt does not copy the whole environment.
-- `tool_env_lists() -> (pass: list[str], deny: list[str])` reads `ttt/tools` in the config directory: lines `pass = NAME` and `deny = PATTERN` (shell globs, `#` comments, the line form of `ttt/models`). No file means no pass names. The deny list always starts with `TIINY_*`, `WOOLLAMA*`, `TTT_*`, `TL_*`; the file cannot take those away. Deny wins over pass and over `own`; a name that is dropped from `own` gets one `warn` line with the name, never the value.
+- The pass and deny lists come from `tool_config()` (task 6). The deny list always starts with `TIINY_*`, `WOOLLAMA*`, `TTT_*`, `TL_*`; the file cannot take those away. Deny wins over pass and over `own`; a name that is dropped from `own` gets one `warn` line with the name, never the value.
 - `tiiny-chat.py --who CMD [--mcp FILE]… [--max-steps N] [--max-tokens N] [--system TEXT]…`: the user message on stdin, the answer on stdout. The model is `d.require_chat_model()`, so `TTT_CHAT_MODEL` and `TTT_CHAT_ROLE` apply. Each `--system` text is one part of the system message, in order; the agent body (from `TTT_SYSTEM_FILE`) is the first.
 - bash: `chat_with_tools USER_TEXT [SYSTEM_TEXT]` finds the Python with `code_py`, sets `FASTMCP_ENV_FILE=/dev/null`, and runs the runner. No fastmcp: `missing "fastmcp for -M" "install fastmcp, or name a python that has it in TTT_CODE_PY"` (exit 3). The check runs before the device is asked anything.
 - `tests/mcp_echo.py`: tools `echo(text)`, `env()` (its environment as text), `big(n)` (n characters), `wait(seconds)`, `die()` (the server exits).
@@ -316,7 +317,8 @@ Group `model`:
 | mcpfile | the same with `pass = OTHER_SECRET` and `pass = TIINY_*` | only `OTHER_SECRET` |
 | mcpfile | `deny = OTHER_*` and `pass = OTHER_SECRET` | an empty map |
 | mcpfile | a server `env` map with `MODE` and `TTT_X` | `MODE` stays; `TTT_X` goes, with one stderr line that names it and not its value |
-| mcpfile | a `ttt/tools` line that is neither `pass =` nor `deny =` | exit 2; the message names the file and the line number |
+| mcpfile | a `ttt/tools` file with all five keys (`pass` twice, one of them a glob) | no error; each value is read |
+| mcpfile | a `ttt/tools` line with an unknown key, with no `=`, or a second `max_steps` | exit 2; the message names the file and the line number |
 | mcp | `ttt ask -M echo.json "say hi"`, scripted call to `echo` | the final text on stdout; the device saw the tool list and the `tool` message |
 | mcp | the same on `prompt`, `code`, `review`, `judge`, `options`, `decide`, `dialog --via terminal` | each command's own output shape, built from the final text |
 | mcp | scripted call to `env` | with each credential name above and `OTHER_SECRET` set in the test's environment, the `tool` message has none of them and no key value. This also pins the client's default: a fastmcp that starts to pass the whole environment turns it red |
@@ -332,12 +334,12 @@ Group `model`:
 | mcp | agent with `max_steps: 1` and `TTT_MAX_STEPS=2`; then also `--max-steps 3` | two tool steps; then three |
 | mcp | `--max-steps 2` on `ttt ask --code` | two tool steps |
 | mcp | `ttt prompt hi --max-steps 2` with no `-M` and no agent with tools | exit 2: the flag is for a command that runs tools |
-| mcp | `TTT_VIA_WOOLLAMA=1` with `-M echo` on `code`, `review`, `judge`, `decide`; the same with `-A terse`, `--model X`, `--max-steps 2` | exit 2; the message names `TTT_VIA_WOOLLAMA`; no request to the device or to woollama |
+| mcp | `TTT_VIA_WOOLLAMA=1` with `-M echo` on `code`, `review`, `judge`, `decide`; the same with `--max-steps 2` | exit 2; the message names `TTT_VIA_WOOLLAMA`; no request to the device or to woollama (the rows for `-A` and `--model` are in task 3) |
 | mcp | `PY` with no fastmcp and no `TTT_CODE_PY` | exit 3, the hint, no device request |
 | mcp | `ttt say -M echo.json hi` | exit 2: `-M is for the chat commands` |
 
 - [ ] **Step 2: See them fail; commit the tests alone.**
-- [ ] **Step 3: Implement `read_mcp`, `tool_env_lists`, `server_env`; see group `mcpfile` pass.**
+- [ ] **Step 3: Implement `read_mcp`, `server_env`; see group `mcpfile` pass.**
 - [ ] **Step 4: Implement `bin/tiiny-chat.py` and `chat_with_tools`.** Measured on 2026-12-23 with fastmcp 4.2.7: a stdio server gets `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM`, `USER` and nothing else from the parent. Measure it again on the installed version before you build (the `env()` tool shows it), and write the result in the commit message.
 - [ ] **Step 5: Wire the eight arms.** With `AGENT_MCP` or `-M`, an arm sends its user text and its own system text to `chat_with_tools` in place of `device_chat` or `stream_reply` (ruling 4). `options` passes the answer to its JSON check as today, with one more try on a bad answer.
 - [ ] **Step 6: Run every test file. Expected: all pass but `test_music_port`.** Commit.
@@ -384,7 +386,8 @@ Group `model`:
 - `tiiny-items.py [--text T]… [--file F]… [--batch F] [--batch-format lines|jsonl|yaml] [--join] [WORD]`: prints the items as a JSON list of `{"label": …, "text": …}`, in the order `--text`, `--file`, `--batch`, the argument, then stdin when nothing else is given. `--join` prints one item: the texts joined by a blank line. Errors are those of `classify` today (stdin named twice, a file that cannot be read, a bad jsonl line): exit 2.
 - bash: `payload_text` keeps its fast path. With one `--text`, or one `--file`, or one argument, and no `--batch`, it starts no Python and behaves as today. Only a second input or `--batch` goes through `tiiny-items.py`.
 - bash: `each_input FUNCTION` runs FUNCTION once for each item and prints the results as ruling 10 says. A failed input is handled as ruling 11 says; the message is `ttt CMD: input N (LABEL): …`. The label is cut at 40 characters and made one line.
-- `tiiny-items.py record --format json|yaml N LABEL` reads the input text and the result (or `--error TEXT`) and prints one record. The YAML writer is our own (no PyYAML): `result: |-` with two spaces of indent; a text that a block cannot hold (a control character, a line that ends in a space) is written as a JSON string, which YAML reads too. The yaml batch reader takes a document that starts with `n: ` and has a `result:` key as a record; any other document is plain text, as before.
+- `tiiny-items.py record --format json|yaml N LABEL` reads the input text and the result (or `--error TEXT`) and prints one record. The YAML writer is our own (no PyYAML): `result: |2-` (the indent is always stated, so a first line that starts with spaces is safe) with two spaces of indent; an empty result, and a text that a block cannot hold (a control character, a line that ends in a space), is written as a JSON string, which YAML reads too. The yaml batch reader takes a document that starts with `n: ` and has a `result:` key as a record; any other document is plain text, as before. The jsonl batch reader takes an object with a `result` key as a record, and the item is `result`; an object without it gives its `text`, as today. A record with `error` and no `result` is left out, with one warning that gives its `n`.
+- In a record, `text` is the input as the person gave it, before the template fill. `result` has no newline at its end.
 - Output files with many inputs: `--out NAME.EXT` gives `NAME-1.EXT`, `NAME-2.EXT`, …; with no `--out`, the name of today with `-N` before the extension. `--out -` with more than one input is exit 2.
 
 - [ ] **Step 1: Failing tests.**
@@ -402,7 +405,13 @@ Group `model`:
 | `ttt image -T noir --batch subjects.txt` | one request for each line, each with the template filled |
 | `ttt ask --text a --text b --json` (replies `A`, and a text with a `---` line in it) | two lines, each a JSON object with `n`, `label`, `text`, `result` |
 | the same with `--yaml`, and its output given back as `--batch - --batch-format yaml` | two documents; read back, two items, and the second holds its `---` line whole |
-| the `--json` output given back as `--batch - --batch-format jsonl` | two items: `A` and the second text |
+| the `--json` output given back as `--batch - --batch-format jsonl` | two items: `A` and the second text (the results, not the inputs `a` and `b`) |
+| `--yaml` with a result whose first line starts with four spaces; with an empty result; with a line that ends in a space | each reads back the same, byte for byte |
+| a jsonl batch with a plain `{"text": "x"}` line, a record, and an `error` record | items `x` and the record's `result`; one warning for the third |
+| `ttt ask -T pantry --text a --json` | the record's `text` is `a`, not the filled text |
+| `ttt image --text a --text b --json` | two records; each `result` is a path |
+| `ttt options "q" --json` (one input) | the bare list, as today |
+| `ttt embed --file a.txt --file b.txt` | one embed request with the lines of `a.txt`, then those of `b.txt` |
 | `ttt ask hello --json` | one record |
 | `ttt options --batch q.txt --json` | each record's `result` is a list |
 | `ttt embed --file l.txt`, `ttt rerank … --file l.txt` | as today: one item for each line (ruling 12) |
