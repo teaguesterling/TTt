@@ -209,6 +209,14 @@ if [ -f "$TTT_CONFIG" ]; then
   unset _env _scope _first _gen _gline _dev _dline
 fi
 export TTT_CONFIG_SOURCES
+# Where the model setting came from, for the message when that model is not installed.
+if [ -n "${TTT_DEFAULT_MODEL:-}" ]; then
+  TTT_DEFAULT_MODEL_SOURCE="TTT_DEFAULT_MODEL in the environment"
+  while IFS=$'\t' read -r _e _n _from; do
+    [ "$_e" = TTT_DEFAULT_MODEL ] && TTT_DEFAULT_MODEL_SOURCE="$TTT_CONFIG line $_n"
+  done <<< "$TTT_CONFIG_SOURCES"
+  export TTT_DEFAULT_MODEL_SOURCE
+fi
 # -q hides notices: progress and confirmations of a command that still succeeds.
 # Errors, warnings and usage always print. -v adds the unit, the model and each
 # request on stderr (tiinylib.trace). Both may come from the config file.
@@ -569,7 +577,20 @@ fi
 # These take their own flags, so they leave before ttt's flag parser.
 if [ "$cmd" = tiiny ]; then tlx "$HERE/tiinylib.py" tiiny "$@"; fi
 if [ "$cmd" = decide ]; then
-  case " $* " in *" --model-list "*) need_device; tlx "$HERE/tiinylib.py" model-list chat;; esac
+  case " $* " in *" --model-list "*)
+    # The same order as the run itself: --model, the agent's model:, --smart, the setting.
+    _m=""; _s=0; _p=""
+    for _w in "$@"; do
+      [ "$_p" != --model ] || _m="$_w"
+      case "$_w" in --model=*) _m="${_w#*=}";; --smart) _s=1;; esac
+      _p="$_w"
+    done
+    if [ -n "$_m" ]; then export TTT_CHAT_MODEL="$_m"
+    elif [ -z "${TTT_CHAT_MODEL:-}" ] && [ "$_s" = 0 ] && [ -n "${TTT_DEFAULT_MODEL:-}" ]; then
+      export TTT_CHAT_MODEL="$TTT_DEFAULT_MODEL"
+    fi
+    need_device; tlx "$HERE/tiinylib.py" model-list chat;;
+  esac
   # Before the person's own words, so a -T of theirs comes later and wins.
   [ -z "$AGENT_TEMPLATE" ] || set -- --template "$AGENT_TEMPLATE" "$@"
   exec "$PY" "$HERE/tiiny-decide.py" "$@"
@@ -761,7 +782,16 @@ fi
 
 # --model on a command that asks the chat model names that model
 # (tiinylib.require_chat_model). It wins over the agent's model:, set above.
-if [ "$CHAT_CMD" = 1 ] && [ -n "$MODEL_ARG" ]; then export TTT_CHAT_MODEL="$MODEL_ARG"; fi
+# The model setting (TTT_DEFAULT_MODEL) comes below --model, the agent's model:
+# and --smart, and above the loaded model and the command's role. Through
+# woollama it has no effect: the route names the model there.
+if [ "$CHAT_CMD" = 1 ]; then
+  if [ -n "$MODEL_ARG" ]; then export TTT_CHAT_MODEL="$MODEL_ARG"
+  elif [ -z "${TTT_CHAT_MODEL:-}" ] && [ "$SMART" != 1 ] && [ -n "${TTT_DEFAULT_MODEL:-}" ] \
+      && ! { [ "${TTT_VIA_WOOLLAMA:-0}" = 1 ] && case "$cmd" in code|review|judge) true;; *) false;; esac; }; then
+    export TTT_CHAT_MODEL="$TTT_DEFAULT_MODEL" TTT_MODEL_SOURCE="${TTT_DEFAULT_MODEL_SOURCE:-}"
+  fi
+fi
 
 # A list flag prints the choices for this command and runs nothing: no payload,
 # no model loaded. The voices and the engines need no device.
