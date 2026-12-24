@@ -169,7 +169,23 @@ def same_squackit():
           (p.returncode, p.stderr, args, got))
 
 
-GROUPS = {g.__name__: g for g in (init, paths, same_squackit)}
+def limit():
+    print("== the step limit of ask --code is a failure ==")
+    if not SQUACKIT:
+        skipped.append("limit")
+        return
+    h, proj = project()
+    again = {"role": "assistant", "content": None, "tool_calls": [
+        {"id": "c1", "type": "function", "function": {"name": "project_overview", "arguments": "{}"}}]}
+    dev = FakeDevice(running=[CHAT], reply=[again]).start()
+    r = h.ttt("ask", "--code", proj, "where is main", env=h.legacy(dev, SQUACKIT=SQUACKIT), timeout=300)
+    asked = [q for q in dev.requests if q["path"].endswith("/chat/completions")]
+    check("a model that calls a tool at every step: 12 requests, one line on stderr, exit 1",
+          r[0] == 1 and len(asked) == 12 and "step limit" in r[2] and r[1] == "", (r, len(asked)))
+    dev.stop()
+
+
+GROUPS = {g.__name__: g for g in (init, paths, same_squackit, limit)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
