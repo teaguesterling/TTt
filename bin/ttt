@@ -30,7 +30,7 @@ case "${1:-}" in
 esac
 # Global flags, accepted before or after the subcommand. Everything after a
 # `tiiny` subcommand belongs to the vendor CLI and is left untouched.
-_args=(); AGENT_ARG=""; AGENT_LIST=0
+_args=(); AGENT_ARG=""; AGENT_LIST=0; _late=(); _late_raw=()
 while [ $# -gt 0 ]; do
   case "$1" in
     # An agent is read before the command's role is set, so its flag is global.
@@ -45,6 +45,24 @@ while [ $# -gt 0 ]; do
         *) [ -n "${2:-}" ] || { echo "ttt: $1 needs a value" >&2; exit 2; }
            AGENT_ARG="$2"; shift 2;;
       esac;;
+    # -m, -T and --smart may stand before the command. One that does is moved
+    # behind the command word, so each command's own parser reads it as before.
+    # -m is written as --model here, so no parser needs to learn it. The words of
+    # status, top and models are the vendor CLI's and stay as typed.
+    -m|--model|--model=*|--model-list|-T|--template|--template=*|--smart)
+      case "${_args[0]:-}" in
+        status|top|models) _args+=("$1"); shift; continue;;
+      esac
+      case "$1" in
+        -m|--model|-T|--template)
+          [ $# -ge 2 ] || { echo "ttt: $1 needs a value" >&2; exit 2; }
+          _raw=("$1" "$2"); _w=("$1" "$2"); [ "$1" != -m ] || _w=(--model "$2"); shift 2;;
+        --model=*) _raw=("$1"); _w=(--model "${1#*=}"); shift;;
+        --template=*) _raw=("$1"); _w=(--template "${1#*=}"); shift;;
+        *) _raw=("$1"); _w=("$1"); shift;;
+      esac
+      if [ ${#_args[@]} -eq 0 ]; then _late+=("${_w[@]}"); _late_raw+=("${_raw[@]}")
+      else _args+=("${_w[@]}"); fi;;
     --config|-C|--device)
       [ -n "${2:-}" ] || { echo "ttt: $1 needs a value" >&2; exit 2; }
       if [ "$1" = --device ]; then export TTT_DEVICE="$2"; else export TTT_SELECT_CONFIG="$2"; fi
@@ -69,10 +87,31 @@ while [ $# -gt 0 ]; do
     --) [ ${#_args[@]} -eq 0 ] && shift; _args+=("$@"); break;;
     --config=*) export TTT_SELECT_CONFIG="${1#*=}"; _picked=-C; shift;;
     --device=*) export TTT_DEVICE="${1#*=}"; _picked=--device; shift;;
-    tiiny) if [ ${#_args[@]} -eq 0 ]; then _args=("$@"); break; fi; _args+=("$1"); shift;;
+    tiiny) if [ ${#_args[@]} -eq 0 ]; then
+        [ ${#_late[@]} -eq 0 ] || { echo "ttt tiiny: ${_late_raw[0]} is a flag of ttt; the words behind tiiny go to the vendor CLI" >&2; exit 2; }
+        _args=("$@"); break; fi; _args+=("$1"); shift;;
     *) _args+=("$1"); shift;;
   esac
 done
+if [ ${#_late[@]} -gt 0 ]; then
+  [ ${#_args[@]} -gt 0 ] || { echo "ttt: ${_late_raw[0]} needs a command behind it" >&2; exit 2; }
+  case "${_args[0]}" in
+    status|top|models) _args=("${_args[0]}" "${_late_raw[@]}" "${_args[@]:1}");;
+    *)
+      # These leave before ttt's flag parser and have no such flag: refuse here.
+      for _w in "${_late[@]}"; do
+        _m=""
+        case "${_args[0]}:$_w" in
+          config:--model*|changes:--model*|state:--model*) _m="--model (-m) is for a command that uses a model";;
+          config:-T|config:--template*|changes:-T|changes:--template*|state:-T|state:--template*|classify:-T|classify:--template*)
+            _m="--template (-T) is for a command that takes a text";;
+          config:--smart|changes:--smart|state:--smart|classify:--smart) _m="--smart is for a command that asks a chat model";;
+        esac
+        [ -z "$_m" ] || { echo "ttt ${_args[0]}: $_m" >&2; exit 2; }
+      done
+      _args=("${_args[0]}" "${_late[@]}" "${_args[@]:1}");;
+  esac
+fi
 set -- ${_args[@]+"${_args[@]}"}
 # How the unit was picked, for `ttt doctor`. A flag wins; a ttt that ttt started
 # keeps what its parent said.
@@ -365,6 +404,10 @@ Options
       the device to use
   --device NAME
       the same, by name
+  -m, --model ID
+      the model to use
+  -T, --template NAME
+      wrap the text in a template
   --smart
       use a reasoning model
   -R, --restore

@@ -18,9 +18,9 @@ OUT = ("--out FILE", "Where to write the result.")
 PLAY = ("--play", "Play the audio when it is ready.")
 VOLUME = ("--volume N", "With --play: how loud, 0 to 100, like your desktop's volume slider "
                         "(default: TTT_VOLUME, else 100). The saved file is not changed.")
-MODEL = ("--model ID", "Use this model, not the default one. --model-list prints the "
+MODEL = ("-m, --model ID", "Use this model, not the default one. --model-list prints the "
                        "models for this command that are installed, and stops.")
-CHATMODEL = ("--model ID", "Ask this chat model, not the one that is loaded: an id, an alias or "
+CHATMODEL = ("-m, --model ID", "Ask this chat model, not the one that is loaded: an id, an alias or "
                            "a role (fast, smart, coder). If it is not loaded, ttt loads it. "
                            "--model-list prints the chat models that are installed, first "
                            "the one that this command would use, and stops.")
@@ -282,6 +282,7 @@ HELP = {
 
 COMMON = ("Any command takes -C NAME|FILE (or --device NAME) to pick the device, "
           "-q to hide progress lines, and -v to show each request. "
+          "-m, -T and --smart may stand before the command or behind it. "
           "Exit codes: 0 ok, 1 failed, 2 bad usage, 3 something is missing.")
 
 
