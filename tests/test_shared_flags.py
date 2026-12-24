@@ -203,11 +203,12 @@ def agentfile():
         n.config("agents/bad.md", "---\n%s\n---\nbody\n" % front)
         r = n.agent("bad")
         check("%s: exit 2, a message of ttt's own, no output" % label,
-              r[0] == 2 and not r[1] and r[2].startswith("ttt: ") and "Traceback" not in r[2], r)
+              r[0] == 2 and not r[1] and r[2].startswith("ttt: ") and "bad.md" in r[2] and "Traceback" not in r[2], r)
     n = Names()
     n.config("agents/open.md", "---\nmodel: fast\nbody with no end line\n")
     r = n.agent("open")
-    check("no closing --- line: exit 2", r[0] == 2 and not r[1] and r[2].startswith("ttt: "), r)
+    check("no closing --- line: exit 2, and the message names the file",
+          r[0] == 2 and not r[1] and r[2].startswith("ttt: ") and "open.md" in r[2], r)
     big = "word " * 210000
     a = n.config("agents/big.md", "---\nmodel: fast\n---\n" + big)
     r = n.agent("big")
