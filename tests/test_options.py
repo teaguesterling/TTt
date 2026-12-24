@@ -615,6 +615,25 @@ def lead():
           r[0] == 0 and "ttt load" not in r[2] and "will unload" in r[2], (r[0], r[2][-400:]))
     dev.stop()
 
+    # The running list is only for the -R word. A device that cannot give it must
+    # not stop the load, the answer, or the command (lead review at 502d559).
+    for flags, errors, what in (
+            ((), {"/models/running": ""}, "without -R, the running list cannot be read"),
+            (("-R",), {"/models/running": ""}, "with -R, the running list cannot be read"),
+            (("-R",), {"/models/running": "/start"}, "with -R, the running list cannot be read after the load")):
+        h = Home()
+        dev = FakeDevice(running=[CHAT], installed=[CHAT, CHAT2], npu={CHAT: 95, CHAT2: 60}, reply=ANSWER,
+                         errors=errors).start()
+        env = dict(h.legacy(dev), PATH=h.bin + os.pathsep + "/usr/bin:/bin")
+        r = no_tty(ttt(h, *flags, "prompt", "hi", "--model", CHAT2), env, cwd=h.root)
+        got = [c["body"].get("model") for c in chats(dev)]
+        check("--model, %s: ttt loads the model and gives the answer" % what,
+              r[0] == 0 and got == [CHAT2], (r[0], got, r[2][-400:]))
+        if flags:
+            check("--model, %s: one line says that ttt cannot tell which models went" % what,
+                  r[2].count("-R cannot tell") == 1 and "Traceback" not in r[2], r[2][-400:])
+        dev.stop()
+
     h = Home()
     dev, env = om.unit(h, reply=ANSWER)
     rub = os.path.join(h.root, "r.txt"); open(rub, "w").write("1. x\n")
