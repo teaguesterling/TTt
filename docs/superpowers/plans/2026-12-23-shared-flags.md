@@ -141,6 +141,7 @@ Run a test file with `python3 tests/<file>.py [group …]`. Before a stage's pul
 - Produces (bash): `template_path` sets `TEMPLATE_FILE`. When `TEMPLATE_ARG` holds a `/`, it starts no Python. Else it runs `tiiny-names.py find templates`, and exits 2 with that message on failure.
 - Produces (bash): `fill_template TEXT` prints the text with the template applied (`{{input}}` replaced; with no placeholder, the template, a blank line, the text). It is the code that `prompt|dialog` has today, moved into a function.
 - Outside the chat commands the template is plain text work, with no model in it (Teague, 2026-12-23): `say`, `music` and `image` fill it with their text, once, after many inputs are joined. `embed` fills it for each item. `rerank` fills it for each candidate and leaves the query as it is. A command that takes no text (`status`, `models`, `load` and the like) still refuses `-T` with exit 2.
+- Five cases of group `lead` in `tests/test_options.py` (plan B) pin the refusal of `-T` on `embed`, `rerank`, `judge` and `say`. They change to a command with no text, in a commit of their own, before the code changes.
 
 - [ ] **Step 1: Write the failing tests.** The fake device records the chat request; read the user message from it.
 
