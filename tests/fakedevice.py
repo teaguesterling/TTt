@@ -327,6 +327,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         time.sleep(d.delay)
         d.chat_spans.append((began, time.time()))
         if not body.get("stream"):
+            if isinstance(d.reply, dict):  # a scripted message, such as one with tool_calls
+                return self.send(200, {"choices": [{"message": d.reply, "finish_reason": "tool_calls"}]})
             return self.send(200, {"choices": [{"message": {"content": d.reply},
                                                 "finish_reason": d.finish}]})
         self.send_response(200)
