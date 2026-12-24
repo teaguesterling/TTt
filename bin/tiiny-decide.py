@@ -163,6 +163,20 @@ def summary(r):
     return "\n".join(lines + ["", f"reason: {printable(r.reason)}"])
 
 
+def with_template(value, question):
+    """The question as the -T template shapes it. A name is looked up by tiiny-names.py."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "tiiny_names", os.path.join(os.path.dirname(os.path.abspath(__file__)), "tiiny-names.py"))
+    names = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(names)
+    try:
+        os.environ["TTT_TEMPLATE_FILE"] = names.find("templates", value)
+    except names.NotFound as e:
+        raise DecisionError(str(e)) from None
+    return tiinylib.fill_template(question)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         prog="ttt decide", description="Ask the device to pick one option, with scores and a reason.",
@@ -175,6 +189,8 @@ def main(argv=None):
                     help="allow thinking and a longer reply")
     ap.add_argument("--json", action="store_true", help="print the record as JSON")
     ap.add_argument("--response", metavar="FILE|-", help="parse this reply; do not call the device")
+    ap.add_argument("-T", "--template", metavar="NAME|FILE",
+                    help="put the question where the template says {{input}}")
     a = ap.parse_args(argv)
 
     route = a.route or os.environ.get("ROUTE") or ""
@@ -185,6 +201,8 @@ def main(argv=None):
         if not a.question.strip():
             raise DecisionError("the question is empty")
         check_options(a.option)  # before the device call, not after it
+        os.environ.pop("TTT_TEMPLATE_FILE", None)
+        asked = with_template(a.template, a.question) if a.template else a.question
         if a.response:
             try:
                 if a.response == "-":
@@ -199,7 +217,7 @@ def main(argv=None):
             except UnicodeDecodeError as e:
                 raise DecisionError(f"the --response reply is not valid UTF-8: {e}") from None
         else:
-            reply, route = ask_device(build_messages(a.question, a.option, a.criteria),
+            reply, route = ask_device(build_messages(asked, a.option, a.criteria),
                                       route, max_tokens, a.smart)
         record = parse_response(reply, a.option, a.question, a.criteria, route)
     except DecisionError as e:

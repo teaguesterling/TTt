@@ -191,6 +191,18 @@ def _net():
     return OPENER
 
 
+def fill_template(text):
+    """`text` where the -T template says {{input}}; with no placeholder, the
+    template, a blank line, the text. bin/ttt names the file in TTT_TEMPLATE_FILE."""
+    path = os.environ.get("TTT_TEMPLATE_FILE")
+    if not path:
+        return text
+    with open(path, encoding="utf-8") as f:
+        template = f.read().rstrip("\n")
+    full = template.replace("{{input}}", text)
+    return full if full != template else template + "\n\n" + text
+
+
 def printable(text):
     """Replace control characters, so device or model text cannot drive the terminal."""
     return re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", text)
