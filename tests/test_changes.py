@@ -41,6 +41,8 @@ def setup(running=(CHAT,), **extra):
     env = dict(TTT_CHANGES_DIR=os.path.join(h.root, "log"), CLAUDE_CODE_SESSION_ID=None,
                SLURM_JOB_ID=None, CLAUDECODE=None)
     env.update(extra)
+    if env["TTT_CHANGES_DIR"]:
+        os.mkdir(env["TTT_CHANGES_DIR"])
     return h, dev, h.legacy(dev, **env)
 
 
@@ -103,9 +105,45 @@ def vendor():
     h = Home()
     a = FakeDevice(running=[CHAT]).start()
     h.unit("unit-a", a)
+    os.mkdir(h.root + "/log")
     r = h.ttt("-C", "unit-a", "tiiny", "rm", CHAT, env=h.env(TTT_CHANGES_DIR=h.root + "/log"))
     check("a named unit is in the claim, with its address",
           [(c["unit"], c["addr"]) for c in claims(h)] == [("unit-a", a.addr)], (r, claims(h)))
+
+
+def names():
+    print("== one device has one name in every claim ==")
+    h = Home()
+    a = FakeDevice(running=[CHAT], installed=[CHAT, EMB], npu={CHAT: 95, EMB: 10}).start()
+    path = h.vendor("elsewhere/file-a.json", a.addr, a.key)
+    h.write(".config/ttt/devices.toml", '[[device]]\nname = "nice"\nip = "%s"\nconfig = "%s"\n' % (a.addr, path))
+    os.symlink(path, h.root + "/link.json")
+    os.mkdir(h.root + "/log")
+    env = h.env(TTT_CHANGES_DIR=h.root + "/log")
+    for flags, want in ((["-C", "nice"], "nice"), (["--device", "nice"], "nice"), (["-C", h.root + "/link.json"], "file-a")):
+        n = len(claims(h))
+        a.running[:] = [CHAT]
+        rs = [h.ttt(*flags, *argv, env=env) for argv in (["embed", "x"], ["unload", CHAT], ["tiiny", "rm", CHAT])]
+        got = [(c["unit"], c["addr"]) for c in claims(h)[n:]]
+        check("%s: the claims of ttt and of the vendor CLI agree" % flags[0], got == [(want, a.addr)] * 3, (got, rs))
+
+
+def no_terminal():
+    print("== ttt load with no terminal ==")
+    for broken_log in (False, True):
+        h, dev, env = setup(running=())
+        h.write("stubs/tiiny", '#!/bin/sh\necho "could not open a new TTY: open /dev/tty"; exit 1\n')
+        os.chmod(h.root + "/stubs/tiiny", 0o755)
+        if broken_log:
+            os.rmdir(h.root + "/log")
+        p = subprocess.run([td.TTT, "load", EMB], capture_output=True, text=True, env=env, cwd=h.root,
+                           stdin=subprocess.DEVNULL, start_new_session=True, timeout=25)
+        r = (p.returncode, p.stdout, p.stderr)
+        if broken_log:
+            check("the warning is on stderr, once", r[0] == 0 and "could not record" not in r[1]
+                  and r[2].count("could not record") == 1, r)
+        else:
+            check("one load is one claim", r[0] == 0 and did(h) == [("load", EMB)], (r, claims(h)))
 
 
 def who():
@@ -123,11 +161,18 @@ def who():
     got = claims(h)
     check("a long reason with a newline is one line, cut at 200",
           len(got) == 1 and len(got[0]["why"]) == 200 and got[0]["why"].startswith('a\nb"'), (r[0], len(got)))
+    h, dev, env = setup()
+    r = h.ttt("--why", os.fsdecode(b"caf\xff"), "unload", CHAT, env=env)
+    check("bytes that are not UTF-8 do not get into the log", [c["why"] for c in claims(h)] == ["caf?"], (r, claims(h)))
 
 
 def broken():
     print("== a log that cannot be written never stops the command ==")
     h, dev, env = setup()
+    os.rmdir(h.root + "/log")
+    r = h.ttt("unload", CHAT, env=env)
+    check("a missing folder is not created: it may be a share that is not mounted",
+          r[0] == 0 and not os.path.exists(h.root + "/log") and "could not record" in r[2], r)
     h.write("log", "a file, not a folder")
     for argv in (["unload", CHAT], ["embed", "x"]):
         r = h.ttt(*argv, env=env)
@@ -148,6 +193,7 @@ def broken():
           r[0] == 0 and os.path.getsize(target) == 0 and "could not record" in r[2], r)
 
     h = Home()
+    os.mkdir(h.root + "/log")
     code = ("import sys; sys.path.insert(0, %r); import tiinychanges as c; c.claim('load', 'm' * 3000, 'u', 'a')" % BIN)
     env = h.env(TTT_CHANGES_DIR=h.root + "/log")
     procs = [subprocess.Popen([sys.executable, "-c", code], env=env) for _ in range(20)]
@@ -205,6 +251,15 @@ def shown():
     r = h.ttt("changes", env=env)
     check("lines that are not records are counted, and the rest is shown",
           r[0] == 0 and "q/one" in r[1] and "2 lines could not be read" in r[2], r)
+    odd = [dict(recs[0], why="caf\udcff"), dict(recs[0], model="q/five\u2028x"),
+           dict(v=1, unit="unit-a", model="", event="no-answer", at="2026-01-02T03:08:05-08:00")]
+    h.write("log/changes.jsonl", json.dumps(odd[0]) + "\n" + json.dumps(odd[1], ensure_ascii=False) + "\n"
+            + "[" * 200000 + "\n" + json.dumps(odd[2]) + "\n" + text)
+    r = h.ttt("changes", env=env)
+    check("a broken character or a deeply nested line does not stop the rest",
+          r[0] == 0 and "q/four" in r[1] and "q/five" in r[1] and "1 line could not be read" in r[2], (r[0], r[1], r[2][-300:]))
+    check("a device that gave no answer is not an unexplained change",
+          not any("no-answer" in x and "unexplained" in x for x in r[1].splitlines()) and "no-answer" in r[1], r[1])
     h.write("log/changes.jsonl", "")
     r = h.ttt("changes", env=env)
     check("an empty log says so", r[0] == 0 and "no changes" in r[1] + r[2], r)
@@ -216,7 +271,7 @@ def shown():
     check("it has a help page", r[0] == 0 and "TTT_CHANGES_DIR" in r[1], r)
 
 
-GROUPS = {g.__name__: g for g in (own, vendor, who, broken, shown)}
+GROUPS = {g.__name__: g for g in (own, vendor, names, no_terminal, who, broken, shown)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
