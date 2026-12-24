@@ -1216,10 +1216,41 @@ Blue.
 - The model order is `--model`, then the agent's `model:`, then `--smart`, then the command's usual model. `--model-list` prints the installed chat models, first the one that the command would use.
 - `-T` on the command line wins over the agent's `template:`.
 - A key that ttt does not read (such as `tools:` in a Claude Code agent file) gives a warning, and the file still works.
-- An agent that names tools (`mcp:` or `builtin:`) is refused for now: tools for agents come in a later version.
+- `mcp:` gives the model tools, as `-M` does: see "Tools" below. `max_steps:` sets the step limit for them.
+- Two agents ship with ttt, `code` and `librarian`. They work on `ttt ask` only: `ttt ask -A code` is `ttt ask --code`, and `ttt ask -A librarian` is `ttt ask --librarian`. Their line `builtin:` names ttt's own tools, so they take no `-M`. To change the prompt, put your own `agents/code.md` in the ttt config directory and keep the line `builtin: code`. In it, `{path}` is the folder.
 - With `TTT_VIA_WOOLLAMA=1`, the router picks the model. So `-A`, `--model` and `--model-list` are refused on `code`, `review`, `judge` and `decide`.
 
 `ttt do` still works, and it will move to a plugin. `ttt help` no longer lists it.
+
+### Tools: `-M` and an MCP file
+
+`-M` (or `--mcp`) gives the model tools on the eight chat commands. The tools come from an MCP file: a JSON file with an `mcpServers` map, in the form that other MCP clients read. Each server is a program that ttt starts.
+
+```
+{"mcpServers": {"notes": {"command": "python3", "args": ["/home/me/tools/notes_server.py"]}}}
+```
+
+The transcript below is from the test device of the test suite, not from a real unit.
+
+```
+$ ttt ask -M ./notes.json "what did I write about the garden?"
+You wrote that the beans go in after the last frost.
+$ ttt -v ask -M ./notes.json "what did I write about the garden?"
+ttt: tools: search read
+ttt: tool search 0.2 s
+You wrote that the beans go in after the last frost.
+```
+
+- A name, such as `-M notes`, is `mcp/notes.json` in the ttt config directory. A value with a `/` is a file. You can give `-M` more than once, and an agent's `mcp:` files count too. Each server needs a name of its own.
+- **An MCP file starts programs, and an agent file can name an MCP file.** Use them only from a place that you trust. ttt does not ask before it starts a server.
+- **A server does not get the device key.** It gets `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM` and `USER`, the names of the `tools.pass` setting, and the `env` map of its own entry. A name that matches `TIINY_*`, `WOOLLAMA*`, `TTT_*` or `TL_*` never goes, nor a name of the `tools.deny` setting. `tools.pass` and `tools.deny` take a name or a glob, and every line counts: `ttt config set tools.pass "NOTES_DIR MY_*"`.
+- With tools, the answer is printed when it is complete, not as it arrives. `-v` prints one line for each tool call, with the name and the time, and never the arguments or the result.
+- The model is asked at most 12 times. `--max-steps N` changes that, then `TTT_MAX_STEPS`, then the agent's `max_steps:`, then the `tools.max_steps` setting. With no answer at the limit, ttt prints one line and the exit code is 1. `ttt ask --code` has the same limit and the same exit code; before this version it was exit 0.
+- The model gets at most 8000 characters of one tool result (`TTT_TOOL_CHARS`, then `tools.chars`), and a last line says how much was cut. A picture in a result becomes the line `[image omitted]`.
+- A tool call has 120 seconds (`TTT_TOOL_TIMEOUT`, then `tools.timeout`). A call that is late, or a server that stops, gives the model the text `tool error: …`, and the run goes on.
+- `-M` needs the `fastmcp` package. ttt looks for a Python that has it: the one that `TTT_CODE_PY` names, the one behind `squackit`, then its own. With none, the exit code is 3.
+- With `TTT_VIA_WOOLLAMA=1`, `-M` and `--max-steps` are refused on `code`, `review`, `judge` and `decide`.
+- `--max-steps` with no tools is exit 2. `ttt ask --code` and `ttt ask --librarian` have their own tools and take no `-M`.
 
 ### Image: see the picture
 

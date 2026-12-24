@@ -609,9 +609,16 @@ if [ -n "$AGENT_ARG" ]; then
   mapfile -t _agent <<<"$_out"
   AGENT_FILE="${_agent[0]}"; AGENT_MODEL="${_agent[1]:-}"; AGENT_TEMPLATE="${_agent[2]:-}"
   AGENT_STEPS="${_agent[3]:-}"; AGENT_BUILTIN="${_agent[4]:-}"; AGENT_MCP=("${_agent[@]:5}")
-  if [ -n "$AGENT_BUILTIN" ]; then
-    echo "ttt $cmd: the agent $AGENT_ARG needs tools, and this version of ttt has none for an agent" >&2; exit 2
-  fi
+  # A built-in agent is `ask --code` or `ask --librarian` under a name: the agent
+  # file gives the prompt, and ttt's own code gives the tools.
+  case "$AGENT_BUILTIN" in
+    "") ;;
+    code|librarian)
+      [ "$cmd" = ask ] || { echo "ttt $cmd: the agent $AGENT_ARG is built in (builtin: $AGENT_BUILTIN): it works on ttt ask only" >&2; exit 2; }
+      [ ${#AGENT_MCP[@]} -eq 0 ] && [ ${#MCP_ARGS[@]} -eq 0 ] \
+        || { echo "ttt ask: the agent $AGENT_ARG has its own tools (builtin: $AGENT_BUILTIN); it does not take -M or mcp:" >&2; exit 2; };;
+    *) echo "ttt $cmd: the agent $AGENT_ARG names builtin: $AGENT_BUILTIN; ttt has code and librarian" >&2; exit 2;;
+  esac
   if [ ${#AGENT_MCP[@]} -gt 0 ] && [ "${TTT_VIA_WOOLLAMA:-}" = 1 ]; then
     case "$cmd" in code|review|judge|decide)
       echo "ttt $cmd: the agent $AGENT_ARG has tools, and they do not work with TTT_VIA_WOOLLAMA=1" >&2; exit 2;;
@@ -859,6 +866,15 @@ fi
   || { echo "ttt $cmd: --other goes with --choices (or with ttt options --pick)" >&2; exit 2; }
 [ "$PICK" = 0 ] || [ "$cmd" = options ] || { echo "ttt $cmd: --pick is for ttt options" >&2; exit 2; }
 
+[ "$AGENT_BUILTIN" != code ] || CODE=1
+[ "$AGENT_BUILTIN" != librarian ] || LIBRARIAN=1
+# --code and --librarian take their prompt from the shipped agent of that name;
+# -A code and -A librarian have set the file already.
+if [ "$cmd" = ask ] && [ -z "$AGENT_BUILTIN" ]; then
+  if [ "$LIBRARIAN" = 1 ]; then export TTT_SYSTEM_FILE="$(dirname "$HERE")/share/agents/librarian.md"
+  elif [ "$CODE" = 1 ] || [ "$PATH_SET" = 1 ]; then export TTT_SYSTEM_FILE="$(dirname "$HERE")/share/agents/code.md"
+  fi
+fi
 # --max-steps without tools was a slip: say so before anything runs.
 if [ "$STEPS_SET" = 1 ] && [ ${#MCP_FILES[@]} -eq 0 ]; then
   { [ "$cmd" = ask ] && { [ "$CODE" = 1 ] || [ "$PATH_SET" = 1 ]; }; } || steps_need_tools
@@ -999,6 +1015,7 @@ case "$cmd" in
       # `default`: the helper uses the loaded model. --smart turns its reasoning on.
       SQUACKIT="$(squackit_path)" \
       TIINY_ROUTE=default TIINY_THINK="$SMART" TIINY_IP="$IP" TIINY_AUTH_KEY="$KEY" \
+        TTT_AGENT_STEPS="$AGENT_STEPS" \
         TTT_KEY_SOURCE="$TL_KEY_SOURCE" exec "$CPY" "$HERE/tiiny-ask.py" "$ASK_Q" --path "$PATH_ARG" \
         ${STEPS_ARG:+--max-steps "$STEPS_ARG"}
     fi

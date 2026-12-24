@@ -384,6 +384,19 @@ SELECTOR_GUIDE = (
     "To understand ONE symbol (definition, callers, callees) use `investigate(name)`."
 )
 
+def system_prompt(path):
+    """The body of the agent file (share/agents/code.md, or the person's own with
+    `builtin: code`), with the folder where it says {path}, then the selector guide.
+    The name leaves the environment: tiinylib would add the body a second time."""
+    agent = os.environ.pop("TTT_SYSTEM_FILE", "") or os.path.join(
+        os.path.dirname(HERE), "share", "agents", "code.md")
+    if not os.path.isfile(agent):
+        refuse(f"the agent file {agent} is not there; ask --code reads its prompt from it "
+               "(ttt needs its share/ folder beside bin/)")
+    body = tiinylib.names().split_agent(agent)[1].strip()
+    return body.replace("{path}", path) + "\n\n" + SELECTOR_GUIDE
+
+
 def chat(messages, tools, max_tokens):
     d = tiinylib.resolve()
     model = d.require_chat_model() if ROUTE == "default" else ROUTE
@@ -394,6 +407,7 @@ async def ask(question, path, quiet, steps=None):
     squackit = squackit_bin()
     if not os.path.isdir(path):
         refuse(f"{path} is not a folder")
+    system = system_prompt(path)   # before the copy: no prompt, no work
     jail = jail_command(squackit)  # before the copy: no jail, no work
     with flag_file() as flag:  # no name; the jail's watcher writes here
         full = flag.fileno()
@@ -402,7 +416,7 @@ async def ask(question, path, quiet, steps=None):
             command = with_copy(jail, copy.fileno(), full) + [os.path.realpath(squackit)]
             broke = False
             try:
-                answer = await converse(question, path, quiet, command, steps)
+                answer = await converse(question, path, quiet, command, steps, system)
             except Exception:
                 if not os.pread(full, 4, 0):
                     raise
@@ -418,7 +432,7 @@ async def ask(question, path, quiet, steps=None):
                 raise SystemExit(1)
 
 
-async def converse(question, path, quiet, command, steps=None):
+async def converse(question, path, quiet, command, steps=None, system=None):
     # --init false: a .fledgling-init.sql runs as SQL before squackit's own sandbox
     # closes. It is not in the copy either.
     serve = ["mcp", "serve", "--init", "false"] + [a for m in MODULES for a in ("-m", m)]
@@ -429,14 +443,7 @@ async def converse(question, path, quiet, command, steps=None):
         oai = tiinytools.as_functions(await sq.list_tools(), TOOLSET)
         log(f"[tiiny-ask] repo={path} model={ROUTE} tools={[t['function']['name'] for t in oai]}")
         messages = [
-            {"role": "system", "content":
-             f"You are a precise code-intelligence agent working in the repo at {path}. "
-             "Answer the user's question by calling tools to gather FACTS — never guess "
-             "about code you haven't inspected. Analyze the PROJECT'S OWN code — ignore "
-             "vendored dependency trees (.venv, node_modules, site-packages); scope globs "
-             "to the project source (e.g. src/**/*.py or the top-level package), not blanket "
-             "**/*.py. Prefer the fewest calls that establish the "
-             f"answer, then state it plainly and concisely.\n\n{SELECTOR_GUIDE}"},
+            {"role": "system", "content": system or system_prompt(path)},
             {"role": "user", "content": question},
         ]
 
@@ -447,7 +454,7 @@ async def converse(question, path, quiet, command, steps=None):
         # paths stay relative to the project, as the model must give them
         return await tiinytools.loop(
             sq, messages, lambda m, tools: chat(m, tools, max_tokens=900), oai,
-            max_steps=tiinytools.steps(steps), limit=RESULT_CHARS, timeout=tiinytools.timeout(),
+            max_steps=tiinytools.steps(steps, os.environ.get("TTT_AGENT_STEPS") or None), limit=RESULT_CHARS, timeout=tiinytools.timeout(),
             refuse=gate, rewrite=lambda text: text.replace(WORK + "/", ""))
 
 if __name__ == "__main__":

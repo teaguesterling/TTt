@@ -28,7 +28,9 @@ AGENT = ("-A, --agent NAME|FILE",
          "Use an agent: one markdown file whose text is the system prompt. Its first lines "
          "can name a model: and a template:. --model and -T on the command line win over "
          "them. NAME is agents/NAME.md in the ttt config directory, or an agent that ships "
-         "with ttt; a value with a / is a file. --agent-list prints the agents, and stops.")
+         "with ttt; a value with a / is a file. Its mcp: line gives the model tools, as -M "
+         "does. The agents code and librarian ship with ttt, for ttt ask only: they are "
+         "ask --code and ask --librarian. --agent-list prints the agents, and stops.")
 MCP = ("-M, --mcp NAME|FILE",
        "Give the model tools: the servers of an MCP file (a JSON file with an mcpServers "
        "map). NAME is mcp/NAME.json in the ttt config directory; a value with a / is a "
