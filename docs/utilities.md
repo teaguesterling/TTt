@@ -91,10 +91,10 @@ ttt api    <PATH> [--post JSON]                  raw authenticated API call
 ttt tiiny  <args>                                the vendor CLI on the selected device
 ttt unlock                                       unlock /data after a reboot
 ttt completion bash                              Tab completion
+ttt do     "<intent>"   [--path DIR]             read-only file task via lackpy
 ```
 
-`ttt do "<intent>" [--path DIR]` (a read-only file task through lackpy) still
-works. It will move to a plugin, so `ttt --help` no longer lists it.
+`ttt do` will move to a plugin, so `ttt --help` no longer lists it.
 
 **Flags that many commands share.** `-C NAME` picks the device, on every
 command. `-m ID` (or `--model`) and `--smart` pick the model. `-T NAME|FILE`

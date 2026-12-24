@@ -97,11 +97,11 @@ ttt api    <PATH> [--post JSON]         anything the wrappers don't cover
 ttt tiiny  <args>                       the vendor CLI, on the device that ttt selected
 ttt unlock                              unlock /data after a reboot
 ttt completion bash                     Tab completion
+ttt do     "<intent>" [--path DIR]      read-only file task (lackpy); see below
 ```
 
 `ttt --help` prints this list in 40 columns, and `ttt <command> --help` has the
-details. `ttt do` (a read-only file task through lackpy) still works; it will
-move to a plugin, so the help no longer lists it.
+details. `ttt do` will move to a plugin, so the help no longer lists it.
 
 **Flags that many commands share.** They are the same word everywhere, and
 `-m`, `-T` and `--smart` can stand before the command or behind it.
