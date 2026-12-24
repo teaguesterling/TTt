@@ -20,8 +20,15 @@ VOLUME = ("--volume N", "With --play: how loud, 0 to 100, like your desktop's vo
                         "(default: TTT_VOLUME, else 100). The saved file is not changed.")
 MODEL = ("--model ID", "Use this model, not the default one. --model-list prints the "
                        "models for this command that are installed, and stops.")
-CHATMODEL = ("--model ID", "Ask this chat model, not the one that is loaded. If it is not "
-                           "loaded, ttt loads it. ttt models prints the ids.")
+CHATMODEL = ("--model ID", "Ask this chat model, not the one that is loaded: an id, an alias or "
+                           "a role (fast, smart, coder). If it is not loaded, ttt loads it. "
+                           "--model-list prints the chat models that are installed, first "
+                           "the one that this command would use, and stops.")
+AGENT = ("-A, --agent NAME|FILE",
+         "Use an agent: one markdown file whose text is the system prompt. Its first lines "
+         "can name a model: and a template:. --model and -T on the command line win over "
+         "them. NAME is agents/NAME.md in the ttt config directory, or an agent that ships "
+         "with ttt; a value with a / is a file. --agent-list prints the agents, and stops.")
 STDIN = "TEXT can be an argument, - for stdin, --text TEXT, or --file FILE."
 RESTORE = ("-R, --restore", "Afterwards, unload this model and load again what the device "
                             "unloaded for it. TTT_RESTORE=1 does this every time.")
@@ -165,7 +172,8 @@ HELP = {
            'your device writes the program (-C picks the device), and the request goes to it '
            'over plain HTTP. A woollama or cascade provider in ~/.lackpy/config.toml wins '
            'over it; other kinds (ollama, anthropic) do not. It ignores a .lackpy/ folder '
-           'in the directory it reads. Needs lackpy.', [
+           'in the directory it reads. Needs lackpy. This command will move to a plugin, so '
+           'ttt help no longer lists it.', [
                ("--path DIR", "Work in DIR.")]),
     "image": (["ttt image TEXT"],
               "Make a picture from a description." + STAYS + " Needs the vendor tiiny CLI, which uses the key in its vendor "
@@ -292,6 +300,10 @@ for _c in ("ask", "code", "review", "judge", "decide", "say", "music", "image"):
     HELP[_c][2].insert(0, TEMPLATE)
 for _c in ("embed", "rerank"):
     HELP[_c][2].insert(0, TEMPLATE_EACH)
+for _c in ("ask", "prompt", "dialog", "options", "judge", "decide", "code", "review"):
+    if CHATMODEL not in HELP[_c][2]:
+        HELP[_c][2].append(CHATMODEL)
+    HELP[_c][2].append(AGENT)
 
 
 def template_names():
@@ -310,7 +322,8 @@ def template_names():
 GLOBAL = ["-C", "--config", "--device", "-R", "--restore", "--keep", "-q", "--quiet",
           "-v", "--verbose"]
 PICKS = {"--engine": ["tiiny", "rapidocr"], "--batch-format": ["lines", "jsonl", "yaml"]}
-LISTS = {"--model": "--model-list", "--voice": "--voice-list", "--engine": "--engine-list"}
+LISTS = {"--model": "--model-list", "--voice": "--voice-list", "--engine": "--engine-list",
+         "--agent": "--agent-list"}
 FILES, DIRS = "__files__", "__dirs__"   # for the shell to fill in
 PLAIN = re.compile(r"[A-Za-z0-9._:/@+=-]+")
 
@@ -384,6 +397,8 @@ def complete(words):
     if flags.get(prev):
         if prev in ("-T", "--template"):
             return template_names() + [FILES]
+        if prev in ("-A", "--agent"):
+            return [ln.split("\t")[0] for ln in lib().names().agent_list()] + [FILES]
         if prev == "--voice":
             return list(lib().VOICES)
         if prev == "--model":
@@ -398,7 +413,7 @@ def complete(words):
     if cur.startswith("-"):
         return list(flags) + GLOBAL
     if cmd is None:
-        return sorted(HELP)
+        return sorted(c for c in HELP if c != "do")    # it will move to a plugin
     if cmd in HELP and any(w in u.split() for u in HELP[cmd][0] for w in ("FILE", "IMAGE", "AUDIO")):
         return [FILES]
     return []

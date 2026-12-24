@@ -318,7 +318,6 @@ Text and code
   classify Q T  yes/no, choice or score
   rerank Q C..  order by relevance
   duckeye TEXT  write a duckeye command
-  do TEXT       read-only file task
 
 Image, speech, music
   image TEXT    make a picture
@@ -762,6 +761,7 @@ case "$cmd" in
     ;;
 
   do)
+    note "ttt do: this command will move to a plugin; until then it works as before"
     DO_INTENT="$(payload_text 'ttt do "<intent>" | FILE | -   [--path DIR]')"
     ARGS=("$DO_INTENT")
     [ -x "$LACKPY" ] || missing "lackpy" "install it, or put it on PATH"
