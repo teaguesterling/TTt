@@ -549,7 +549,7 @@ def model():
     n = len(dev.requests)
     r = no_tty(ttt(h, "prompt", "hi", "--model", "nobody/none"), env, cwd=h.root)
     check("--model names a model that is not installed: exit 1, it says so, and nothing is asked or started",
-          r[0] == 1 and "not installed" in r[2] and "--model-list" not in r[2] and not chats(dev, n)
+          r[0] == 1 and "not installed" in r[2] and "--model-list" in r[2] and not chats(dev, n)
           and not [q for q in dev.requests[n:] if q["path"].endswith("/start")], (r, dev.requests[n:]))
     n = len(dev.requests)
     r = no_tty(ttt(h, "prompt", "hi", "--model", EMB), env, cwd=h.root)
@@ -639,8 +639,10 @@ def lead():
     h = Home()
     dev, env = om.unit(h, reply=ANSWER)
     rub = os.path.join(h.root, "r.txt"); open(rub, "w").write("1. x\n")
-    for words in (("embed", "hi", "-T", "x"), ("rerank", "q", "a", "b", "-T", "x"), ("judge", rub, rub, "-T", "x"),
-                  ("embed", "hi", "--template", "x"), ("say", "hi", "-T", "x")):
+    # Plan C gives -T to every command that takes a text, so the refusal is pinned
+    # on commands that take none.
+    for words in (("load", CHAT, "-T", "x"), ("fits", CHAT, "-T", "x"), ("ocr", rub, "-T", "x"),
+                  ("logs", "--template", "x"), ("duckeye", "find x", "-T", "x")):
         n = len(dev.requests)
         r = no_tty(ttt(h, *words), env, cwd=h.root)
         check("ttt %s %s: exit 2, it says whose flag it is, and the device is asked nothing" % (words[0], words[-2]),

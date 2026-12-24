@@ -184,8 +184,22 @@ An answer stops at 1200 tokens, and stderr says so when that happens. While the 
 
 `prompt` is the pipe-friendly form. `--template` puts your input where the file says `{{input}}`; here `tldr.md` asks for two bullets.
 
+`-T` (or `--template`) takes a name or a file, on every command that takes a text:
+
+- A name, such as `-T pantry`, is `templates/pantry.md` in the ttt config directory (`$XDG_CONFIG_HOME/ttt/`, or `.config/ttt/` in your home).
+- A value with a `/` is a file. `-T ./card.md` is `card.md` in the current folder.
+- A file in the current folder is never found by its bare name. `-T card.md` is an error, and the message gives `./card.md`.
+
+On `say`, `music` and `image` the template is plain text work: no model reads it. A template `A rain-wet street at night. In the scene: {{input}}` gives each picture the same scene. `embed` fills the template for each item, and `rerank` for each candidate, not the query.
+
+```
+$ ttt say -T time "12:05"                 # the template time.md: The time is {{input}}.
+$ ttt image -T noir "a fox with a suitcase"
+$ ttt embed -T passage "first text" "second text"
+```
+
 ````text
-$ ttt -C mytiiny prompt --template tldr.md --file embedder-watchdog.md
+$ ttt -C mytiiny prompt --template ./tldr.md --file embedder-watchdog.md
 *   This dependency-free watchdog automatically detects and resolves a specific "wedged" state in Tiiny NPU model servers by stopping all models to release the NPU before restarting the target, distinguishing true wedges from network path failures via API checks.
 * It operates safely with dry-run capabilities and comprehensive safeguards (such as thrashing guards and cooldowns), demonstrating 100% recovery success on a multi-day workload while requiring zero human intervention.
 ````
@@ -195,7 +209,7 @@ $ ttt -C mytiiny prompt --template tldr.md --file embedder-watchdog.md
 The same with a pipe. `explain.md` asks for a two-sentence explanation of its input.
 
 ````text
-$ ttt -C mytiiny unlock --help | ttt -C mytiiny prompt --template explain.md
+$ ttt -C mytiiny unlock --help | ttt -C mytiiny prompt --template ./explain.md
 You need to run this command after rebooting because your device's storage remains locked and will reject any requests with an HTTP 502 error until it is unlocked. Additionally, you can use the `-C` flag to specify which device you are targeting, and be aware that a "0" exit code indicates success while other numbers indicate various errors or failures.
 ````
 
@@ -1145,7 +1159,7 @@ $ ttt dialog --via browser --as rich "explain rsync --link-dest, with a table"
 A run on a real unit, 2026-12-23. The file `pantry.md` says "I have lentils, rice, and one chicken that expires tomorrow."
 
 ```text
-$ ttt options "what should we make for dinner" -T pantry.md
+$ ttt options "what should we make for dinner" -T ./pantry.md
 1  Chicken & Rice Bowl   Uses chicken and rice for a classic comfort meal.
 2  Hearty Lentil Stew    Combines lentils and chopped chicken in a savory broth.
 3  Stuffed Bell Peppers  Fills peppers with rice, lentils, and diced chicken.
@@ -1160,7 +1174,7 @@ $ ttt options "what should we make for dinner" -T pantry.md
 `--pick` shows the choices and asks for one. The output is the label that you pick, and nothing else, so the pick works in the middle of a pipe:
 
 ```text
-$ ttt options "what should we make for dinner" --pick | ttt prompt --template recipe.md
+$ ttt options "what should we make for dinner" --pick | ttt prompt --template ./recipe.md
 ```
 
 - With no `--via`, the pick takes the first that works: a zenity list, a tkinter list, a numbered prompt on the terminal. The prompt reads and writes the terminal itself, not stdin or stdout.
@@ -1175,6 +1189,37 @@ $ ttt options "what should we make for dinner" --pick | ttt prompt --template re
 $ ttt dialog --choices Tea --choices Coffee "Which one?"
 Coffee
 ```
+
+### Agents: a system prompt in a file
+
+An agent is one markdown file. Its text is the system prompt. Its first lines, between two `---` lines, can name a model and a template:
+
+```
+---
+description: One-word answers.
+model: fast
+---
+Answer in one word.
+```
+
+`-A` (or `--agent`) uses it on the eight chat commands: `ask`, `prompt`, `dialog`, `options`, `judge`, `decide`, `code` and `review`. The transcript below is from the test device of the test suite, not from a real unit.
+
+```
+$ ttt ask --agent-list
+terse	One-word answers.
+$ ttt ask -A terse "what colour is the sky"
+Blue.
+```
+
+- A name, such as `-A terse`, is `agents/terse.md` in the ttt config directory. A value with a `/` is a file, as for `-T`.
+- The agent's text goes first in the system message. A command with a prompt of its own (`review`, `judge`, `decide`, `options`) keeps that prompt after it.
+- The model order is `--model`, then the agent's `model:`, then `--smart`, then the command's usual model. `--model-list` prints the installed chat models, first the one that the command would use.
+- `-T` on the command line wins over the agent's `template:`.
+- A key that ttt does not read (such as `tools:` in a Claude Code agent file) gives a warning, and the file still works.
+- An agent that names tools (`mcp:` or `builtin:`) is refused for now: tools for agents come in a later version.
+- With `TTT_VIA_WOOLLAMA=1`, the router picks the model. So `-A`, `--model` and `--model-list` are refused on `code`, `review`, `judge` and `decide`.
+
+`ttt do` still works, and it will move to a plugin. `ttt help` no longer lists it.
 
 ### Image: see the picture
 

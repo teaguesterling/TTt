@@ -30,9 +30,21 @@ case "${1:-}" in
 esac
 # Global flags, accepted before or after the subcommand. Everything after a
 # `tiiny` subcommand belongs to the vendor CLI and is left untouched.
-_args=()
+_args=(); AGENT_ARG=""; AGENT_LIST=0
 while [ $# -gt 0 ]; do
   case "$1" in
+    # An agent is read before the command's role is set, so its flag is global.
+    # status, top and models hand their words to the vendor CLI: not ours there.
+    -A|--agent|--agent=*|--agent-list)
+      case "${_args[0]:-}" in
+        status|top|models) _args+=("$1"); shift; continue;;
+      esac
+      case "$1" in
+        --agent-list) AGENT_LIST=1; shift;;
+        --agent=*) AGENT_ARG="${1#*=}"; shift;;
+        *) [ -n "${2:-}" ] || { echo "ttt: $1 needs a value" >&2; exit 2; }
+           AGENT_ARG="$2"; shift 2;;
+      esac;;
     --config|-C|--device)
       [ -n "${2:-}" ] || { echo "ttt: $1 needs a value" >&2; exit 2; }
       if [ "$1" = --device ]; then export TTT_DEVICE="$2"; else export TTT_SELECT_CONFIG="$2"; fi
@@ -310,7 +322,6 @@ Text and code
   classify Q T  yes/no, choice or score
   rerank Q C..  order by relevance
   duckeye TEXT  write a duckeye command
-  do TEXT       read-only file task
 
 Image, speech, music
   image TEXT    make a picture
@@ -403,9 +414,48 @@ case "$cmd" in
   ask|prompt|dialog|options|duckeye|rerank) export TTT_CHAT_ROLE=fast;;
 esac
 
+# The chat model and the agent are ttt's to set, like the role: a value from
+# the environment is dropped. The order for the model is --model, then the
+# agent's model:, then --smart, then the role.
+unset TTT_CHAT_MODEL TTT_SYSTEM_FILE
+AGENT_FILE=""; AGENT_MODEL=""; AGENT_TEMPLATE=""; AGENT_STEPS=""; AGENT_BUILTIN=""; AGENT_MCP=()
+CHAT_CMD=0
+case "$cmd" in ask|prompt|dialog|options|judge|decide|code|review) CHAT_CMD=1;; esac
+if [ -n "$AGENT_ARG" ] || [ "$AGENT_LIST" = 1 ]; then
+  [ "$CHAT_CMD" = 1 ] || { echo "ttt $cmd: --agent (-A) is for the chat commands" >&2; exit 2; }
+fi
+# On the router path ttt does not pick the model, so the flags that pick or
+# shape it are refused there, not dropped.
+if [ "${TTT_VIA_WOOLLAMA:-}" = 1 ]; then
+  case "$cmd" in code|review|judge|decide)
+    _w=""; [ -z "$AGENT_ARG" ] || _w="--agent (-A)"
+    for _a in "$@"; do
+      case "$_a" in --) break;; --model|--model=*) _w="--model";; --model-list) _w="--model-list";; esac
+    done
+    [ -z "$_w" ] || { echo "ttt $cmd: $_w does not work with TTT_VIA_WOOLLAMA=1: the router picks the model" >&2; exit 2; };;
+  esac
+fi
+if [ "$AGENT_LIST" = 1 ]; then exec "$PY" "$HERE/tiiny-names.py" agent-list; fi
+if [ -n "$AGENT_ARG" ]; then
+  _out="$("$PY" "$HERE/tiiny-names.py" agent "$AGENT_ARG")" || exit 2
+  mapfile -t _agent <<<"$_out"
+  AGENT_FILE="${_agent[0]}"; AGENT_MODEL="${_agent[1]:-}"; AGENT_TEMPLATE="${_agent[2]:-}"
+  AGENT_STEPS="${_agent[3]:-}"; AGENT_BUILTIN="${_agent[4]:-}"; AGENT_MCP=("${_agent[@]:5}")
+  if [ -n "$AGENT_BUILTIN" ] || [ ${#AGENT_MCP[@]} -gt 0 ]; then
+    echo "ttt $cmd: the agent $AGENT_ARG needs tools, and this version of ttt has none for an agent" >&2; exit 2
+  fi
+  export TTT_SYSTEM_FILE="$AGENT_FILE"
+  [ -z "$AGENT_MODEL" ] || export TTT_CHAT_MODEL="$AGENT_MODEL"
+fi
+
 # These take their own flags, so they leave before ttt's flag parser.
 if [ "$cmd" = tiiny ]; then tlx "$HERE/tiinylib.py" tiiny "$@"; fi
-if [ "$cmd" = decide ]; then exec "$PY" "$HERE/tiiny-decide.py" "$@"; fi
+if [ "$cmd" = decide ]; then
+  case " $* " in *" --model-list "*) need_device; tlx "$HERE/tiinylib.py" model-list chat;; esac
+  # Before the person's own words, so a -T of theirs comes later and wins.
+  [ -z "$AGENT_TEMPLATE" ] || set -- --template "$AGENT_TEMPLATE" "$@"
+  exec "$PY" "$HERE/tiiny-decide.py" "$@"
+fi
 if [ "$cmd" = config ]; then TTT_CONFIG="$TTT_CONFIG" tlx "$HERE/tiiny-config.py" "$@"; fi
 if [ "$cmd" = changes ]; then tlx "$HERE/tiinychanges.py" "$@"; fi
 if [ "$cmd" = state ]; then tlx "$HERE/tiinylib.py" state "$@"; fi
@@ -509,10 +559,33 @@ esac
 [ "$OPEN" = 0 ] || [ "$cmd" = image ] || { echo "ttt $cmd: --open is for ttt image" >&2; exit 2; }
 # A template that a command does not use was once dropped without a word.
 case "$cmd" in
-  prompt|dialog|options|status|top|models) ;;
+  prompt|dialog|options|ask|code|review|judge|say|music|image|embed|rerank|status|top|models) ;;
   *) [ -z "$TEMPLATE_ARG" ] \
-       || { echo "ttt $cmd: --template (-T) is for ttt prompt, ttt dialog and ttt options" >&2; exit 2; };;
+       || { echo "ttt $cmd: --template (-T) is for a command that takes a text" >&2; exit 2; };;
 esac
+# -T NAME is a file in the ttt config directory; a value with a / is a path, and
+# only that reads the current folder. A path starts no Python.
+template_path() {
+  TEMPLATE_FILE=""; unset TTT_TEMPLATE_FILE   # never one from the caller's shell
+  [ -n "$TEMPLATE_ARG" ] || return 0
+  case "$TEMPLATE_ARG" in
+    */*) [ -f "$TEMPLATE_ARG" ] || { echo "ttt $cmd: no such template: $TEMPLATE_ARG" >&2; exit 1; }
+         TEMPLATE_FILE="$TEMPLATE_ARG";;
+    *) TEMPLATE_FILE="$("$PY" "$HERE/tiiny-names.py" find templates "$TEMPLATE_ARG")" || exit 2;;
+  esac
+  export TTT_TEMPLATE_FILE="$TEMPLATE_FILE"
+}
+# fill_template TEXT: the text where the template says {{input}}; with no
+# placeholder, the template, a blank line, the text. The text goes in as it is.
+fill_template() {
+  [ -n "${TEMPLATE_FILE:-}" ] || { printf '%s' "$1"; return 0; }
+  local t full; t="$(cat "$TEMPLATE_FILE")"
+  full=${t//'{{input}}'/"$1"}
+  if [ "$full" = "$t" ]; then full="$t"$'\n\n'"$1"; fi
+  printf '%s' "$full"
+}
+[ -n "$TEMPLATE_ARG" ] || TEMPLATE_ARG="$AGENT_TEMPLATE"   # -T wins over the agent's template:
+case "$cmd" in status|top|models) ;; *) template_path; TEMPLATE_ARG="$TEMPLATE_FILE";; esac
 
 # Where a person picks one option: --via, or the first that works (zenity,
 # tkinter, the terminal). This runs before the device is asked anything.
@@ -568,10 +641,15 @@ fi
   || { echo "ttt $cmd: --other goes with --choices (or with ttt options --pick)" >&2; exit 2; }
 [ "$PICK" = 0 ] || [ "$cmd" = options ] || { echo "ttt $cmd: --pick is for ttt options" >&2; exit 2; }
 
+# --model on a command that asks the chat model names that model
+# (tiinylib.require_chat_model). It wins over the agent's model:, set above.
+if [ "$CHAT_CMD" = 1 ] && [ -n "$MODEL_ARG" ]; then export TTT_CHAT_MODEL="$MODEL_ARG"; fi
+
 # A list flag prints the choices for this command and runs nothing: no payload,
 # no model loaded. The voices and the engines need no device.
 if [ -n "$LIST_ARG" ]; then
   case "$LIST_ARG:$cmd" in
+    model:ask|model:prompt|model:dialog|model:options|model:judge|model:code|model:review) _role=chat;;
     voice:say) tlx "$HERE/tiinylib.py" voice-list;;
     engine:ocr) printf 'tiiny\nrapidocr\n'; exit 0;;
     model:say) _role=tts;;
@@ -624,13 +702,6 @@ case "$cmd" in
 esac
 
 if [ "$SMART" = 1 ] && [ -n "${TTT_CHAT_ROLE:-}" ]; then export TTT_CHAT_ROLE=smart; fi
-# --model on a command that asks the chat model names that model
-# (tiinylib.require_chat_model). Like the role, it is ttt's to set.
-unset TTT_CHAT_MODEL
-case "$cmd" in
-  ask|prompt|dialog|options) [ -z "$MODEL_ARG" ] || export TTT_CHAT_MODEL="$MODEL_ARG"
-    unset TTT_MODEL_FLAG;;      # these have no --model-list for a message to name
-esac
 if [ "$SMART" = 1 ] && [ -n "$KEY" ]; then
   case "$cmd" in
     ask|code|review)
@@ -647,6 +718,7 @@ fi
 case "$cmd" in
   ask)
     ASK_Q="$(payload_text 'ttt ask "<question>" | FILE | -   [--code [DIR]] [--librarian] [--smart]')"
+    ASK_Q="$(fill_template "$ASK_Q")"
     ARGS=("$ASK_Q")
     # --librarian answers from a tiibrarian corpus instead of from code. LOOSE:
     # the retrieval is exact (NPU embeddings, two-stage vector search) but the
@@ -697,6 +769,7 @@ case "$cmd" in
     ;;
 
   do)
+    note "ttt do: this command will move to a plugin; until then it works as before"
     DO_INTENT="$(payload_text 'ttt do "<intent>" | FILE | -   [--path DIR]')"
     ARGS=("$DO_INTENT")
     [ -x "$LACKPY" ] || missing "lackpy" "install it, or put it on PATH"
@@ -731,6 +804,7 @@ PYEOF
 
   code)
     CODE_PROMPT="$(payload_text 'ttt code "<prompt>" | FILE | -   [--smart]')"
+    CODE_PROMPT="$(fill_template "$CODE_PROMPT")"
     ARGS=("$CODE_PROMPT")
     ROUTE="${TTT_WOOLLAMA_ROUTE_FAST:-tiiny-fast}/default"; MAXTOK=4096
     [ "$SMART" = 1 ] && { ROUTE="${TTT_WOOLLAMA_ROUTE:-tiiny-chat}/default"; MAXTOK=16384; }
@@ -781,7 +855,7 @@ sysmsg=("You are a careful reviewer giving a FIRST-PASS review. Look for real "
   "rather than asserting it is broken.\n"
   "- Prefer 'I can't confirm X without running it' over a confident wrong claim.\n"
   "Skip style nits. If you find nothing solid, say so plainly. Be concise.")
-usermsg=f"Review this file: {os.path.basename(path)}\n\n{numbered}"
+usermsg=t.fill_template(f"Review this file: {os.path.basename(path)}\n\n{numbered}")
 # Clamp so prompt + completion stays under the 32K context window (else 500).
 mt=max(2048, min(int(os.environ["MAXTOK"]), 31000-(len(sysmsg)+len(usermsg))//4))
 if truncated: print(f"[ttt review: {os.path.basename(path)} — first {MAXLINES} of {len(src)} lines]\n")
@@ -820,7 +894,7 @@ sysmsg=("You are a STRICT grader. You get a numbered rubric of expected items an
   "specifically identifies that item, otherwise '<n>. MISSED'. Do NOT credit an "
   "item unless the candidate clearly addresses THAT item (a keyword appearing in "
   "unrelated text or in quoted source code does not count). End with 'SCORE: X/N'.")
-user=f"RUBRIC (expected items):\n{os.environ['RUBRIC']}\n\nCANDIDATE (text to grade):\n{os.environ['CANDIDATE']}"
+user=t.fill_template(f"RUBRIC (expected items):\n{os.environ['RUBRIC']}\n\nCANDIDATE (text to grade):\n{os.environ['CANDIDATE']}")
 mt=max(1024, min(int(os.environ["MAXTOK"]), 31000-(len(sysmsg)+len(user))//4))  # fit 32K context
 
 def go():
@@ -834,6 +908,7 @@ PYEOF
 
   image)
     IMG_PROMPT="$(payload_text 'ttt image "<prompt>" | FILE | -   [--transparent] [--px N] [--model ID] [--out FILE] [-R]')"
+    IMG_PROMPT="$(fill_template "$IMG_PROMPT")"
     ARGS=("$IMG_PROMPT")
     OUT="${OUT_ARG:-./ttt-image-$(date +%H%M%S).png}"
     # How the picture is shown. All of this is checked before the device is asked:
@@ -1002,9 +1077,9 @@ PYEOF
 import json,os,sys, tiinylib as t
 infile=os.environ["INFILE"]
 if infile:
-    payload=[ln.rstrip("\n") for ln in open(infile,encoding="utf-8") if ln.strip()]
+    payload=[t.fill_template(ln.rstrip("\n")) for ln in open(infile,encoding="utf-8") if ln.strip()]
 else:
-    payload=os.environ["SINGLE"]          # single string
+    payload=t.fill_template(os.environ["SINGLE"])   # single string
 body={"model":os.environ["EMB_MODEL"],"input":payload}
 
 def show(d):
@@ -1294,6 +1369,7 @@ PYEOF
     # than making the caller do it.
     SAY_TEXT="$(payload_text 'ttt say "<text>" | FILE | -   [--voice F1..F5|M1..M5] [--lang L] [--play [--volume N]] [--out FILE]')"
     if [ -z "$SAY_TEXT" ]; then echo "ttt say: nothing to speak" >&2; exit 1; fi
+    SAY_TEXT="$(fill_template "$SAY_TEXT")"
     SAY_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_TTS_MODEL:-tts}}")" || exit 1
     SAY_VOICE="${VOICE_ARG:-${TTT_VOICE:-F1}}"
     SAY_LANG="${LANG_ARG:-${TTT_SAY_LANG:-auto}}"
@@ -1348,6 +1424,7 @@ PYEOF
     # inside `config`; a top-level key is rejected as an extra input.
     MUS_TEXT="$(payload_text 'ttt music "<description>" | FILE | -   [--seconds N] [--full] [--play [--volume N]] [--out FILE] [-R]')"
     if [ -z "$MUS_TEXT" ]; then echo "ttt music: nothing to generate from" >&2; exit 1; fi
+    MUS_TEXT="$(fill_template "$MUS_TEXT")"
     MUS_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_MUSIC_MODEL:-music}}")" || exit 1
     MUS_SECS="${SECS_ARG:-10}"
     MUS_OUT="${OUT_ARG:-}"
@@ -1465,7 +1542,7 @@ PYEOF
     fi
     RQ="$RQ" RERANK_MODEL="${MODEL_ARG:-${TTT_RERANK_MODEL:-}}" tlx - "${CANDS[@]}" <<'PYEOF'
 import os, sys, tiinylib as t
-cands = [c for c in sys.argv[1:] if c.strip()]
+cands = [t.fill_template(c) for c in sys.argv[1:] if c.strip()]
 if not cands:
     sys.exit("ttt rerank: no candidates")
 
@@ -1598,7 +1675,7 @@ PYEOF
   prompt|dialog)
     # Plumbing first: text in, text out, chatter on stderr, so this composes.
     #
-    #   ttt listen | ttt prompt --template selector.md | duckeye -Q -
+    #   ttt listen | ttt prompt --template ./selector.md | duckeye -Q -
     #   cat notes.md | ttt prompt "summarise this" | ttt say --play
     #
     # `ttt dialog` (or `ttt prompt --dialog`) wraps the same machinery in a
@@ -1638,14 +1715,10 @@ PYEOF
       echo "ttt prompt: --as and --via are for ttt dialog (or ttt prompt --dialog)" >&2; exit 2
     fi
     # --template is its OWN flag, not --file: the template and the payload are
-    # independent, so `ttt prompt --template card.md --file question.txt` and
-    # `… | ttt prompt --template card.md` both work. (Before this was fixed,
+    # independent, so `ttt prompt --template ./card.md --file question.txt` and
+    # `… | ttt prompt --template ./card.md` both work. (Before this was fixed,
     # --template fell through to the positional args and became the question.)
-    TEMPLATE=""
-    if [ -n "$TEMPLATE_ARG" ]; then
-      [ -f "$TEMPLATE_ARG" ] || { echo "ttt $cmd: no such template: $TEMPLATE_ARG" >&2; exit 1; }
-      TEMPLATE="$(cat "$TEMPLATE_ARG")"
-    fi
+    TEMPLATE="$TEMPLATE_FILE"   # only "is there one" is read below
     # The dialog only asks when there is genuinely nothing to work from;
     # otherwise the payload rule applies and this stays a pipeline stage.
     _label="${TEMPLATE:+Fill the template — }Ask the Tiiny device:"
@@ -1661,12 +1734,7 @@ PYEOF
       QTEXT="$(payload_text 'ttt prompt "<text>" | FILE | -   [--template FILE] [--dialog]')"
     fi
     if [ -z "$QTEXT" ]; then echo "ttt prompt: nothing to ask" >&2; exit 1; fi
-    if [ -n "$TEMPLATE" ]; then
-      FULL="${TEMPLATE//\{\{input\}\}/$QTEXT}"
-      if [ "$FULL" = "$TEMPLATE" ]; then FULL="$TEMPLATE"$'\n\n'"$QTEXT"; fi   # no placeholder: append
-    else
-      FULL="$QTEXT"
-    fi
+    FULL="$(fill_template "$QTEXT")"
     PMODEL="$(require_model "$cmd")" || exit 1
     # Same round trip as a general `ttt ask` — see device_chat, which also
     # refuses to pass off an empty reply from a thinking model as an answer.
