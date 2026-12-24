@@ -496,7 +496,32 @@ def model():
               r[0] != 0 and "--model-list" in r[2] and not u.asked(), (r, u.asked()))
 
 
-GROUPS = {g.__name__: g for g in (find, template, agentfile, agent, model)}
+def do():
+    print("== ttt do still works, says that it will move, and leaves the lists ==")
+    u = Unit()
+    # A lackpy whose interpreter answers at once: bin/ttt runs the shebang's program.
+    fake = os.path.join(u.h.root, "fakepython")   # bin/ttt wants "python" in the shebang
+    td.script(fake, '#!/bin/sh\necho \'{"success": true, "output": 4}\'\n')
+    td.script(os.path.join(u.h.bin, "lackpy"), "#!%s\n" % fake)
+    r = u.ttt("do", "count the files")
+    lines = [ln for ln in r[2].splitlines() if "plugin" in ln]
+    check("ttt do prints its result, and one stderr line says that it will move to a plugin",
+          r[0] == 0 and "4" in r[1] and len(lines) == 1 and lines[0].startswith("ttt do:"), r)
+    r = u.ttt("-q", "do", "count the files")
+    check("-q hides that line", r[0] == 0 and "4" in r[1] and "plugin" not in r[2], r)
+    r = u.ttt("help")
+    names = [ln.split()[0] for ln in r[1].splitlines() if ln.startswith("  ") and ln.split()]
+    check("ttt help does not list do", r[0] == 0 and "ask" in names and "do" not in names, names)
+    r = u.ttt("do", "--help")
+    check("ttt do --help still works, and says where it goes", r[0] == 0 and "ttt do TEXT" in r[1] and "plugin" in r[1], r)
+    r = u.ttt("__complete", "")
+    got = r[1].split()
+    check("Tab does not offer do", r[0] == 0 and "ask" in got and "do" not in got, got)
+    r = u.ttt("__complete", "d")
+    check("Tab after d does not offer do", "do" not in r[1].split(), r)
+
+
+GROUPS = {g.__name__: g for g in (find, template, agentfile, agent, model, do)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
