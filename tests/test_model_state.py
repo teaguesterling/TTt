@@ -177,7 +177,10 @@ def state():
     r = h.ttt("state", env=h.legacy(dev))
     check("`state` prints the loaded ids, one per line, and writes nothing",
           r[0] == 0 and r[1].split() == [CHAT, TTS] and not os.path.exists(sdir), r)
+    check("…each id on a line of its own, with a newline after the last",
+          r[1] == CHAT + "\n" + TTS + "\n", r)
     r = h.ttt("state", "save", "--out", "-", env=h.legacy(dev))
+    check("`state save --out -` prints the same lines", r[1] == CHAT + "\n" + TTS + "\n", r)
     check("`state save --out -` prints the same", r[0] == 0 and r[1].split() == [CHAT, TTS], r)
     r = h.ttt("state", "frobnicate", env=h.legacy(dev))
     check("an unknown subcommand is bad usage (2)", r[0] == 2 and "Traceback" not in r[2], r)
