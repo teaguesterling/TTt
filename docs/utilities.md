@@ -565,7 +565,7 @@ tiiny-device <name> --no-restart   repoint only (applies on next launch)
 ```
 
 It reads a registry at `~/.config/tiiny/devices.toml` (template:
-[`examples/devices.toml`](../examples/devices.toml)), finds the named unit's
+[`examples/devices.toml`](https://github.com/teaguesterling/TTt/blob/main/examples/devices.toml)), finds the named unit's
 live address by UDP discovery, and **verifies the serial** against
 `:39218/device.json` before writing — so a DHCP reassignment can't point you at
 the wrong box. It shares the vhost list and `write_target()` with
