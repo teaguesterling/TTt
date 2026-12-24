@@ -130,14 +130,16 @@ fi
 # The file is trusted like a shell start file, with one short list of names that
 # are not read from it (PATH, LD_*, …). The order of values:
 #   flag  >  environment  >  device key  >  general key  >  built-in default.
-# A key on two lines: the later line wins, with a warning.
+# A key on two lines: the later line wins, with a warning. A list key (tools.pass,
+# tools.deny) is the exception: every line counts, and the values are joined.
 TTT_CONFIG="${TTT_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/ttt/config}"
 TTT_CONFIG_SOURCES=""
 if [ -f "$TTT_CONFIG" ]; then
-  declare -A _env=() _scope=() _first=() _gen=() _gline=() _dev=() _dline=()
-  while IFS=$'\t' read -r _k _e _s _rest; do
+  declare -A _env=() _scope=() _first=() _gen=() _gline=() _dev=() _dline=() _list=()
+  while IFS=$'\t' read -r _k _e _s _t _rest; do
     case "$_k" in ''|'#'*) continue;; esac
     _env[$_k]="$_e"; _scope[$_k]="$_s"
+    [ "$_t" != list ] || _list[$_e]=1               # every line of a list key counts
     case "$_k" in *.*) _first[${_k%%.*}]=1;; esac
   done < "$HERE/config-keys.tsv"
   _cw() { echo "ttt: $TTT_CONFIG line $1: $2" >&2; }
@@ -174,10 +176,14 @@ if [ -f "$TTT_CONFIG" ]; then
     if [ -n "$_dn" ]; then
       [ "${_scope[$_dk]}" = any ] || { _cw "$_n" "$_dk is a general setting, not one for a device"; continue; }
       _id="$_dn|${_env[$_dk]}"
-      [ -z "${_dline[$_id]:-}" ] || _cw "$_n" "$_k is also on line ${_dline[$_id]}; line $_n is used"
+      if [ -n "${_list[${_env[$_dk]}]:-}" ]; then _v="${_dev[$_id]:+${_dev[$_id]} }$_v"
+      elif [ -n "${_dline[$_id]:-}" ]; then _cw "$_n" "$_k is also on line ${_dline[$_id]}; line $_n is used"
+      fi
       _dev[$_id]="$_v"; _dline[$_id]="$_n"
     else
-      [ -z "${_gline[$_id]:-}" ] || _cw "$_n" "$_k is also on line ${_gline[$_id]}; line $_n is used"
+      if [ -n "${_list[$_id]:-}" ]; then _v="${_gen[$_id]:+${_gen[$_id]} }$_v"
+      elif [ -n "${_gline[$_id]:-}" ]; then _cw "$_n" "$_k is also on line ${_gline[$_id]}; line $_n is used"
+      fi
       _gen[$_id]="$_v"; _gline[$_id]="$_n"
     fi
   done < "$TTT_CONFIG"
@@ -198,7 +204,8 @@ if [ -f "$TTT_CONFIG" ]; then
   for _id in "${!_gen[@]}"; do
     _v="${_gen[$_id]}"; _from="general"; _n="${_gline[$_id]}"
     if [ -n "$_dn" ] && [ -n "${_dline[$_dn|$_id]:-}" ]; then
-      _v="${_dev[$_dn|$_id]}"; _from="device $_dn"; _n="${_dline[$_dn|$_id]}"
+      [ -z "${_list[$_id]:-}" ] && _v="" || _v="$_v "          # a list: the general lines count too
+      _v="$_v${_dev[$_dn|$_id]}"; _from="device $_dn"; _n="${_dline[$_dn|$_id]}"
     fi
     [ -n "${!_id:-}" ] && continue                    # the environment wins
     export "$_id=$_v"; TTT_CONFIG_SOURCES+="$_id"$'\t'"$_n"$'\t'"$_from"$'\n'
@@ -211,7 +218,7 @@ if [ -f "$TTT_CONFIG" ]; then
       export "$_id=${_dev[$_k]}"; TTT_CONFIG_SOURCES+="$_id"$'\t'"${_dline[$_k]}"$'\t'"device $_dn"$'\n'
     done
   fi
-  unset _env _scope _first _gen _gline _dev _dline
+  unset _env _scope _first _gen _gline _dev _dline _list
 fi
 export TTT_CONFIG_SOURCES
 # Where the model setting came from, for the message when that model is not installed.

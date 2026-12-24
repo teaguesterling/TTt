@@ -21,3 +21,8 @@ asr.model	TTT_ASR_MODEL	any	text	The model for ttt asr and ttt listen.
 rerank.model	TTT_RERANK_MODEL	any	text	The model for ttt rerank.
 music.model	TTT_MUSIC_MODEL	any	text	The model for ttt music.
 changes.dir	TTT_CHANGES_DIR	any	text	The folder for the log of model changes. Default: no log.
+tools.pass	TTT_TOOLS_PASS	any	list	Variables that a tool server gets: a name or a glob. Every line counts.
+tools.deny	TTT_TOOLS_DENY	any	list	Variables that a tool server never gets. TIINY_*, WOOLLAMA*, TTT_* and TL_* are always among them.
+tools.max_steps	TTT_MAX_STEPS	any	int	How many times the model is asked in a run with tools. Default: 12.
+tools.chars	TTT_TOOL_CHARS	any	int	How many characters of a tool result the model gets. Default: 8000.
+tools.timeout	TTT_TOOL_TIMEOUT	any	int	The seconds that one tool call can take. Default: 120.
