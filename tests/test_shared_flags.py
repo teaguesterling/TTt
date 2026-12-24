@@ -802,6 +802,12 @@ def inputs():
           r[0] == 1 and len(got) == 5 and "error" in got[2] and "result" not in got[2]
           and got[3].get("result") == "R4", r)
     u = Unit(reply="A")
+    u.dev.nth = {"/chat/completions": {1: 500}}
+    put(os.path.join(u.cwd, "one.txt"), "only\n")
+    r = u.ttt("ask", "--batch", "one.txt")
+    check("one input from --batch and a 500: the reason is on stderr, as with ask TEXT",
+          r[0] != 0 and r[1] == "" and "ttt ask:" in r[2], r)
+    u = Unit(reply="A")
     r = u.ttt("ask", "--text", "a" * 60 + "\nsecond line", "--text", "b", "--json")
     got = records(r[1])
     check("a label is one line of 40 characters at most",
