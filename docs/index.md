@@ -48,6 +48,7 @@ in are in [Utilities](utilities.md#conventions-shared-by-every-tool).
 
 | If you want to… | Read |
 |---|---|
+| Take a first session, step by step | [A first session with ttt](tutorial.md) |
 | Learn the commands, with real output | [The manual](manual.md) |
 | Set a machine up from nothing | [From scratch](from-scratch.md) |
 | Run the desktop app on Linux | [Running the desktop app on Linux](linux-desktop.md) |

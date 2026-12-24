@@ -140,7 +140,8 @@ pipes.
 
 | | |
 |---|---|
-| [**The manual**](docs/manual.md) | Every command by task, with real output. **Start here.** |
+| [**A first session**](docs/tutorial.md) | Eleven short steps, from `doctor` to your own templates and agents. **Start here.** |
+| [**The manual**](docs/manual.md) | Every command by task, with real output. |
 | [**Running the desktop app on Linux**](docs/linux-desktop.md) | TiinyOS ships Windows-only. Native Electron for the app, patched Wine for the PC Service. |
 | [**Fronting the device with woollama**](docs/woollama.md) | A queue, on-demand model loading and one stable endpoint in front of a single-session device. |
 | [From scratch](docs/from-scratch.md) | Bare machine → working stack, in order. |
