@@ -85,12 +85,12 @@ def flags():
         got = u.h.vendor_argv()
         check("ttt %s: the vendor CLI gets `%s`" % (" ".join(argv), " ".join(want)),
               " ".join(want) in " ".join(got), got)
-    for argv in (("classify", "is it x", "--option", "a", "--option", "b", "-m", CHAT2),
-                 ("-m", CHAT2, "classify", "is it x", "--option", "a", "--option", "b")):
+    for argv in (("classify", "is it x", "some text", "--option", "a", "--option", "b", "-m", CHAT2),
+                 ("-m", CHAT2, "classify", "is it x", "some text", "--option", "a", "--option", "b")):
         u = sf.Unit(reply="a")
         r = u.ttt(*argv)
         check("ttt %s … classify: the request names that model" % ("-m before" if argv[0] == "-m" else "-m behind"),
-              u.chat()[1] == CHAT2 and "unrecognized" not in r[2], (r, u.chat()[1]))
+              r[0] == 0 and any((q.get("body") or {}).get("model") == CHAT2 for q in u.dev.requests), (r, len(u.dev.requests)))
     u = sf.Unit()
     sf.files(u)
     r = u.ttt("-m", CHAT2, "code", "hi", TTT_VIA_WOOLLAMA="1")
