@@ -17,7 +17,7 @@ The why, as I read it (my reading, not his words): the flags of plan C are now t
 - Parsed by each command: `--model`, `-T`, `--smart` and the rest. `-m` is not used anywhere.
 - `ttt config add|default|remove` manages device names. It does not show or change settings.
 - `ttt/config` in the config directory: `KEY=VALUE` lines with environment names (`TTT_VOLUME=60`). `bin/ttt` reads it in bash at each start; a value in the environment wins.
-- Other stores: `ttt/devices.toml` (devices described by hand), `ttt/models` (model aliases), the vendor's `NAME.json` files, and `ttt/tools` (planned in plan C stage C2, not built).
+- Other stores: `ttt/devices.toml` (devices described by hand), `ttt/models` (model aliases), the vendor's `NAME.json` files, and a `ttt/tools` file that plan C stage C2 planned (not built; this design replaces it with `tools.` keys).
 
 ## Goals
 
@@ -66,7 +66,7 @@ File shape:
 - A line is `KEY = VALUE`, a comment that starts with `#`, or empty. Spaces around `=` are optional. Quotes around the value are removed. A value is one line.
 - A general key: `model`, `volume`, `ocr.engine`. A device key: `device.NAME.KEY`, with the same KEY set. NAME is a device name as `ttt config add` takes it.
 - `device.NAME.` keys apply when the run uses the device NAME: from `-C NAME`, `--device NAME`, `TTT_DEVICE`, or the `device` setting. With `-C FILE`, or the vendor login with no name, no device key applies.
-- An old line `TTT_VOLUME=60` means the same as `volume = 60`. When both forms are in the file, the later line wins.
+- An old line `TTT_VOLUME=60` means the same as `volume = 60`. A key on two lines, in either form: the later line wins, with a warning (Teague, 2026-12-24; on main the first line wins).
 - A key that ttt does not know: one warning on stderr with the line number, on each run, and the line has no effect. `-q` does not hide it (it is a warning).
 
 ### The order of values
@@ -89,7 +89,7 @@ For the chat model, the full order is: `-m`, the agent's `model:`, `--smart`, th
 | `changes.dir` | `TTT_CHANGES_DIR` | yes |
 | `tools.pass`, `tools.deny` (repeatable), `tools.max_steps`, `tools.chars`, `tools.timeout` | the `ttt/tools` file of plan C stage C2 | yes |
 
-The `tools.` keys replace the planned `ttt/tools` file. Plan C stage C2 changes: `tool_config()` reads these keys, and no second file exists. The rules of that plan stay: the deny list always holds `TIINY_*`, `WOOLLAMA*`, `TTT_*`, `TL_*`; a repeated number key is an error.
+The `tools.` keys replace the planned `ttt/tools` file. Plan C stage C2 changes: `tool_config()` reads these keys, and no second file exists. The rules of that plan stay: the deny list always holds `TIINY_*`, `WOOLLAMA*`, `TTT_*`, `TL_*`; a repeated number key follows the duplicate rule of the file (the later line wins, with a warning); `tools.pass` and `tools.deny` may repeat.
 
 ### The commands
 
@@ -104,8 +104,8 @@ The `tools.` keys replace the planned `ttt/tools` file. Plan C stage C2 changes:
 
 ## Changes after the plan review (2026-12-24)
 
-- The config file is trusted like a shell start file: a line with any environment name is exported, as today. Whether to restrict the names is Teague's call.
-- A key is checked as a name before bash uses it. A line such as `x[$(cmd)]=1` ran `cmd` on main; pull request 37 fixes that.
+- The config file is trusted like a shell start file: a line with an environment name is exported, as today. Teague, 2026-12-24: open, but a short list of risky names (`PATH`, `LD_*`, `BASH_ENV`, `ENV`, `IFS`, `PYTHONPATH`, `PYTHONSTARTUP`) is not read and gives a warning.
+- A key is checked as a name before bash uses it. A line such as `x[$(cmd)]=1` ran `cmd` on main; pull request 37 fixed that (merged, `35596be`).
 - `ttt config default NAME` writes `device = NAME` and removes an old `TTT_DEVICE` line.
 - The plan lists its rulings R1 to R9 against this text; the plan wins where they differ.
 
