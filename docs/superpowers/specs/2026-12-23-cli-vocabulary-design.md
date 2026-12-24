@@ -68,10 +68,15 @@ Rules:
 
 - `--text` and `--file` come to every text command, with the meaning they have
   in `classify` today: `--file` is one input, and it is repeatable.
+  Except `embed` and `rerank`, whose `--file` stays a list of one item for
+  each line; their `--batch FILE` is the same file (Teague, 2026-12-23).
 - A command that takes one input and gets several runs once for each, and
   prints one result for each, in order. This is the `classify` rule. Plan C
   lists the commands that get it; a command with one natural input (`image`,
   `say`) joins its inputs with a blank line.
+  (Changed 2026-12-23: `image`, `say` and `music` give one result for each
+  input; only `dialog`, `options --pick` and `do` join. `--json` and `--yaml`
+  give one record for each input.)
 - `--out -` writes the bytes to stdout for the commands that make a file.
 - No flag is renamed in these plans. Every flag that exists today keeps its
   spelling and its meaning; the plans only add flags, and add existing flags

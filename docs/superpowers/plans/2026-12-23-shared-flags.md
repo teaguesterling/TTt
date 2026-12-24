@@ -49,11 +49,11 @@ Each is a call of the planner where the spec is silent or leaves the choice to t
 6. **A tool call has a time limit of 120 s** (`TTT_TOOL_TIMEOUT`). A late or dead server gives the model the text `tool error: …`, and the loop goes on.
 7. **`--model-list` comes to the eight chat commands.** It prints the installed chat models and marks the one that the order (`--model`, agent, `--smart`, role) gives. The case in `tests/test_cli_polish.py` that pins "prompt refuses --model-list" is corrected in its own commit.
 8. **`decide` keeps `--route`.** `--model ID` is added and means the same for a device model. Giving both is exit 2.
-9. **Many inputs (stage C3).** One result for each input, in order: `ask`, `prompt`, `code`, `review`, and `options` without `--pick`. Joined with a blank line into one input: `dialog`, `options --pick`, `image`, `say`, `music`, `do`. Not changed: `judge` and `decide` (their inputs are not one text), `classify` (has the rule).
-10. **Results of many inputs are parted by a line `---`.** It is the yaml batch format, so the output of one command can be the `--batch` of the next. One input prints as today, with no `---`.
-11. **A failure stops the run.** The results before it are already printed. The message names the input (its number and its label), and the exit code is that of the failure.
-12. **`embed` and `rerank` keep `--file` as "one item for each line".** This conflicts with the spec's rule that `--file` is one input. The spec also says no flag changes its meaning. I chose the second, and `--batch FILE` is added to both as the shared spelling. **This one needs your word**: on 2026-12-22 you allowed `classify --file` to break.
-13. **No output flag is added in plan C.** `--out`, `--json`, `--as`, `--via`, `--open` stay where plans A and B put them.
+9. **Many inputs (stage C3).** One result for each input, in order: `ask`, `prompt`, `code`, `review`, `options` without `--pick`, and `image`, `say`, `music` (Teague, 2026-12-23: a scene or character template works over a list). Joined with a blank line into one input: `dialog`, `options --pick`, `do`. Not changed: `judge` and `decide` (their inputs are not one text), `classify` (has the rule), `embed` and `rerank` (ruling 12), `ocr`, `asr` and `duckeye`.
+10. **Results of many inputs are parted by a line `---`, and `--json` or `--yaml` gives records** (Teague, 2026-12-23). The `---` text is for reading: a model's markdown answer can hold that line, so it is not a safe round trip. `--json` prints one JSON object on a line for each input: `n`, `label`, `text` (the input), and `result` or `error`. `--yaml` prints the same records as YAML documents parted by `---`, with `result` as an indented block, so a `---` inside an answer cannot part them. `--batch-format jsonl` and `--batch-format yaml` read these records back: the item is `result`. One input prints as today, with no `---`; with `--json` or `--yaml` it prints one record. `image`, `say` and `music` print one path on a line for each input, with no `---`.
+11. **A failed input goes on or stops as in `classify`** (Teague, 2026-12-23). A 400, 413 or 422 for one input puts `ERROR<TAB>label` in the place of its result (an `error` field in a record), warns on stderr with the input's number and label, and goes on; the exit code at the end is 1. Any other failure stops the run: the results before it are printed, the message names the input, and the exit code is that of the failure.
+12. **`embed` and `rerank` keep `--file` as "one item for each line".** This conflicts with the spec's rule that `--file` is one input. The spec also says no flag changes its meaning. I chose the second, and `--batch FILE` is added to both as the shared spelling. **This one needs your word**: on 2026-12-22 you allowed `classify --file` to break. **Kept by Teague, 2026-12-23.** The spec sentence gets the exception, and a second `--file` on `embed` adds its lines after those of the first.
+13. **Plan C adds one output shape: `--json` and `--yaml` for the records of ruling 10.** `--out`, `--as`, `--via`, `--open` stay where plans A and B put them. On `options`, which has `--json` already, `result` is the list that it prints today.
 
 ## Review Focus
 
@@ -383,7 +383,9 @@ Group `model`:
 **Interfaces:**
 - `tiiny-items.py [--text T]… [--file F]… [--batch F] [--batch-format lines|jsonl|yaml] [--join] [WORD]`: prints the items as a JSON list of `{"label": …, "text": …}`, in the order `--text`, `--file`, `--batch`, the argument, then stdin when nothing else is given. `--join` prints one item: the texts joined by a blank line. Errors are those of `classify` today (stdin named twice, a file that cannot be read, a bad jsonl line): exit 2.
 - bash: `payload_text` keeps its fast path. With one `--text`, or one `--file`, or one argument, and no `--batch`, it starts no Python and behaves as today. Only a second input or `--batch` goes through `tiiny-items.py`.
-- bash: `each_input FUNCTION` runs FUNCTION once for each item, prints `---` between results (ruling 10), and stops at the first failure with the message `ttt CMD: input N (LABEL): …` (ruling 11). The label is cut at 40 characters and made one line.
+- bash: `each_input FUNCTION` runs FUNCTION once for each item and prints the results as ruling 10 says. A failed input is handled as ruling 11 says; the message is `ttt CMD: input N (LABEL): …`. The label is cut at 40 characters and made one line.
+- `tiiny-items.py record --format json|yaml N LABEL` reads the input text and the result (or `--error TEXT`) and prints one record. The YAML writer is our own (no PyYAML): `result: |-` with two spaces of indent; a text that a block cannot hold (a control character, a line that ends in a space) is written as a JSON string, which YAML reads too. The yaml batch reader takes a document that starts with `n: ` and has a `result:` key as a record; any other document is plain text, as before.
+- Output files with many inputs: `--out NAME.EXT` gives `NAME-1.EXT`, `NAME-2.EXT`, …; with no `--out`, the name of today with `-N` before the extension. `--out -` with more than one input is exit 2.
 
 - [ ] **Step 1: Failing tests.**
 
@@ -394,10 +396,20 @@ Group `model`:
 | `ttt review a.py b.py` and `ttt review --file a.py --file b.py` | two reviews, parted by `---` |
 | `ttt ask --batch q.yaml --batch-format yaml` and the output of the first case given back as `--batch` | the items are parted at `---` |
 | `ttt ask hello` | as today, no `---` |
-| `ttt say --text a --text b`, `ttt image --text a --text b`, `ttt dialog --text a --text b`, `ttt options --pick --text a --text b` | one device request, with `a`, a blank line, `b` |
+| `ttt dialog --text a --text b`, `ttt options --pick --text a --text b` | one device request, with `a`, a blank line, `b` |
+| `ttt image --text a --text b --out p.png`; the same on `say` and `music` with their own extension | two requests, `a` then `b`; files `p-1.png` and `p-2.png`; stdout has the two paths, one on a line, no `---` |
+| `ttt image --text a --text b --out -` | exit 2 |
+| `ttt image -T noir --batch subjects.txt` | one request for each line, each with the template filled |
+| `ttt ask --text a --text b --json` (replies `A`, and a text with a `---` line in it) | two lines, each a JSON object with `n`, `label`, `text`, `result` |
+| the same with `--yaml`, and its output given back as `--batch - --batch-format yaml` | two documents; read back, two items, and the second holds its `---` line whole |
+| the `--json` output given back as `--batch - --batch-format jsonl` | two items: `A` and the second text |
+| `ttt ask hello --json` | one record |
+| `ttt options --batch q.txt --json` | each record's `result` is a list |
 | `ttt embed --file l.txt`, `ttt rerank … --file l.txt` | as today: one item for each line (ruling 12) |
 | `ttt embed --batch l.txt` | the same result as `--file l.txt` |
-| five inputs, the device fails on the third (`errors=`) | two results on stdout; stderr names `input 3`; exit not 0; no fourth request |
+| five inputs, the device answers 500 on the third (`errors=`) | two results on stdout; stderr names `input 3`; exit not 0; no fourth request |
+| five inputs, the device answers 413 on the third (a new option of the fake device, added here) | five results; the third is `ERROR<TAB>label`; stderr warns with `input 3`; exit 1; five requests |
+| the same with `--json` | the third record has `error` and no `result` |
 | `--batch-format yaml` with no `--batch`; `-` named twice | exit 2 |
 | `ttt ask --text ""  --text b` | exit 2: an input is empty |
 | `ttt ask -T pantry --text a --text b` | the template is applied to each |
