@@ -189,6 +189,9 @@ def template():
           r[0] == 2 and "./card.md" in r[2] and not u.asked(), (r, u.asked()))
     r = u.ttt("prompt", "--template", "./card.md", "hello")
     check("--template ./FILE is the file in this folder", r[0] == 0 and "Card: hello" in to.said(u.dev), r)
+    r = u.ttt("prompt", "--template", "./card.md", "salt & pepper \\1")
+    check("the text is put in as it is: an & in it is not the placeholder again (bash 5.2 does that)",
+          r[0] == 0 and "Card: salt & pepper \\1" in to.said(u.dev), (r, to.said(u.dev)[-80:]))
     r = u.ttt("prompt", "-T", "./no/such.md", "hello")
     check("-T with a path that is not there: exit 1 and `no such template`, as before",
           r[0] == 1 and "no such template" in r[2], r)
