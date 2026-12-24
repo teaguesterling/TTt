@@ -75,13 +75,16 @@ def read(path):
         raise t.DeviceError("cannot read %s: %s" % (path, e), "config") from None
 
 
-def write(path, text, mode=0o600):
-    """Replace `path` in one step. A symlink (a dotfiles repo, say) stays one."""
-    path = os.path.realpath(path)
+def write(path, text, mode=0o600, follow=True):
+    """Replace `path` in one step. With `follow`, a symlink (a dotfiles repo, say)
+    stays one and its target is rewritten, with the target's mode. Without it the
+    link itself is replaced, with `mode`: a unit file holds a key."""
+    if follow:
+        path = os.path.realpath(path)
     tmp = None
     try:
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-        if os.path.exists(path):
+        if follow and os.path.exists(path):
             mode = os.stat(path).st_mode & 0o777
         fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".ttt-")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -384,7 +387,7 @@ def add(args):
     if os.path.lexists(path) and not args.force:
         raise t.DeviceError("'%s' already exists (%s). --force replaces it."
                             % (name, t.printable(t._vendor_address(path)) or "no address"), "config")
-    write(path, read(source))
+    write(path, read(source), follow=False)
     print("%s is %s. Check it:\n    ttt -C %s doctor" % (name, t.printable(addr), name))
 
 
@@ -412,6 +415,10 @@ def remove(args):
         raise t.DeviceError("'%s' is in %s: remove it there" % (name, t.DEVICES_TOML), "config")
     if not os.path.lexists(path):
         raise t._unknown(name, "unknown device")
+    for other, entry in t._registry().items():
+        if entry.get("config") and os.path.realpath(t._expand(entry["config"])) == os.path.realpath(path):
+            raise t.DeviceError("'%s' in %s uses %s: change it there first"
+                                % (other, t.DEVICES_TOML, t.printable(path)), "config")
     was_default = file_default() == name
     try:
         os.unlink(path)

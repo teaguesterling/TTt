@@ -310,7 +310,57 @@ def keys():
     check("a good name is read as before", r[0] == 2 and "TTT_QUIET must be 1 or 0" in r[2] and "line 1" not in r[2], r)
 
 
-GROUPS = {g.__name__: g for g in (volume, formats, players, config, keys)}
+def config_fixes():
+    print("== ttt config: a linked unit file, a devices.toml entry, the shell line (from pull request 32) ==")
+    a = FakeDevice(running=[CHAT], key="key-a").start()
+    b = FakeDevice(running=[CHAT], key="key-b").start()
+    h = Home()
+    env = h.env()
+    store = os.path.join(h.root, ".local/tiiny")
+    h.vendor(".local/tiiny/config.json", a.addr, a.key)
+    h.ttt("config", "add", "one", env=env)
+    h.vendor(".local/tiiny/config.json", b.addr, b.key)
+    h.ttt("config", "add", "two", env=env)
+
+    # --force must replace a link, not write through it.
+    victim = os.path.join(h.root, "victim.json")
+    with open(victim, "w") as f:
+        f.write("untouched")
+    os.chmod(victim, 0o644)
+    link = os.path.join(store, "sym.json")
+    os.symlink(victim, link)
+    r = h.ttt("config", "add", "sym", "--force", env=env)
+    check("--force on a symlinked unit file leaves the link's target alone",
+          open(victim).read() == "untouched" and os.stat(victim).st_mode & 0o777 == 0o644, r)
+    check("--force replaces the link with a 0600 file that holds the new copy",
+          r[0] == 0 and not os.path.islink(link) and os.stat(link).st_mode & 0o777 == 0o600
+          and json.load(open(link))["deviceAddress"] == b.addr, r)
+
+    # remove must not break a devices.toml entry that points at the file.
+    h.write(".config/ttt/devices.toml",
+            '[[device]]\nname = "alias"\nip = "192.0.2.9"\nconfig = "~/.local/tiiny/one.json"\n')
+    r = h.ttt("config", "remove", "one", env=env)
+    check("remove refuses a file that a devices.toml entry uses, and names the entry",
+          r[0] == 1 and "alias" in r[2] and os.path.exists(os.path.join(store, "one.json")), r)
+    h.write(".config/ttt/devices.toml", "")
+    r = h.ttt("config", "remove", "one", env=env)
+    check("with no such entry it removes the file",
+          r[0] == 0 and not os.path.exists(os.path.join(store, "one.json")), r)
+
+    # The "shell still wins" line is for a real shell value only.
+    h.ttt("config", "default", "two", env=env)
+    h.vendor(".local/tiiny/two2.json", b.addr, b.key)
+    r = h.ttt("config", "default", "two2", env=env)
+    check("changing a default that is already set does not blame the shell",
+          r[0] == 0 and "still wins" not in r[2], r)
+    r = h.ttt("config", "default", "two", env=dict(env, TTT_DEVICE="sym"))
+    check("a different TTT_DEVICE from the shell is still reported",
+          r[0] == 0 and "TTT_DEVICE=sym in your shell still wins" in r[2], r)
+    a.stop()
+    b.stop()
+
+
+GROUPS = {g.__name__: g for g in (volume, formats, players, config, keys, config_fixes)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
