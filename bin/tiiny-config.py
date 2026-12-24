@@ -416,7 +416,8 @@ def remove(args):
     if not os.path.lexists(path):
         raise t._unknown(name, "unknown device")
     for other, entry in t._registry().items():
-        if entry.get("config") and os.path.realpath(t._expand(entry["config"])) == os.path.realpath(path):
+        used = entry.get("config")
+        if isinstance(used, str) and used and os.path.realpath(t._expand(used)) == os.path.realpath(path):
             raise t.DeviceError("'%s' in %s uses %s: change it there first"
                                 % (other, t.DEVICES_TOML, t.printable(path)), "config")
     was_default = file_default() == name
