@@ -114,7 +114,140 @@ def flags():
           r[0] == 0 and "-m, --model ID" in lines and "-T, --template NAME" in lines, r[1][-700:])
 
 
-GROUPS = {g.__name__: g for g in (flags,)}
+class Reader:
+    """A home whose vendor stub also writes its environment to a file, so a test
+    sees what a child of ttt gets from the config file."""
+
+    def __init__(self, text, binary=False):
+        self.u = u = sf.Unit()
+        self.cfg = os.path.join(u.h.root, ".config/ttt/config")
+        os.makedirs(os.path.dirname(self.cfg), exist_ok=True)
+        with open(self.cfg, "wb") as f:
+            f.write(text if binary else text.encode())
+        self.out = os.path.join(u.h.root, "child.env")
+        stub = os.path.join(u.h.bin, "tiiny")
+        with open(stub) as f:
+            lines = f.read().split("\n")
+        td.script(stub, "\n".join(lines[:1] + ["env > %s" % self.out] + lines[1:]))
+        for name in ("kitchen", "other", "my.unit", "kitchen.image"):
+            u.h.unit(name, u.dev)
+        self.mark = os.path.join(u.h.root, "MARK")
+
+    def run(self, *flags, **env):
+        """(result of `ttt FLAGS tiiny status`, the child's environment)."""
+        if os.path.exists(self.out):
+            os.unlink(self.out)
+        full = {k: v for k, v in dict(self.u.env, **env).items() if v is not None}   # None takes a name out
+        r = to.no_tty([td.TTT, *flags, "tiiny", "status"], full, cwd=self.u.cwd)
+        got = {}
+        if os.path.exists(self.out):
+            with open(self.out, errors="replace") as f:
+                got = dict(ln.rstrip("\n").split("=", 1) for ln in f if "=" in ln)
+        return r, got
+
+
+def child(text, *flags, binary=False, **env):
+    rd = Reader(text, binary)
+    r, got = rd.run(*flags, **env)
+    return r, got, rd
+
+
+def reader():
+    print("== the config file: plain keys, device keys, and what is not read ==")
+    V = "TTT_VOLUME"
+    for label, text in (("volume = 40", "volume = 40\n"), ("an old line TTT_VOLUME=40", "TTT_VOLUME=40\n"),
+                        ("volume=40 with no spaces", "volume=40\n"), ('volume = "40" in quotes', 'volume = "40"\n'),
+                        ("a file with CRLF line ends", "volume = 40\r\nquiet = 0\r\n"),
+                        ("a last line with no end-of-line", "quiet = 0\nvolume = 40"),
+                        ("spaces before the key", "  volume = 40\n")):
+        r, got, _ = child(text)
+        check("%s: a child of ttt gets TTT_VOLUME=40, with no warning" % label,
+              got.get(V) == "40" and "config" not in r[2], (r[2][:300], got.get(V)))
+    r, got, _ = child("volume = 40\n", TTT_VOLUME="70")
+    check("the environment wins over the file", got.get(V) == "70", got.get(V))
+    text = "volume = 40\ndevice.kitchen.volume = 20\ndevice.other.volume = 30\n"
+    for label, flags, env, want in (("-C kitchen", ("-C", "kitchen"), {}, "20"), ("--device kitchen", ("--device", "kitchen"), {}, "20"),
+                                    ("TTT_DEVICE=kitchen", (), {"TTT_DEVICE": "kitchen"}, "20"), ("no device", (), {}, "40"),
+                                    ("-C kitchen --device other (the order of the code)", ("-C", "kitchen", "--device", "other"), {}, "20")):
+        r, got, _ = child(text, *flags, **env)
+        check("a device key, %s: %s" % (label, want), got.get(V) == want, (r[2][:300], got.get(V)))
+    r, got, _ = child("device = kitchen\n" + text)
+    check("a device key, with `device = kitchen` in the file: 20", got.get(V) == "20" and got.get("TTT_DEVICE") == "kitchen", (r[2][:300], got.get(V)))
+    rd = Reader(text)
+    r, got = rd.run("-C", os.path.join(rd.u.h.root, ".local/tiiny/kitchen.json"), TTT_DEVICE="kitchen")
+    check("-C FILE: no device key applies, whatever TTT_DEVICE says", got.get(V) == "40", (r[2][:300], got.get(V)))
+    r, got, _ = child("device.my.unit.volume = 20\n", "--device", "my.unit")
+    check("a device name with a dot", got.get(V) == "20", (r[2][:300], got.get(V)))
+    r, got, _ = child("device.kitchen.image.model = X\n", "-C", "kitchen")
+    check("device.kitchen.image.model: the longest key wins, so it is the image model of kitchen",
+          got.get("TTT_IMAGE_MODEL") == "X" and "TTT_DEFAULT_MODEL" not in got, (r[2][:300], got.get("TTT_IMAGE_MODEL")))
+    r, got, rd = child("device.kitchen.image.model = X\n", "-C", "kitchen.image")
+    check("a device named kitchen.image: one warning that device keys cannot be used with this name; no effect",
+          "TTT_IMAGE_MODEL" not in got and "TTT_DEFAULT_MODEL" not in got and r[2].count("kitchen.image") == 1
+          and "device keys" in r[2], (r[2][:300], got.get("TTT_DEFAULT_MODEL")))
+    r, got, _ = child("device.kitchen.device = x\nvolume = 40\n", "-C", "kitchen")
+    check("device.NAME.device: a warning with the line number, and no effect",
+          "line 1" in r[2] and got.get("TTT_DEVICE") != "x" and got.get(V) == "40", (r[2][:300], got.get("TTT_DEVICE")))
+    for flag in ((), ("-q",)):
+        r, got, _ = child("volme = 40\nvolume = 30\n", *flag)
+        check("an unknown key%s: one warning with the line number, the next line is read, the command runs" % (" with -q" if flag else ""),
+              r[0] == 0 and r[2].count("line 1: volme is not a setting") == 1 and got.get(V) == "30" and "TTT_VOLME" not in got, (r[0], r[2][:300]))
+    for label, text in (("$(touch MARK)", "volume = $(touch %s)\n"), ("backticks", "volume = `touch %s`\n"), ("a semicolon", "volume = 4; touch %s\n")):
+        rd = Reader("")
+        with open(rd.cfg, "w") as f:
+            f.write(text % rd.mark)
+        r, got = rd.run()
+        check("a value with %s is text, never run" % label,
+              not os.path.exists(rd.mark) and got.get(V) == (text % rd.mark).split("= ", 1)[1].strip(), (os.path.exists(rd.mark), got.get(V)))
+    r, got, _ = child("quiet = yes\n")
+    check("quiet = yes: quiet", got.get("TTT_QUIET") == "1", got.get("TTT_QUIET"))
+    r, got, _ = child("quiet = maybe\n")
+    check("quiet = maybe: exit 2 with the message of today", r[0] == 2 and "TTT_QUIET must be 1 or 0" in r[2], r)
+    r, got, _ = child("TIINY_SOMETHING=h\nHTTP_PROXY=x\n")
+    check("upper-case environment names are exported as today, with no warning",
+          got.get("TIINY_SOMETHING") == "h" and got.get("HTTP_PROXY") == "x" and "config" not in r[2], (r[2][:300], got.get("HTTP_PROXY")))
+    for order, want in (("device = kitchen\nTTT_DEVICE=other\n", "other"), ("TTT_DEVICE=other\ndevice = kitchen\n", "kitchen")):
+        r, got, _ = child(order)
+        check("device and TTT_DEVICE are one key: the later line wins (%s), with a warning that names both lines" % want,
+              got.get("TTT_DEVICE") == want and "line 2" in r[2] and "line 1" in r[2], (r[2][:300], got.get("TTT_DEVICE")))
+    for text in ("volume = 40\nvolume = 50\n", "TTT_VOLUME=40\nTTT_VOLUME=50\n", "TTT_VOLUME=40\nvolume = 50\n"):
+        r, got, _ = child(text)
+        check("a key on two lines (%s): the later line wins, with one warning that names both lines" % text.split("\n")[0],
+              got.get(V) == "50" and r[2].count("line 2") == 1 and "line 1" in r[2], (r[2][:300], got.get(V)))
+    for name in ("LD_PRELOAD", "LD_LIBRARY_PATH", "BASH_ENV", "ENV", "PYTHONPATH", "PYTHONSTARTUP"):
+        r, got, _ = child("%s=/nowhere/x\nvolume = 40\n" % name, **{name: None})
+        check("%s in the file: a warning, a child does not see the value, the next line is read" % name,
+              "line 1: %s is not read from the config file" % name in r[2] and got.get(name) != "/nowhere/x" and got.get(V) == "40",
+              (r[2][:300], got.get(name)))
+    for name in ("PATH", "IFS"):
+        r, got, _ = child("%s=/nowhere/x\nvolume = 40\n" % name)
+        check("%s in the file: the same warning; the value of the environment stays" % name,
+              "line 1: %s is not read from the config file" % name in r[2] and got.get(name) != "/nowhere/x" and got.get(V) == "40",
+              (r[2][:300], got.get(name)))
+    for name in ("http_proxy", "Http_Proxy", "TTT_volume"):
+        r, got, _ = child("%s=x\n" % name)
+        check("%s (not all upper-case, no setting): a warning, and a child does not see it" % name,
+              "line 1: %s is not a setting" % name in r[2] and name not in got, (r[2][:300], got.get(name)))
+    for key in ("x[$(touch${IFS}%s)]", "a[0]", "volume[$(touch${IFS}%s)]", "TTT_X[$(touch${IFS}%s)]", "X[0]"):
+        rd = Reader("")
+        with open(rd.cfg, "w") as f:
+            f.write((key % rd.mark if "%s" in key else key) + "=1\nvolume = 40\n")
+        r, got = rd.run()
+        check("a key with an index (%s): nothing runs, a warning with the line number, the next line is read" % key.split("[")[0],
+              not os.path.exists(rd.mark) and "line 1" in r[2] and got.get(V) == "40", (os.path.exists(rd.mark), r[2][:300], got.get(V)))
+    rows = [ln.split("\t") for ln in open(os.path.join(sf.BIN, "config-keys.tsv")).read().splitlines() if ln and not ln.startswith("#")] \
+        if os.path.exists(os.path.join(sf.BIN, "config-keys.tsv")) else []
+    src = "".join(open(os.path.join(sf.BIN, f)).read() for f in os.listdir(sf.BIN) if os.path.isfile(os.path.join(sf.BIN, f)) and f != "config-keys.tsv")
+    check("the key table: five columns in each row, and each environment name is one that the code reads",
+          len(rows) >= 20 and all(len(r) == 5 for r in rows) and all(r[1] in src for r in rows if r[0] != "model"),
+          [r for r in rows if len(r) != 5 or r[1] not in src][:5])
+    r, got, _ = child("model = %s\nocr.engine = rapidocr\nsay.lang = de\nload.timeout = 9\nchanges.dir = /x\n" % CHAT2, TTT_LOAD_TIMEOUT=None)
+    check("dotted keys and model reach their environment names",
+          (got.get("TTT_DEFAULT_MODEL"), got.get("TTT_OCR_ENGINE"), got.get("TTT_SAY_LANG"), got.get("TTT_LOAD_TIMEOUT"), got.get("TTT_CHANGES_DIR"))
+          == (CHAT2, "rapidocr", "de", "9", "/x"), (r[2][:300], {k: v for k, v in got.items() if k.startswith("TTT_")}))
+
+
+GROUPS = {g.__name__: g for g in (flags, reader)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
