@@ -333,6 +333,7 @@ Device
   unlock        unlock after a reboot
   disk          space the models take
   usage         tokens, last 7 days
+  changes       who changed a model
   apps          apps on the device
   doctor        check the whole path
   logs          the device's log
@@ -406,6 +407,7 @@ esac
 if [ "$cmd" = tiiny ]; then tlx "$HERE/tiinylib.py" tiiny "$@"; fi
 if [ "$cmd" = decide ]; then exec "$PY" "$HERE/tiiny-decide.py" "$@"; fi
 if [ "$cmd" = config ]; then TTT_CONFIG="$TTT_CONFIG" tlx "$HERE/tiiny-config.py" "$@"; fi
+if [ "$cmd" = changes ]; then tlx "$HERE/tiinychanges.py" "$@"; fi
 if [ "$cmd" = state ]; then tlx "$HERE/tiinylib.py" state "$@"; fi
 if [ "$cmd" = classify ]; then
   case " $* " in *" --model-list "*) need_device; tlx "$HERE/tiinylib.py" model-list classify;; esac
