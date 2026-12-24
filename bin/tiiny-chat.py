@@ -13,8 +13,11 @@ answer is streamed: it is printed when the model stops calling tools.
 import argparse
 import asyncio
 import json
+import logging
 import os
+import signal
 import sys
+import time
 
 # fastmcp reads `.env` in the current directory.
 os.environ["FASTMCP_ENV_FILE"] = "/dev/null"
@@ -30,7 +33,54 @@ except ImportError:
           file=sys.stderr)
     sys.exit(3)
 
+# The MCP client logs each line of a server that is not JSON-RPC, with a traceback.
+# ttt gives its own one line for a server that fails.
+logging.getLogger("mcp").setLevel(logging.CRITICAL)
+
 NONE = object()
+START_FLOOR = 10   # seconds
+
+
+def _stat(pid):
+    """(parent pid, start time) of a live process from /proc, or None."""
+    try:
+        with open("/proc/%s/stat" % pid) as f:
+            rest = f.read().rpartition(") ")[2].split()
+    except OSError:
+        return None
+    return None if rest[0] == "Z" else (int(rest[1]), rest[19])
+
+
+def descendants():
+    """{pid: start time} of every process below this one: the tool servers and what
+    they started. Empty where there is no /proc. A process that left its parent
+    before this (a daemon) is not seen."""
+    try:
+        stats = {int(p): _stat(p) for p in os.listdir("/proc") if p.isdigit()}
+    except OSError:
+        return {}
+    found, level = {}, {os.getpid()}
+    while level:
+        level = {p for p, st in stats.items() if st and st[0] in level and p not in found}
+        found.update((p, stats[p][1]) for p in level)
+    return found
+
+
+def reap(procs):
+    """End what is still alive of `procs`: a server's client closes the server, not
+    the programs that the server started."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        alive = [p for p, start in procs.items() if (_stat(p) or (0, None))[1] == start]
+        if not alive:
+            return
+        for p in alive:
+            try:
+                os.kill(p, sig)
+            except OSError:
+                pass
+        end = time.time() + 2
+        while time.time() < end and any((_stat(p) or (0, None))[1] == procs[p] for p in alive):
+            time.sleep(0.05)
 
 
 async def converse(a, messages):
@@ -48,19 +98,37 @@ async def converse(a, messages):
         return device.chat(msgs, model, a.max_tokens, think=think, timeout=400,
                            tools=functions, tool_choice="auto")
 
-    answer = NONE
+    answer, procs = NONE, {}
+    session = Client(config)
     try:
-        async with Client(config) as session:
-            functions = tiinytools.as_functions(await session.list_tools())
+        try:
+            # A server that does not come up must not hold ttt. The start and the list
+            # of tools get the time limit of a tool call, and START_FLOOR at least: a
+            # Python server needs some seconds to import.
+            start = max(seconds, START_FLOOR)
+            async with asyncio.timeout(start):
+                await session.__aenter__()
+                tools = await session.list_tools()
+        except TimeoutError:
+            procs = descendants()
+            raise t.DeviceError("a tool server did not start in %g s (the tools.timeout setting, "
+                                "or TTT_TOOL_TIMEOUT; %d s at least)" % (start, START_FLOOR), "tools") from None
+        try:
+            functions = tiinytools.as_functions(tools)
             t.trace("tools: %s" % " ".join(f["function"]["name"] for f in functions))
             answer = await tiinytools.loop(
                 session, messages, chat, functions, max_steps=steps, limit=limit, timeout=seconds,
                 on_call=lambda name, took: t.trace("tool %s %.1f s" % (t.printable(name), took)))
+        finally:
+            procs = descendants()
+            await session.__aexit__(None, None, None)
     except t.DeviceError:
         raise
     except Exception as e:
         if answer is NONE:      # with an answer in hand, a server that fails to close costs nothing
             raise t.DeviceError("a tool server failed: %s" % (str(e) or type(e).__name__), "tools") from None
+    finally:
+        reap(procs)
     if answer is None:
         raise t.DeviceError("no answer in %d steps with tools; --max-steps N gives the model more"
                             % steps, "tools")

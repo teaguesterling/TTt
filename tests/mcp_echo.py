@@ -4,7 +4,8 @@
     python3 tests/mcp_echo.py [PID_FILE]
 
 With PID_FILE, the server writes its pid there, and the pid of each child that
-`wait` starts, one on a line.
+`wait` or `child` starts, one on a line. ECHO_START_WAIT=N: wait N seconds before
+the server answers anything.
 """
 import os
 import subprocess
@@ -53,6 +54,14 @@ def wait(seconds: float) -> str:
 
 
 @mcp.tool
+def child() -> str:
+    """Start a child process that stays, and answer at once."""
+    kid = subprocess.Popen(["sleep", "600"])
+    record(kid.pid)
+    return "started"
+
+
+@mcp.tool
 def die() -> str:
     """The server exits in the middle of the call."""
     os._exit(1)
@@ -60,4 +69,5 @@ def die() -> str:
 
 if __name__ == "__main__":
     record(os.getpid())
+    time.sleep(float(os.environ.get("ECHO_START_WAIT") or 0))  # a server that does not come up
     mcp.run(show_banner=False)

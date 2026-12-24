@@ -890,9 +890,16 @@ fi
 [ "$AGENT_BUILTIN" != librarian ] || LIBRARIAN=1
 # --code and --librarian take their prompt from the shipped agent of that name;
 # -A code and -A librarian have set the file already.
+# With -A NAME of the person's own, that agent stays the system file (tiinylib
+# puts its body first) and the shipped prompt goes in TTT_BUILTIN_FILE.
+unset TTT_BUILTIN_FILE
 if [ "$cmd" = ask ] && [ -z "$AGENT_BUILTIN" ]; then
-  if [ "$LIBRARIAN" = 1 ]; then export TTT_SYSTEM_FILE="$(dirname "$HERE")/share/agents/librarian.md"
-  elif [ "$CODE" = 1 ] || [ "$PATH_SET" = 1 ]; then export TTT_SYSTEM_FILE="$(dirname "$HERE")/share/agents/code.md"
+  _b=""
+  if [ "$LIBRARIAN" = 1 ]; then _b="$(dirname "$HERE")/share/agents/librarian.md"
+  elif [ "$CODE" = 1 ] || [ "$PATH_SET" = 1 ]; then _b="$(dirname "$HERE")/share/agents/code.md"
+  fi
+  if [ -n "$_b" ]; then
+    if [ -n "$AGENT_FILE" ]; then export TTT_BUILTIN_FILE="$_b"; else export TTT_SYSTEM_FILE="$_b"; fi
   fi
 fi
 # --max-steps without tools was a slip: say so before anything runs.
