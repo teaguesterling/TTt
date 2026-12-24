@@ -92,8 +92,9 @@ placeholder the input is added after a blank line. New: the short form `-T`,
 and all chat commands take it.
 
 One lookup rule serves `-T`, `-M` and `-A`. The value is a path when it holds
-a `/` or when a file of exactly that name exists in the current folder
-(`-T pantry.md` is that file). Else it is a name: ttt reads `KIND/NAME.EXT` in
+a `/` (`-T ./pantry.md` is that file in the current folder). A file in the
+current folder is never found by its bare name (changed 2026-12-23, review
+finding F1: an agent or MCP file can start a program). Else it is a name: ttt reads `KIND/NAME.EXT` in
 the ttt config directory (`${XDG_CONFIG_HOME:-~/.config}/ttt/`), where KIND
 and EXT are `templates` and `.md`, `mcp` and `.json`, `agents` and `.md`. A
 name is never given with its extension. For an agent only, the shipped ones
@@ -128,10 +129,12 @@ loop is the one in `bin/tiiny-ask.py`, taken out into a module that both use.
   context.
 - ttt does not put these servers in a jail. They are the person's own
   configuration, named by the person. The `code` agent keeps its jail.
-- The device key is never passed to a server. The server's environment is the
-  person's environment without `TIINY_AUTH_KEY`, `TIINY_IP`, `TIINY_ROUTE`
-  and every `TTT_*` and `TL_*` variable. (`TTT_KEY_SOURCE` holds a path or a
-  variable name, not the key; it goes too.) A test starts a server that prints
+- The device key is never passed to a server. A server gets the short default list of
+  the MCP client (`HOME`, `PATH` and a few more; measured), the names on the
+  person's pass list, and its own `env` map. No `TIINY_*`, `WOOLLAMA*`,
+  `TTT_*` or `TL_*` name ever goes, and the person can add deny patterns.
+  The lists are in `ttt/tool-env` in the config directory (changed
+  2026-12-23, review finding F2: the first list of names was incomplete). A test starts a server that prints
   its environment and checks that the key is not in it.
 
 ## Agents (`-A`, `--agent`)

@@ -16,8 +16,8 @@
 
 - The chat commands are `ask`, `prompt`, `dialog`, `options`, `judge`, `decide`, `code`, `review`.
 - No flag is renamed. Every flag that exists today keeps its spelling and its meaning.
-- ttt reads an MCP or agent file only when the person names its path, or when it is in the ttt config directory (`${XDG_CONFIG_HOME:-~/.config}/ttt/`). Nothing is picked up from the current folder by name.
-- The device key never reaches a tool server. The server's environment has no `TIINY_AUTH_KEY`, `TIINY_IP`, `TIINY_ROUTE`, and no `TTT_*` or `TL_*` variable.
+- ttt reads an MCP or agent file only when the person names its path, or when it is in the ttt config directory (`${XDG_CONFIG_HOME:-~/.config}/ttt/`). Nothing is picked up from the current folder by name: a value with no `/` is always a name, for `-T`, `-M` and `-A` alike. A file in the current folder needs `./` (Teague, 2026-12-23, on review finding F1). This breaks `--template card.md` for a file in the current folder, which works today: task 2 changes each such example in the README, the manual and the help to `./card.md`.
+- The device key never reaches a tool server. A server gets the short list that the MCP client passes by default (measured on fastmcp 4.2.7: `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM`, `USER`), the names on the person's pass list, and its own `env` map. A name on the deny list never goes: built in are `TIINY_*`, `WOOLLAMA*`, `TTT_*` and `TL_*`, and the person can add more. Both lists are in `${XDG_CONFIG_HOME:-~/.config}/ttt/tool-env` (Teague, 2026-12-23, on review finding F2).
 - The step limit is 12; `TTT_MAX_STEPS` changes it. A tool result is cut at 8000 characters; `TTT_TOOL_CHARS` changes it.
 - Not found is exit 2 and the message names each place that was read. A missing program is exit 3 (`missing`).
 - No new required dependency. No PyYAML: the agent frontmatter parser is our own.
@@ -40,7 +40,7 @@ The plan is one document and three stages. Each stage is one branch from `main` 
 Each is a call of the planner where the spec is silent or leaves the choice to the builder.
 
 1. **Inside an agent file, the current folder is never read.** For `mcp:` and `template:`, a value with a `/` is a path (a relative one starts at the agent file's folder; `~` is expanded). A value with no `/` is always a name in the config directory. Reason: the anti-goal. An agent in the config directory must not change with the folder you stand in.
-2. **A name is `[A-Za-z0-9_-][A-Za-z0-9._-]*`.** Any other value with no `/` that is not a file in the current folder is exit 2.
+2. **A name is `[A-Za-z0-9_-][A-Za-z0-9._-]*`.** Any other value with no `/` is exit 2. When a file of that name is in the current folder, the message gives the way: `./NAME`.
 3. **An agent's body goes before a command's own system prompt.** `review`, `judge`, `decide` and `options` have a system prompt that makes the command work. The agent adds to it and does not replace it.
 4. **With tools, `code`, `review` and `judge` do not stream.** The answer is printed when the loop ends. Without tools they stream as today.
 5. **The step limit is a failure.** When the loop ends with no answer, ttt prints one line on stderr and exits 1. Today `ask --code` exits 0 there.
@@ -57,9 +57,17 @@ Each is a call of the planner where the spec is silent or leaves the choice to t
 
 - A tool server that never answers, or dies in the middle of a call: ttt ends within the time limit, with a message, and leaves no child process.
 - A tool result that is very large, or is not text: the model gets at most 8000 characters and the line `[image omitted]`; the cut line says how much was cut.
-- A hostile agent file (a value with a newline, a 1 MB body, `mcp: ../../x`, a `name:` that differs from the file name): ttt reads only what ruling 1 allows, and prints no traceback.
+- A hostile agent file (a value with a newline, a 1 MB body, a `name:` that differs from the file name): ttt reads only what ruling 1 allows, and prints no traceback. Ruling 1 does allow `mcp: ../../x`: see "Known risk" below.
 - A model that calls a tool that does not exist, sends arguments that are not JSON, or repeats one call: the loop answers with `tool error`, counts the step, and stops at the limit with exit 1.
 - The fifth of ten inputs fails: four results are on stdout, the message names input 5, and the exit code is not 0.
+
+---
+
+## Known risk, accepted (review finding F3)
+
+An agent file can name an MCP file by any path, also one above its own folder (`mcp: ../../x.json`, or an absolute path). ttt then starts each `command` in that file, and prints nothing about it. Who can cause this: a person who gets you to pass `-A PATH` or `-M PATH`, or who can write to the ttt config directory. After the F1 fix, a file in the current folder can no longer do it by its name alone.
+
+Teague's decision, 2026-12-23: no piecemeal fence in plan C. A security model for tools as a whole comes later, and this risk is known and accepted until then. So ruling 1 stays as written, ttt does not announce a server before it starts, and no task tests a refusal of `../`. The manual says, in the `-A` and `-M` sections of stage C2, that an agent file or an MCP file can start programs and must come from a place that you trust.
 
 ---
 
@@ -92,7 +100,7 @@ Run a test file with `python3 tests/<file>.py [group …]`. Before a stage's pul
 
 **Interfaces:**
 - Produces: `tiiny-names.py find KIND VALUE` where KIND is `templates`, `mcp` or `agents`. It prints the absolute path and exits 0. Exit 2 with a message when nothing is found.
-- Produces (Python): `find(kind: str, value: str, cwd_ok: bool = True, base: str | None = None) -> str`, raising `NotFound(message)`. `cwd_ok=False` and `base` serve ruling 1.
+- Produces (Python): `find(kind: str, value: str, base: str | None = None) -> str`, raising `NotFound(message)`. A value with a `/` is a path (a relative one starts at `base`, or at the current folder when `base` is None). Any other value is a name. `base` serves ruling 1.
 - Constants: `EXT = {"templates": ".md", "mcp": ".json", "agents": ".md"}`.
 
 - [ ] **Step 1: Write the failing tests** (group `find`). Each case sets `XDG_CONFIG_HOME` to a folder in the test's `Home`.
@@ -100,9 +108,11 @@ Run a test file with `python3 tests/<file>.py [group …]`. Before a stage's pul
 | Case | Call | Expected |
 |---|---|---|
 | a path | `find templates ./t/pantry.md` | that path, exit 0 |
-| a file in this folder | `find templates pantry.md` with `pantry.md` in cwd | that file |
+| a file in this folder, with `./` | `find templates ./pantry.md` with `pantry.md` in cwd | that file |
+| a file in this folder, bare | `find templates pantry.md` with `pantry.md` in cwd | exit 2; stderr says a name is given without `.md`, and gives `./pantry.md` |
 | a name | `find templates pantry` with `$XDG/ttt/templates/pantry.md` | that file |
-| the folder beats nothing | `find templates pantry` with a cwd file named `pantry` and a config `pantry.md` | the cwd file (spec: a file of exactly that name) |
+| the folder never wins | `find templates pantry` with a cwd file named `pantry` and a config `pantry.md` | the config file |
+| the folder never wins, each kind | `find agents code` and `find mcp echo` with cwd files named `code` and `echo` | the shipped `code.md`; exit 2 for `echo` with the config path and `./echo` in the message |
 | not found | `find mcp nope` | exit 2; stderr names `$XDG/ttt/mcp/nope.json` |
 | a name with its extension | `find agents librarian.md`, no such file in cwd | exit 2; stderr says a name is given without `.md` |
 | agents: the person's first | `find agents code` with both a config and a shipped `code.md` | the config file |
@@ -124,7 +134,7 @@ Run a test file with `python3 tests/<file>.py [group …]`. Before a stage's pul
 
 **Interfaces:**
 - Consumes: `tiiny-names.py find templates VALUE`.
-- Produces (bash): `template_path` sets `TEMPLATE_FILE`. When `TEMPLATE_ARG` holds a `/` or is a file in the current folder, it starts no Python. Else it runs `tiiny-names.py find templates`, and exits 2 with that message on failure.
+- Produces (bash): `template_path` sets `TEMPLATE_FILE`. When `TEMPLATE_ARG` holds a `/`, it starts no Python. Else it runs `tiiny-names.py find templates`, and exits 2 with that message on failure.
 - Produces (bash): `fill_template TEXT` prints the text with the template applied (`{{input}}` replaced; with no placeholder, the template, a blank line, the text). It is the code that `prompt|dialog` has today, moved into a function.
 
 - [ ] **Step 1: Write the failing tests.** The fake device records the chat request; read the user message from it.
@@ -137,6 +147,7 @@ Run a test file with `python3 tests/<file>.py [group …]`. Before a stage's pul
 | `ttt judge -T pantry RUBRIC CAND` | the template text is added before the rubric block |
 | `ttt decide "q" --option a --option b -T pantry` | the question is filled |
 | `ttt prompt -T nope hello` | exit 2; stderr names the config path; the device got no request |
+| `ttt prompt --template card.md hello` with `card.md` in cwd (worked before plan C) | exit 2; stderr gives `./card.md`; the device got no request |
 | `ttt prompt -T ./no/such.md hello` | exit 1 and `no such template`, as today |
 | `ttt say -T pantry hi` | exit 2: `-T is for the chat commands` |
 | time | `ttt prompt -T ./pantry.md hi` starts no `tiiny-names.py` (a stub `PY` wrapper counts the calls) |
@@ -275,7 +286,8 @@ Group `model`:
 
 **Interfaces:**
 - `read_mcp(paths: list[str]) -> dict`: the joined `{"mcpServers": {…}}`. A file that is not JSON, has no `mcpServers` map, or repeats a server name is `ValueError` with a message that names the file and the server.
-- `server_env(environ) -> dict`: a copy without `TIINY_AUTH_KEY`, `TIINY_IP`, `TIINY_ROUTE`, and every name that starts with `TTT_` or `TL_`. `read_mcp` puts it under each server's `env`, and the server's own `env` map from the file is laid over it.
+- `server_env(environ, own: dict) -> dict`: what ttt adds to the client's default list for one server. It is the pass-list names that `environ` holds, with `own` (the server's `env` map from the file) laid over them, less every name that a deny pattern matches. `read_mcp` puts the result under the server's `env`. ttt does not copy the whole environment.
+- `tool_env_lists() -> (pass: list[str], deny: list[str])` reads `ttt/tool-env` in the config directory: lines `pass = NAME` and `deny = PATTERN` (shell globs, `#` comments, the line form of `ttt/models`). No file means no pass names. The deny list always starts with `TIINY_*`, `WOOLLAMA*`, `TTT_*`, `TL_*`; the file cannot take those away. Deny wins over pass and over `own`; a name that is dropped from `own` gets one `warn` line with the name, never the value.
 - `tiiny-chat.py --who CMD [--mcp FILE]… [--max-steps N] [--max-tokens N] [--system TEXT]…`: the user message on stdin, the answer on stdout. The model is `d.require_chat_model()`, so `TTT_CHAT_MODEL` and `TTT_CHAT_ROLE` apply. Each `--system` text is one part of the system message, in order; the agent body (from `TTT_SYSTEM_FILE`) is the first.
 - bash: `chat_with_tools USER_TEXT [SYSTEM_TEXT]` finds the Python with `code_py`, sets `FASTMCP_ENV_FILE=/dev/null`, and runs the runner. No fastmcp: `missing "fastmcp for -M" "install fastmcp, or name a python that has it in TTT_CODE_PY"` (exit 3). The check runs before the device is asked anything.
 - `tests/mcp_echo.py`: tools `echo(text)`, `env()` (its environment as text), `big(n)` (n characters), `wait(seconds)`, `die()` (the server exits).
@@ -287,10 +299,15 @@ Group `model`:
 | mcpfile | two files, different servers | one map with both |
 | mcpfile | the same server name in two files; in one file and the agent's | exit 2; the message names the server |
 | mcpfile | not JSON; no `mcpServers`; `-M nope` | exit 2; no device request |
-| mcpfile | `server_env` with a key, `TTT_X`, `TL_Y`, `PATH` | only `PATH` is left |
+| mcpfile | `server_env` with `TIINY_AUTH_KEY`, `TIINY_API_KEY`, `TIINY_KEY`, `TIINY_TOKEN`, `TIINY_TOKEN_FILE`, `TIINY_MAIN_PASSWORD`, `TIINY_HOST`, `WOOLLAMA_URL`, `TTT_X`, `TL_Y`, `OTHER_SECRET` in the environment, no `tool-env` file | an empty map |
+| mcpfile | the same with `pass = OTHER_SECRET` and `pass = TIINY_*` | only `OTHER_SECRET` |
+| mcpfile | `deny = OTHER_*` and `pass = OTHER_SECRET` | an empty map |
+| mcpfile | a server `env` map with `MODE` and `TTT_X` | `MODE` stays; `TTT_X` goes, with one stderr line that names it and not its value |
+| mcpfile | a `tool-env` line that is neither `pass =` nor `deny =` | exit 2; the message names the file and the line number |
 | mcp | `ttt ask -M echo.json "say hi"`, scripted call to `echo` | the final text on stdout; the device saw the tool list and the `tool` message |
 | mcp | the same on `prompt`, `code`, `review`, `judge`, `options`, `decide`, `dialog --via terminal` | each command's own output shape, built from the final text |
-| mcp | scripted call to `env` | the `tool` message has no key value and no `TTT_`, `TL_`, `TIINY_AUTH_KEY`, `TIINY_IP`, `TIINY_ROUTE` name |
+| mcp | scripted call to `env` | with each credential name above and `OTHER_SECRET` set in the test's environment, the `tool` message has none of them and no key value. This also pins the client's default: a fastmcp that starts to pass the whole environment turns it red |
+| mcp | the same with `pass = OTHER_SECRET` in `tool-env` | the `tool` message has `OTHER_SECRET` and no `TIINY_`, `WOOLLAMA`, `TTT_` or `TL_` name |
 | mcp | `-v` | one stderr line for each call with the tool name and a time; no argument text, no result text |
 | mcp | no `-v` | no tool line |
 | mcp | call to `big(20000)` | 8000 characters and the cut line |
@@ -303,8 +320,8 @@ Group `model`:
 | mcp | `ttt say -M echo.json hi` | exit 2: `-M is for the chat commands` |
 
 - [ ] **Step 2: See them fail; commit the tests alone.**
-- [ ] **Step 3: Implement `read_mcp`, `server_env`; see group `mcpfile` pass.**
-- [ ] **Step 4: Implement `bin/tiiny-chat.py` and `chat_with_tools`.** Measure first how fastmcp passes an environment to a stdio server on the installed version (the `env()` tool shows it): do not assume that the parent environment is, or is not, inherited. Write what you measured in the commit message.
+- [ ] **Step 3: Implement `read_mcp`, `tool_env_lists`, `server_env`; see group `mcpfile` pass.**
+- [ ] **Step 4: Implement `bin/tiiny-chat.py` and `chat_with_tools`.** Measured on 2026-12-23 with fastmcp 4.2.7: a stdio server gets `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM`, `USER` and nothing else from the parent. Measure it again on the installed version before you build (the `env()` tool shows it), and write the result in the commit message.
 - [ ] **Step 5: Wire the eight arms.** With `AGENT_MCP` or `-M`, an arm sends its user text and its own system text to `chat_with_tools` in place of `device_chat` or `stream_reply` (ruling 4). `options` passes the answer to its JSON check as today, with one more try on a bad answer.
 - [ ] **Step 6: Run every test file. Expected: all pass but `test_music_port`.** Commit.
 
