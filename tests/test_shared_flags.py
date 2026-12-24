@@ -234,6 +234,15 @@ def template():
         check("ttt %s -T: exit 2, the message says what the flag is for, and the device is asked nothing" % words[0],
               r[0] == 2 and "--template (-T) is for a command that takes a text" in r[2] and not u.asked(), (r, u.asked()))
 
+    u = Unit(pantry="x", noir="y")
+    for words in (("prompt", "-T", ""), ("say", "--template", ""), ("embed", "-T", "")):
+        r = u.ttt("__complete", *words)
+        got = r[1].split()
+        check("Tab after %s %s offers the template names" % words[:2],
+              r[0] == 0 and "noir" in got and "pantry" in got and "NAME" not in got, r)
+    r = u.ttt("say", "--help")
+    check("say --help has -T, with what a name is", r[0] == 0 and "-T, --template NAME|FILE" in r[1], r[1][:300])
+
     u = Unit()
     # bin/ttt runs the python3 on PATH: a wrapper there counts the lookup helper.
     count = os.path.join(u.h.root, "names.count")
