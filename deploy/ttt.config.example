@@ -20,6 +20,10 @@
 #TTT_QUIET=1
 #TTT_VERBOSE=1
 
+# TTT_CHANGES_DIR=FOLDER records who changes a model, and why (--why TEXT). See
+# "Who changed a model, and why" in the manual. The folder must exist.
+#TTT_CHANGES_DIR=
+
 # --- ocr: image -> text -------------------------------------------------------
 # engine: 'tiiny'  = a vision model ON THE DEVICE (default; more accurate, but it
 #                    is a chat model, so it evicts the resident chat model);

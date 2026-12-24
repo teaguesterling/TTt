@@ -1366,9 +1366,11 @@ stopped  tiinymusic  :18880
 
 ### Who changed a model, and why
 
-Several people, scripts and services can share one device, and each can load or delete a model. `ttt` can keep a note of who asked. This is off until you set `TTT_CHANGES_DIR` to a folder (in the environment, or in the ttt config file).
+Several people, scripts and services can share one device, and each can load or delete a model. `ttt` can keep a note of who asked. This is off until you set `TTT_CHANGES_DIR` to a folder that exists (in the environment, or in the ttt config file).
 
-With it set, `ttt` writes one line to `claims/<host>.jsonl` in that folder before it loads or unloads a model. It does the same for `load`, `unload`, `download`, `update` and `rm` when you run them through `ttt tiiny`. `ttt tiiny import` writes nothing. If the line cannot be written, `ttt` warns once and does the command anyway.
+With it set, `ttt` writes one line to `claims/<host>.jsonl` in that folder before it loads or unloads a model. It does the same for `load`, `unload`, `download`, `update` and `rm` when you run them through `ttt tiiny`. `ttt tiiny import`, `ttt api`, `tiiny-import-model.sh` and `tiiny-embedder-watchdog.sh` write nothing. If the line cannot be written, for example because the folder is missing, `ttt` warns and does the command anyway. One exception: on a network share that hangs, the command waits for the share.
+
+Use one account on each computer. The first one to write owns the file, so a second account gets the warning.
 
 Give the reason with `--why`, before the word `tiiny`:
 
@@ -1398,7 +1400,7 @@ time              unit     event    model               who              why
 2026-01-02 03:07  mytiiny  deleted  Qwen/Qwen3-8B       unexplained
 ````
 
-A `?` after a name means that the time fits, but nobody claimed the change (`match` is `consistent` or `weak`). `unexplained` means that nothing fits (`none`). `log not available` means that the watcher could not read one of its sources (`no-log`). `-n 5` shows the last 5, `-C mytiiny` shows one device, and `--json` prints the records as they are. If `TTT_DEVICE` is set, only that device is shown.
+A `?` after a name means that the time fits, but nobody claimed the change (`match` is `consistent` or `weak`). `made-room` in the record means that the model was dropped to load another one; the name is that of whoever loaded it. `unexplained` means that nothing fits (`none`). `log not available` means that the watcher could not read one of its sources (`no-log`). `-n 5` shows the last 5, `-C mytiiny` shows one device, and `--json` prints the records as they are. If `TTT_DEVICE` is set, only that device is shown.
 
 ## When something breaks
 

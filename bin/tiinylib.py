@@ -1215,15 +1215,18 @@ def _claim_vendor(flags, args):
         return
     given = dict(zip(flags, flags[1:]))  # --config PATH, --device-address ADDR
     words = [w for a in args for w in a.split("=", 1)]
-    given.update({k: v for k, v in zip(words, words[1:]) if k in tiinychanges.TAKES_VALUE})
+    own = {k: v for k, v in zip(words, words[1:]) if k in tiinychanges.TAKES_VALUE}
+    given.update(own)
     path = given.get("--config") or _expand(VENDOR_DEFAULT)
     try:
         addr = given.get("--device-address") or _vendor_address(path)
     except DeviceError:
         addr = ""
-    name = os.path.splitext(os.path.basename(path))[0]
-    unit = name if "--config" in given else os.environ.get("TTT_DEVICE") or name
-    tiinychanges.claim(change[0], change[1], "" if unit == "config" else unit, addr or "")
+    # The same name that resolve() gives the device: the selected name, or the file of a selected path.
+    sel = os.environ.get("TTT_SELECT_CONFIG") or os.environ.get("TTT_DEVICE") or ""
+    if "--config" in own or not sel or os.sep in sel or sel.endswith(".json"):
+        sel = os.path.splitext(os.path.basename(os.path.realpath(path)))[0]
+    tiinychanges.claim(change[0], change[1], sel, addr or "")
 
 
 def exec_vendor(flags, args):
@@ -1366,6 +1369,9 @@ def _cli(argv):
     elif what == "tiiny":
         own = any(a.split("=", 1)[0] == "--device-address" for a in argv[1:])
         exec_vendor(vendor_flags(passthrough=True, address=not own), argv[1:])
+    elif what == "claim":  # for a caller that captures what the vendor CLI prints
+        if os.environ.get("TTT_CHANGES_DIR"):
+            _claim_vendor(vendor_flags(), argv[1:])
     elif what == "manage":
         exec_vendor(vendor_flags(), argv[1:])
     elif what == "key":

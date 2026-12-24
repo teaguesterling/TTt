@@ -1217,6 +1217,10 @@ PYEOF
     if (: </dev/tty) 2>/dev/null; then manage load -y "$MODEL"; fi
     # No terminal. The vendor `load` opens one even with -y, so when it says it
     # could not, ask the device to start the model ourselves.
+    # The claim is written here, once: below, its warning would be part of the
+    # captured answer, and our own start would write a second one.
+    tl "$HERE/tiinylib.py" claim load "$MODEL" || exit $?
+    unset TTT_CHANGES_DIR
     j=(); if [ "$JSON" = 1 ]; then j=(--json); fi
     rc=0; said="$(tl "$HERE/tiinylib.py" manage load -y "$MODEL" ${j[@]+"${j[@]}"} 2>&1)" || rc=$?
     case "$said" in

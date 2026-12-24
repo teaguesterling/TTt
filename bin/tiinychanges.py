@@ -41,6 +41,11 @@ def vendor_change(args):
     return (action, words[1]) if action and len(words) > 1 else None
 
 
+def _text(value):
+    """Valid UTF-8: a byte that was not becomes `?`, so one odd name cannot stop a reader of the log."""
+    return str(value).encode("utf-8", "replace").decode()
+
+
 def _who(session):
     if os.environ.get("TTT_CALLER"):
         return os.environ["TTT_CALLER"]
@@ -61,13 +66,15 @@ def claim(action, model, unit, addr):
         session = os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
         host = os.uname().nodename.split(".")[0]
         line = json.dumps({
-            "v": 1, "id": uuid.uuid4().hex, "t": time.time(), "unit": unit, "addr": addr,
-            "action": action, "model": model, "who": _who(session)[:128],
-            "why": (os.environ.get("TTT_WHY") or "")[:200], "session": session,
+            "v": 1, "id": uuid.uuid4().hex, "t": time.time(), "unit": "" if unit == "config" else unit, "addr": addr,
+            "action": action, "model": _text(model), "who": _text(_who(session))[:128],
+            "why": _text(os.environ.get("TTT_WHY") or "")[:200], "session": session,
             "job": os.environ.get("SLURM_JOB_ID") or "", "host": host, "tool": "ttt"}) + "\n"
         # One file for each host: appends from two hosts to one NFS file can overwrite each other.
+        # TTT_CHANGES_DIR itself must exist: a missing one may be a share that is not mounted.
         where = os.path.join(where, "claims")
-        os.makedirs(where, mode=0o750, exist_ok=True)
+        if not os.path.isdir(where):
+            os.mkdir(where, 0o750)
         fd = os.open(os.path.join(where, host + ".jsonl"),
                      os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o640)
         try:
@@ -75,7 +82,8 @@ def claim(action, model, unit, addr):
         finally:
             os.close(fd)
     except (OSError, ValueError) as e:
-        print("ttt: could not record this change (%s)" % (getattr(e, "strerror", None) or e), file=sys.stderr)
+        print("ttt: could not record this change in %s (%s)" % (where, getattr(e, "strerror", None) or e),
+              file=sys.stderr)
 
 
 def _count(text):
@@ -87,12 +95,12 @@ def _count(text):
 
 def _row(r):
     def field(key):
-        return tiinylib.printable(str(r.get(key) or ""))
+        return tiinylib.printable(_text(r.get(key) or ""))
 
     match, who = r.get("match"), field("who")
     if match == "no-log":
         who = "log not available"
-    elif match == "none" or not who:
+    elif match == "none" or match and not who:
         who = "unexplained"
     elif match in ("consistent", "weak"):  # fits the time, but nobody claimed it
         who += "?"
@@ -112,7 +120,7 @@ def show(argv):
     path = os.path.join(where, "changes.jsonl")
     try:
         with open(path, encoding="utf-8", errors="replace") as f:
-            lines = f.read().splitlines()
+            lines = [x for x in f.read().split("\n") if x]
     except OSError as e:
         print("ttt changes: cannot read %s (%s). A watcher outside ttt writes it." % (path, e.strerror),
               file=sys.stderr)
@@ -124,7 +132,7 @@ def show(argv):
     for line in lines:
         try:
             r = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             r = None
         if not isinstance(r, dict):
             bad += 1
