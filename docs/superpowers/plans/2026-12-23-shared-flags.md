@@ -317,8 +317,9 @@ Group `model`:
 | mcpfile | the same with `tools.pass = OTHER_SECRET` and `tools.pass = TIINY_*` | only `OTHER_SECRET` |
 | mcpfile | `tools.deny = OTHER_*` and `tools.pass = OTHER_SECRET` | an empty map |
 | mcpfile | a server `env` map with `MODE` and `TTT_X` | `MODE` stays; `TTT_X` goes, with one stderr line that names it and not its value |
-| mcpfile | a ttt config file with all five `tools.` keys (`tools.pass` twice, one of them a glob) | no error; each value is read |
-| mcpfile | `tools.nope = 1` in the ttt config file; a second `tools.max_steps` line | a warning with the line number and no effect; the later line wins (the rules of the config reader) |
+| mcpfile | a ttt config file with all five `tools.` keys (`tools.pass` twice, one of them a glob) | no warning; each value is read |
+| mcpfile | `tools.nope = 1` in the ttt config file | a warning with the line number; the line has no effect (the rule of the config reader) |
+| mcpfile | `tools.max_steps = 3` then `tools.max_steps = 5` | 5, with a warning that names both lines |
 | mcp | `ttt ask -M echo.json "say hi"`, scripted call to `echo` | the final text on stdout; the device saw the tool list and the `tool` message |
 | mcp | the same on `prompt`, `code`, `review`, `judge`, `options`, `decide`, `dialog --via terminal` | each command's own output shape, built from the final text |
 | mcp | scripted call to `env` | with each credential name above and `OTHER_SECRET` set in the test's environment, the `tool` message has none of them and no key value. This also pins the client's default: a fastmcp that starts to pass the whole environment turns it red |

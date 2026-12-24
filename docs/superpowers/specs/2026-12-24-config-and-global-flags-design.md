@@ -106,8 +106,9 @@ The `tools.` keys replace the planned `ttt/tools` file. Plan C stage C2 changes:
 
 - The config file is trusted like a shell start file: a line with an environment name is exported, as today. Teague, 2026-12-24: open, but a short list of risky names (`PATH`, `LD_*`, `BASH_ENV`, `ENV`, `IFS`, `PYTHONPATH`, `PYTHONSTARTUP`) is not read and gives a warning.
 - A key is checked as a name before bash uses it. A line such as `x[$(cmd)]=1` ran `cmd` on main; pull request 37 fixed that (merged, `35596be`).
+- Only a name that is all upper-case is an environment name. `http_proxy=x` in the file stops being exported and gives a warning (plan ruling R10), because the setting keys are lower-case words and a wrong key must be reported.
 - `ttt config default NAME` writes `device = NAME` and removes an old `TTT_DEVICE` line.
-- The plan lists its rulings R1 to R9 against this text; the plan wins where they differ.
+- The plan lists its rulings R1 to R10 against this text; the plan wins where they differ.
 
 ## Left to the builder
 
