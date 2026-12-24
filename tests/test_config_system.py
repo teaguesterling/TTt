@@ -472,9 +472,9 @@ def review():
               waited and held == before and code == 0 and raw(path) == after, (waited, held, code, raw(path)))
     u = sf.Unit()
     USED.append(u)
-    folder = os.path.join(u.h.root, ".config/ttt")
+    folder = os.path.join(u.h.root, "elsewhere")       # TTT_CONFIG names a file in a folder that is not there
     for words in (("config", "unset", "volume"), ("config", "default", "--none")):
-        r = crun(u, *words)
+        r = crun(u, *words, TTT_CONFIG=os.path.join(folder, "config"))
         check("ttt %s with no config folder: exit 0, and no folder is made" % " ".join(words), r[0] == 0 and not os.path.exists(folder), (r, os.path.exists(folder)))
     if os.geteuid() != 0:
         u, path = chome(b"quiet = 0\n")
