@@ -356,6 +356,13 @@ def config_fixes():
     r = h.ttt("config", "default", "two", env=dict(env, TTT_DEVICE="sym"))
     check("a different TTT_DEVICE from the shell is still reported",
           r[0] == 0 and "TTT_DEVICE=sym in your shell still wins" in r[2], r)
+
+    # A devices.toml entry with a config that is not text uses no file: remove goes on.
+    h.write(".config/ttt/devices.toml", '[[device]]\nname = "odd"\nip = "192.0.2.9"\nconfig = 5\n')
+    r = h.ttt("config", "remove", "two2", env=env)
+    check("remove does not stop on a devices.toml entry whose config is a number",
+          r[0] == 0 and "Traceback" not in r[2]
+          and not os.path.exists(os.path.join(store, "two2.json")), r)
     a.stop()
     b.stop()
 
