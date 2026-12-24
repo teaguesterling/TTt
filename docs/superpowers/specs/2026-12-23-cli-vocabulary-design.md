@@ -142,7 +142,8 @@ loop is the one in `bin/tiiny-ask.py`, taken out into a module that both use.
   the MCP client (`HOME`, `PATH` and a few more; measured), the names on the
   person's pass list, and its own `env` map. No `TIINY_*`, `WOOLLAMA*`,
   `TTT_*` or `TL_*` name ever goes, and the person can add deny patterns.
-  The lists are in `ttt/tools` in the config directory (changed
+  The lists are the `tools.pass` and `tools.deny` settings of the ttt config file
+  (2026-12-24: one settings file, no `ttt/tools` file; first changed
   2026-12-23, review finding F2: the first list of names was incomplete). A test starts a server that prints
   its environment and checks that the key is not in it.
 

@@ -30,7 +30,10 @@ case "${1:-}" in
 esac
 # Global flags, accepted before or after the subcommand. Everything after a
 # `tiiny` subcommand belongs to the vendor CLI and is left untouched.
-_args=(); AGENT_ARG=""; AGENT_LIST=0
+_args=(); AGENT_ARG=""; AGENT_LIST=0; _late=(); _late_raw=()
+# The TTT_ names that the environment had at the start, before a flag or the config
+# file set one. `ttt config list` tells an environment value from a file value by it.
+export TTT_ENV_AT_START="${!TTT_@}"
 while [ $# -gt 0 ]; do
   case "$1" in
     # An agent is read before the command's role is set, so its flag is global.
@@ -45,6 +48,24 @@ while [ $# -gt 0 ]; do
         *) [ -n "${2:-}" ] || { echo "ttt: $1 needs a value" >&2; exit 2; }
            AGENT_ARG="$2"; shift 2;;
       esac;;
+    # -m, -T and --smart may stand before the command. One that does is moved
+    # behind the command word, so each command's own parser reads it as before.
+    # -m is written as --model here, so no parser needs to learn it. The words of
+    # status, top and models are the vendor CLI's and stay as typed.
+    -m|--model|--model=*|--model-list|-T|--template|--template=*|--smart)
+      case "${_args[0]:-}" in
+        status|top|models) _args+=("$1"); shift; continue;;
+      esac
+      case "$1" in
+        -m|--model|-T|--template)
+          [ $# -ge 2 ] || { echo "ttt: $1 needs a value" >&2; exit 2; }
+          _raw=("$1" "$2"); _w=("$1" "$2"); [ "$1" != -m ] || _w=(--model "$2"); shift 2;;
+        --model=*) _raw=("$1"); _w=(--model "${1#*=}"); shift;;
+        --template=*) _raw=("$1"); _w=(--template "${1#*=}"); shift;;
+        *) _raw=("$1"); _w=("$1"); shift;;
+      esac
+      if [ ${#_args[@]} -eq 0 ]; then _late+=("${_w[@]}"); _late_raw+=("${_raw[@]}")
+      else _args+=("${_w[@]}"); fi;;
     --config|-C|--device)
       [ -n "${2:-}" ] || { echo "ttt: $1 needs a value" >&2; exit 2; }
       if [ "$1" = --device ]; then export TTT_DEVICE="$2"; else export TTT_SELECT_CONFIG="$2"; fi
@@ -69,39 +90,137 @@ while [ $# -gt 0 ]; do
     --) [ ${#_args[@]} -eq 0 ] && shift; _args+=("$@"); break;;
     --config=*) export TTT_SELECT_CONFIG="${1#*=}"; _picked=-C; shift;;
     --device=*) export TTT_DEVICE="${1#*=}"; _picked=--device; shift;;
-    tiiny) if [ ${#_args[@]} -eq 0 ]; then _args=("$@"); break; fi; _args+=("$1"); shift;;
+    tiiny) if [ ${#_args[@]} -eq 0 ]; then
+        [ ${#_late[@]} -eq 0 ] || { echo "ttt tiiny: ${_late_raw[0]} is a flag of ttt; the words behind tiiny go to the vendor CLI" >&2; exit 2; }
+        _args=("$@"); break; fi; _args+=("$1"); shift;;
     *) _args+=("$1"); shift;;
   esac
 done
+if [ ${#_late[@]} -gt 0 ]; then
+  [ ${#_args[@]} -gt 0 ] || { echo "ttt: ${_late_raw[0]} needs a command behind it" >&2; exit 2; }
+  case "${_args[0]}" in
+    status|top|models) _args=("${_args[0]}" "${_late_raw[@]}" "${_args[@]:1}");;
+    *)
+      # These leave before ttt's flag parser and have no such flag: refuse here.
+      for _w in "${_late[@]}"; do
+        _m=""
+        case "${_args[0]}:$_w" in
+          config:--model*|changes:--model*|state:--model*) _m="--model (-m) is for a command that uses a model";;
+          config:-T|config:--template*|changes:-T|changes:--template*|state:-T|state:--template*|classify:-T|classify:--template*)
+            _m="--template (-T) is for a command that takes a text";;
+          config:--smart|changes:--smart|state:--smart|classify:--smart) _m="--smart is for a command that asks a chat model";;
+        esac
+        [ -z "$_m" ] || { echo "ttt ${_args[0]}: $_m" >&2; exit 2; }
+      done
+      _args=("${_args[0]}" "${_late[@]}" "${_args[@]:1}");;
+  esac
+fi
 set -- ${_args[@]+"${_args[@]}"}
 # How the unit was picked, for `ttt doctor`. A flag wins; a ttt that ttt started
 # keeps what its parent said.
 if [ -n "${_picked:-}" ]; then export TTT_PICKED_BY="$_picked"
 elif [ -z "${TTT_PICKED_BY:-}" ] && [ -n "${TTT_DEVICE:-}" ]; then export TTT_PICKED_BY=TTT_DEVICE
 fi
-# Optional config: ~/.config/ttt/config — plain KEY=VALUE lines (no shell exec),
-# defining per-operation defaults like TTT_OCR_ENGINE / TTT_OCR_MODEL. A value
-# already present in the environment WINS (so an exported env var or a --flag
-# overrides the file); the file only fills what's unset. Precedence overall:
-#   --flag  >  env var  >  config file  >  built-in default.
+# The config file: ttt/config in the config directory. A line is KEY = VALUE.
+# No part of a line is ever run. KEY is one of three forms, and it is checked
+# against them before bash uses it as a name:
+#   NAME           an upper-case environment name; it is exported as it stands
+#   key            a row of config-keys.tsv, such as volume or ocr.engine
+#   device.N.key   the same key, for runs on the device N only
+# The file is trusted like a shell start file, with one short list of names that
+# are not read from it (PATH, LD_*, …). The order of values:
+#   flag  >  environment  >  device key  >  general key  >  built-in default.
+# A key on two lines: the later line wins, with a warning.
 TTT_CONFIG="${TTT_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/ttt/config}"
+TTT_CONFIG_SOURCES=""
 if [ -f "$TTT_CONFIG" ]; then
-  _n=0
-  while IFS='=' read -r _k _v; do
-    _n=$((_n + 1))
-    _k="${_k%%[[:space:]]*}"; _k="${_k##[[:space:]]}"
+  declare -A _env=() _scope=() _first=() _gen=() _gline=() _dev=() _dline=()
+  while IFS=$'\t' read -r _k _e _s _rest; do
     case "$_k" in ''|'#'*) continue;; esac
-    # The key must be a plain name before bash expands anything with it: an index
-    # such as x[$(cmd)] would run cmd in the ${!_k} below.
-    if ! [[ "$_k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
-      echo "ttt: $TTT_CONFIG line $_n: the name before = is not a setting name; the line is not read" >&2
-      continue
+    _env[$_k]="$_e"; _scope[$_k]="$_s"
+    case "$_k" in *.*) _first[${_k%%.*}]=1;; esac
+  done < "$HERE/config-keys.tsv"
+  _cw() { echo "ttt: $TTT_CONFIG line $1: $2" >&2; }
+  # ASCII spaces only, whatever the locale says: tiiny-config.py has the same list.
+  _ws=$' \t\v\f\r'
+  _n=0
+  while IFS= read -r _line || [ -n "$_line" ]; do
+    _n=$((_n + 1)); _line="${_line%$'\r'}"
+    _line="${_line#"${_line%%[!$_ws]*}"}"
+    case "$_line" in ''|'#'*) continue;; esac
+    case "$_line" in *=*) ;; *) _cw "$_n" "the line has no =; it is not read"; continue;; esac
+    _k="${_line%%=*}"; _v="${_line#*=}"
+    _k="${_k%"${_k##*[!$_ws]}"}"
+    _v="${_v#"${_v%%[!$_ws]*}"}"; _v="${_v%"${_v##*[!$_ws]}"}"
+    _v="${_v#\"}"; _v="${_v%\"}"
+    _id=""; _dn=""
+    if [[ "$_k" =~ ^[A-Z_][A-Z0-9_]*$ ]]; then
+      case "$_k" in
+        PATH|BASH_ENV|ENV|IFS|PYTHONPATH|PYTHONSTARTUP|LD_*)
+          _cw "$_n" "$_k is not read from the config file"; continue;;
+      esac
+      _id="$_k"
+    elif ! [[ "$_k" =~ ^[A-Za-z_][A-Za-z0-9_.-]*$ ]]; then
+      _cw "$_n" "the name before = is not a setting name; the line is not read"; continue
+    elif [ -n "${_env[$_k]:-}" ]; then
+      _id="${_env[$_k]}"
+    elif [[ "$_k" =~ ^device\.(.+)\.([a-z_]+\.[a-z_]+)$ ]] && [ -n "${_env[${BASH_REMATCH[2]}]:-}" ]; then
+      _dn="${BASH_REMATCH[1]}"; _dk="${BASH_REMATCH[2]}"     # the longest key first
+    elif [[ "$_k" =~ ^device\.(.+)\.([a-z_]+)$ ]] && [ -n "${_env[${BASH_REMATCH[2]}]:-}" ]; then
+      _dn="${BASH_REMATCH[1]}"; _dk="${BASH_REMATCH[2]}"
+    else
+      _cw "$_n" "$_k is not a setting"; continue
     fi
-    [ -n "${!_k:-}" ] && continue                     # env already set -> it wins
-    _v="${_v#"${_v%%[![:space:]]*}"}"; _v="${_v%"${_v##*[![:space:]]}"}"  # trim
-    _v="${_v#\"}"; _v="${_v%\"}"                       # strip surrounding quotes
-    export "$_k=$_v"
+    if [ -n "$_dn" ]; then
+      [ "${_scope[$_dk]}" = any ] || { _cw "$_n" "$_dk is a general setting, not one for a device"; continue; }
+      _id="$_dn|${_env[$_dk]}"
+      [ -z "${_dline[$_id]:-}" ] || _cw "$_n" "$_k is also on line ${_dline[$_id]}; line $_n is used"
+      _dev[$_id]="$_v"; _dline[$_id]="$_n"
+    else
+      [ -z "${_gline[$_id]:-}" ] || _cw "$_n" "$_k is also on line ${_gline[$_id]}; line $_n is used"
+      _gen[$_id]="$_v"; _gline[$_id]="$_n"
+    fi
   done < "$TTT_CONFIG"
+  # The device of this run, in the order of tiinylib: -C NAME, then --device or
+  # TTT_DEVICE, then the file's own default. With -C FILE no device key applies.
+  _dn=""
+  if [ -n "${TTT_SELECT_CONFIG:-}" ]; then
+    case "$TTT_SELECT_CONFIG" in */*|*.json) ;; *) _dn="$TTT_SELECT_CONFIG";; esac
+  elif [ -n "${TTT_DEVICE:-}" ]; then _dn="$TTT_DEVICE"
+  else _dn="${_gen[TTT_DEVICE]:-}"
+  fi
+  case "$_dn" in *.*)
+    if [ -n "${_first[${_dn##*.}]:-}" ]; then
+      echo "ttt: $TTT_CONFIG: device keys cannot be used with the device name $_dn (its last part starts a setting)" >&2
+      _dn=""
+    fi;;
+  esac
+  for _id in "${!_gen[@]}"; do
+    _v="${_gen[$_id]}"; _from="general"; _n="${_gline[$_id]}"
+    if [ -n "$_dn" ] && [ -n "${_dline[$_dn|$_id]:-}" ]; then
+      _v="${_dev[$_dn|$_id]}"; _from="device $_dn"; _n="${_dline[$_dn|$_id]}"
+    fi
+    [ -n "${!_id:-}" ] && continue                    # the environment wins
+    export "$_id=$_v"; TTT_CONFIG_SOURCES+="$_id"$'\t'"$_n"$'\t'"$_from"$'\n'
+  done
+  if [ -n "$_dn" ]; then
+    for _k in "${!_dev[@]}"; do
+      [ "${_k%|*}" = "$_dn" ] || continue
+      _id="${_k##*|}"; [ -z "${_gline[$_id]:-}" ] || continue     # done above
+      [ -n "${!_id:-}" ] && continue
+      export "$_id=${_dev[$_k]}"; TTT_CONFIG_SOURCES+="$_id"$'\t'"${_dline[$_k]}"$'\t'"device $_dn"$'\n'
+    done
+  fi
+  unset _env _scope _first _gen _gline _dev _dline
+fi
+export TTT_CONFIG_SOURCES
+# Where the model setting came from, for the message when that model is not installed.
+if [ -n "${TTT_DEFAULT_MODEL:-}" ]; then
+  TTT_DEFAULT_MODEL_SOURCE="TTT_DEFAULT_MODEL in the environment"
+  while IFS=$'\t' read -r _e _n _from; do
+    [ "$_e" = TTT_DEFAULT_MODEL ] && TTT_DEFAULT_MODEL_SOURCE="$TTT_CONFIG line $_n"
+  done <<< "$TTT_CONFIG_SOURCES"
+  export TTT_DEFAULT_MODEL_SOURCE
 fi
 # -q hides notices: progress and confirmations of a command that still succeeds.
 # Errors, warnings and usage always print. -v adds the unit, the model and each
@@ -365,6 +484,10 @@ Options
       the device to use
   --device NAME
       the same, by name
+  -m, --model ID
+      the model to use
+  -T, --template NAME
+      wrap the text in a template
   --smart
       use a reasoning model
   -R, --restore
@@ -464,7 +587,20 @@ fi
 # These take their own flags, so they leave before ttt's flag parser.
 if [ "$cmd" = tiiny ]; then tlx "$HERE/tiinylib.py" tiiny "$@"; fi
 if [ "$cmd" = decide ]; then
-  case " $* " in *" --model-list "*) need_device; tlx "$HERE/tiinylib.py" model-list chat;; esac
+  case " $* " in *" --model-list "*)
+    # The same order as the run itself: --model, the agent's model:, --smart, the setting.
+    _m=""; _s=0; _p=""
+    for _w in "$@"; do
+      [ "$_p" != --model ] || _m="$_w"
+      case "$_w" in --model=*) _m="${_w#*=}";; --smart) _s=1;; esac
+      _p="$_w"
+    done
+    if [ -n "$_m" ]; then export TTT_CHAT_MODEL="$_m"
+    elif [ -z "${TTT_CHAT_MODEL:-}" ] && [ "$_s" = 0 ] && [ -n "${TTT_DEFAULT_MODEL:-}" ]; then
+      export TTT_CHAT_MODEL="$TTT_DEFAULT_MODEL"
+    fi
+    need_device; tlx "$HERE/tiinylib.py" model-list chat;;
+  esac
   # Before the person's own words, so a -T of theirs comes later and wins.
   [ -z "$AGENT_TEMPLATE" ] || set -- --template "$AGENT_TEMPLATE" "$@"
   exec "$PY" "$HERE/tiiny-decide.py" "$@"
@@ -656,7 +792,16 @@ fi
 
 # --model on a command that asks the chat model names that model
 # (tiinylib.require_chat_model). It wins over the agent's model:, set above.
-if [ "$CHAT_CMD" = 1 ] && [ -n "$MODEL_ARG" ]; then export TTT_CHAT_MODEL="$MODEL_ARG"; fi
+# The model setting (TTT_DEFAULT_MODEL) comes below --model, the agent's model:
+# and --smart, and above the loaded model and the command's role. Through
+# woollama it has no effect: the route names the model there.
+if [ "$CHAT_CMD" = 1 ]; then
+  if [ -n "$MODEL_ARG" ]; then export TTT_CHAT_MODEL="$MODEL_ARG"
+  elif [ -z "${TTT_CHAT_MODEL:-}" ] && [ "$SMART" != 1 ] && [ -n "${TTT_DEFAULT_MODEL:-}" ] \
+      && ! { [ "${TTT_VIA_WOOLLAMA:-0}" = 1 ] && case "$cmd" in code|review|judge) true;; *) false;; esac; }; then
+    export TTT_CHAT_MODEL="$TTT_DEFAULT_MODEL" TTT_MODEL_SOURCE="${TTT_DEFAULT_MODEL_SOURCE:-}"
+  fi
+fi
 
 # Checked before the device spends a minute on audio that could not be played.
 if [ -n "$VOLUME_ARG" ] && [ "$PLAY" = 0 ]; then

@@ -18,9 +18,9 @@ OUT = ("--out FILE", "Where to write the result.")
 PLAY = ("--play", "Play the audio when it is ready.")
 VOLUME = ("--volume N", "With --play: how loud, 0 to 100, like your desktop's volume slider "
                         "(default: TTT_VOLUME, else 100). The saved file is not changed.")
-MODEL = ("--model ID", "Use this model, not the default one. --model-list prints the "
+MODEL = ("-m, --model ID", "Use this model, not the default one. --model-list prints the "
                        "models for this command that are installed, and stops.")
-CHATMODEL = ("--model ID", "Ask this chat model, not the one that is loaded: an id, an alias or "
+CHATMODEL = ("-m, --model ID", "Ask this chat model, not the one that is loaded: an id, an alias or "
                            "a role (fast, smart, coder). If it is not loaded, ttt loads it. "
                            "--model-list prints the chat models that are installed, first "
                            "the one that this command would use, and stops.")
@@ -225,12 +225,16 @@ HELP = {
         ("--full", "A track three times as long, with --seconds of preview."),
         MODEL, PLAY, VOLUME, OUT, RESTORE]),
     "config": (["ttt config", "ttt config add NAME", "ttt config default [NAME]",
-                "ttt config remove NAME"],
+                "ttt config remove NAME", "ttt config list", "ttt config keys",
+                "ttt config get KEY", "ttt config set KEY VALUE", "ttt config unset KEY"],
                "The devices this computer knows, and which one ttt uses by default. Alone, "
                "it lists them. add names the device tiiny is logged in to now; do it once "
                "for each device, then pick one with -C NAME. default sets the one to use "
-               "without -C, or prints it. remove forgets a name. None of these contacts "
-               "a device.", [
+               "without -C, or prints it. remove forgets a name. list prints the settings "
+               "that are set, each with its source; keys prints every setting. get prints "
+               "one value (exit 1 if it has none). set and unset change the ttt config "
+               "file; with -C NAME or --device NAME they change the setting of that "
+               "device only. None of these contacts a device.", [
                    ("--from FILE", "With add: name the device in this vendor config file."),
                    ("--force", "With add: replace a name that exists."),
                    ("--none", "With default: go back to the device tiiny is logged in to.")]),
@@ -282,6 +286,7 @@ HELP = {
 
 COMMON = ("Any command takes -C NAME|FILE (or --device NAME) to pick the device, "
           "-q to hide progress lines, and -v to show each request. "
+          "-m, -T and --smart may stand before the command or behind it. "
           "Exit codes: 0 ok, 1 failed, 2 bad usage, 3 something is missing.")
 
 
@@ -406,6 +411,13 @@ def complete(words):
             cmd = w
             break
     prev = before[-1] if before else ""
+    if cmd == "config":
+        rest = [w for w in before[before.index("config") + 1:] if not w.startswith("-")]
+        if not rest:
+            return ["add", "default", "remove", "list", "keys", "get", "set", "unset"]
+        if rest[0] in ("get", "set", "unset") and len(rest) == 1:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config-keys.tsv")) as f:
+                return [ln.split("\t")[0] for ln in f if ln.strip() and not ln.startswith("#")]
     if prev == "--device":
         return lib().known_devices()
     if prev in ("-C", "--config"):

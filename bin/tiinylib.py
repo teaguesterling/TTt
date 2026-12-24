@@ -696,9 +696,12 @@ class Device:
         for a model it does not have, and then never reports it loaded."""
         if model not in self.installed():
             # TTT_MODEL_FLAG: the model came from --model, so the command has a list.
+            # TTT_MODEL_SOURCE: it came from the model setting; say where that is.
+            source = os.environ.get("TTT_MODEL_SOURCE")
             raise DeviceError("%s is not installed on %s; get it with:  %s%s"
                               % (model, self.label, self.download_hint(model),
-                                 "  (see --model-list)" if os.environ.get("TTT_MODEL_FLAG") else ""),
+                                 "  (see --model-list)" if os.environ.get("TTT_MODEL_FLAG")
+                                 else "  (it is the model setting: %s)" % source if source else ""),
                               "not-installed")
 
     def _verb(self, model, verb, timeout):

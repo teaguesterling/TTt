@@ -60,6 +60,7 @@ ttt prompt ["<text>"] [--template F]    ask the device; reads stdin, writes stdo
 ttt dialog ["<text>"]                   the same, in a zenity entry + answer window
 ttt duckeye "<request>" [--dry-run]     device writes a duckeye command, run as argv
 ttt load   <alias|ID>  /  ttt unload    aliases from ~/.config/ttt/models
+ttt config [list | set KEY VALUE]       settings in one file, also for one device
 ttt models                              what's loaded right now
 ttt top                                 NPU budget + what's resident
 ttt status                              device health, including the lock state

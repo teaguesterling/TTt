@@ -204,6 +204,11 @@ def main(argv=None):
             raise DecisionError("give --route or --model, not both")
         if a.model:
             os.environ["TTT_CHAT_MODEL"], os.environ["TTT_MODEL_FLAG"] = a.model, "1"
+        elif (os.environ.get("TTT_DEFAULT_MODEL") and not os.environ.get("TTT_CHAT_MODEL")
+              and not a.smart and os.environ.get("TTT_VIA_WOOLLAMA") != "1"):
+            # The model setting: below --model, the agent's model: and --smart.
+            os.environ["TTT_CHAT_MODEL"] = os.environ["TTT_DEFAULT_MODEL"]
+            os.environ["TTT_MODEL_SOURCE"] = os.environ.get("TTT_DEFAULT_MODEL_SOURCE", "")
         if not a.question.strip():
             raise DecisionError("the question is empty")
         check_options(a.option)  # before the device call, not after it
