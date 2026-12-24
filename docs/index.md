@@ -102,7 +102,7 @@ are the explicit spellings. Results go to stdout, progress to stderr — so the
 commands compose:
 
 ```bash
-ttt listen | ttt prompt --template card.md | duckeye -Q -    # speech → selector → code
+ttt listen | ttt prompt --template ./card.md | duckeye -Q -    # speech → selector → code
 (echo "summarise this:"; cat notes.md) | ttt prompt | ttt say --play
 ```
 

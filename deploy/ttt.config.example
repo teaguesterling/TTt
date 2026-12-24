@@ -1,4 +1,5 @@
 # ttt config — plain KEY=VALUE (NOT shell; no command substitution or exec).
+# KEY is a plain name (letters, digits, _); a line with another key is reported and not read.
 # Copy to ~/.config/ttt/config (or point $TTT_CONFIG at it).
 #
 # Precedence:  --flag  >  environment variable  >  this file  >  built-in default.
@@ -19,6 +20,10 @@
 # (the same as -v). For one run against a line here: TTT_QUIET=0 ttt …
 #TTT_QUIET=1
 #TTT_VERBOSE=1
+
+# TTT_CHANGES_DIR=FOLDER records who changes a model, and why (--why TEXT). See
+# "Who changed a model, and why" in the manual. The folder must exist.
+#TTT_CHANGES_DIR=
 
 # --- ocr: image -> text -------------------------------------------------------
 # engine: 'tiiny'  = a vision model ON THE DEVICE (default; more accurate, but it

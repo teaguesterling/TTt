@@ -77,8 +77,10 @@ def f1_help():
     r = h.ttt("do", "--help")
     check("`ttt do --help` says read-only", r[0] == 0 and "read-only" in r[1], r)
     r = h.ttt("help")
-    check("`ttt help` says read-only on the `do` line",
-          any(ln.split()[:1] == ["do"] and "read-only" in ln for ln in r[1].splitlines()), r)
+    # Plan C: `do` will move to a plugin, so the index no longer has a line for it.
+    # A `do` line that came back would have to say read-only again.
+    check("`ttt help` has no `do` line, or the line says read-only",
+          all("read-only" in ln for ln in r[1].splitlines() if ln.split()[:1] == ["do"]), r)
     for doc in ("README.md", "docs/index.md", "docs/utilities.md"):
         lines = [ln for ln in open(os.path.join(REPO, doc)) if ln.startswith("ttt do ")]
         check("%s says read-only" % doc, lines and all("read-only" in ln for ln in lines), lines)
