@@ -838,6 +838,34 @@ def inputs():
     check("a label is one line of 40 characters at most",
           r[0] == 0 and len(got) == 2 and got[0]["label"] == "a" * 40, r)
 
+    # The help and Tab name the input flags.
+    u = Unit()
+    for cmd in ("ask", "prompt", "code", "review", "options", "image", "say", "music"):
+        r = u.ttt(cmd, "--help")
+        missing = [f for f in ("--text TEXT", "--file FILE", "--batch FILE", "--batch-format", "--json", "--yaml")
+                   if f not in r[1]]
+        check("ttt %s --help names --text, --file, --batch, --batch-format, --json and --yaml" % cmd,
+              r[0] == 0 and not missing, (r[0], missing))
+    r = u.ttt("ask", "--help")
+    check("ttt ask --help says what parts the results", "a line ---" in " ".join(r[1].split()), r[1])
+    r = u.ttt("dialog", "--help")
+    check("ttt dialog --help names --batch and says the inputs are joined; no --yaml",
+          r[0] == 0 and "--batch FILE" in r[1] and "blank line" in r[1] and "--yaml" not in r[1], r[1])
+    for cmd in ("embed", "rerank"):
+        r = u.ttt(cmd, "--help")
+        check("ttt %s --help names --batch, and no --batch-format" % cmd,
+              r[0] == 0 and "--batch FILE" in r[1] and "--batch-format" not in r[1], r[1])
+    r = u.ttt("__complete", "ask", "--")
+    got = r[1].split()
+    check("Tab after ask -- offers --text, --file, --batch, --batch-format and --yaml",
+          all(f in got for f in ("--text", "--file", "--batch", "--batch-format", "--yaml")), got)
+    r = u.ttt("__complete", "ask", "--batch-format", "")
+    check("Tab after --batch-format offers lines, jsonl and yaml", r[1].split() == ["lines", "jsonl", "yaml"], r)
+    r = u.ttt("__complete", "say", "--batch", "")
+    check("Tab after --batch asks the shell for file names", r[1].split() == ["__files__"], r)
+    r = u.ttt("__complete", "judge", "--")
+    check("Tab after judge -- does not offer --batch", "--batch" not in r[1].split(), r)
+
     # Usage errors, before the device is asked.
     u = Unit()
     for words, why in ((("ask", "--batch-format", "yaml", "x"), "--batch-format with no --batch"),
