@@ -15,7 +15,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # `python3 -I` drops the script's directory
 import test_device as td  # noqa: E402
 import test_options as to  # noqa: E402
-from fakedevice import CHAT, EMB, MUSIC, RERANK, TTS, FakeDevice  # noqa: E402
+from fakedevice import CHAT, CHAT2, EMB, MUSIC, RERANK, TTS, FakeDevice  # noqa: E402
+from test_model_state import CODER, THINK  # noqa: E402  (it adds both to the fake device's types)
 from test_device import Home, check  # noqa: E402
 from test_phase2b import QIMG  # noqa: E402
 
@@ -235,7 +236,7 @@ class Unit:
         self.h = Home()
         self.cwd = os.path.join(self.h.root, "work")
         os.makedirs(self.cwd)
-        have = [CHAT, EMB, TTS, RERANK, MUSIC, QIMG]
+        have = [CHAT, CHAT2, THINK, CODER, EMB, TTS, RERANK, MUSIC, QIMG]
         self.dev = FakeDevice(running=[CHAT, EMB, TTS, RERANK], installed=have, reply=reply).start()
         self.env = dict(self.h.legacy(self.dev), PATH=self.h.bin + os.pathsep + "/usr/bin:/bin")
         for name, text in (templates or {"pantry": "Use {{input}} now"}).items():
@@ -243,6 +244,14 @@ class Unit:
 
     def ttt(self, *argv, stdin="", **env):
         return to.no_tty([td.TTT, *argv], dict(self.env, **env), stdin=stdin, cwd=self.cwd)
+
+    def agent(self, name, text):
+        return put(os.path.join(self.h.root, ".config/ttt/agents", name + ".md"), text)
+
+    def chat(self):
+        """The messages and the model of the last chat request."""
+        c = to.chats(self.dev)
+        return (c[-1]["body"]["messages"], c[-1]["body"].get("model")) if c else ([], None)
 
     def bodies(self, suffix):
         return [q.get("body") for q in self.dev.requests if q["path"].endswith(suffix)]
@@ -360,7 +369,134 @@ def template():
           r[0] == 0 and r2[0] == 0 and (n1, n2) == (0, 1), (r[0], r2[0], r2[2][-200:], n1, n2))
 
 
-GROUPS = {g.__name__: g for g in (find, template, agentfile)}
+PICK = '{"choice": "a", "scores": {"a": 8, "b": 3}, "reason": "cheaper"}'
+TERSE = "---\ndescription: Short answers.\n---\nAnswer in one word.\n"
+WOOLLAMA = ("code", ["code", "hi"]), ("review", ["review", "a.py"]), ("judge", ["judge", "rub.txt", "cand.txt"]), \
+           ("decide", ["decide", "which", "--option", "a", "--option", "b"])
+
+
+def files(u):
+    put(os.path.join(u.cwd, "a.py"), "x = 1\n")
+    put(os.path.join(u.cwd, "rub.txt"), "1. x\n")
+    put(os.path.join(u.cwd, "cand.txt"), "it is x\n")
+
+
+def agent():
+    print("== -A: an agent file gives the system prompt, a template and a model ==")
+    u = Unit()
+    u.agent("terse", TERSE)
+    r = u.ttt("ask", "-A", "terse", "hi")
+    msgs, _ = u.chat()
+    check("ask -A NAME: the body is the system message, and the user message follows",
+          r[0] == 0 and [m["role"] for m in msgs] == ["system", "user"]
+          and msgs[0]["content"].strip() == "Answer in one word." and msgs[1]["content"] == "hi", (r, msgs))
+    for cmd, words, reply in (("prompt", ["prompt", "hi"], "fine"), ("code", ["code", "hi"], "fine"),
+                              ("options", ["options", "hi"], to.ANSWER), ("review", ["review", "a.py"], "fine"),
+                              ("judge", ["judge", "rub.txt", "cand.txt"], "fine"),
+                              ("decide", ["decide", "which", "--option", "a", "--option", "b"], PICK)):
+        u = Unit(reply=reply)
+        u.agent("terse", TERSE)
+        files(u)
+        r0 = u.ttt(*words)
+        own = [m["content"] for m in u.chat()[0] if m["role"] == "system"]
+        r = u.ttt(*words, "--agent", "terse")
+        msgs, _ = u.chat()
+        system = [m["content"] for m in msgs if m["role"] == "system"]
+        check("%s --agent NAME: one system message, the agent's body first, then the command's own text" % cmd,
+              r0[0] == 0 and r[0] == 0 and len(system) == 1 and system[0].startswith("Answer in one word.")
+              and (not own or system[0].rstrip().endswith(own[0].rstrip())) and msgs[0]["role"] == "system",
+              (r0[0], r[0], r[2][-300:], system[:1], own[:1]))
+
+    u = Unit(pantry="Use {{input}} now", other="Other {{input}}")
+    u.agent("cook", "---\ntemplate: pantry\n---\nYou cook.\n")
+    r = u.ttt("ask", "-A", "cook", "rice")
+    check("an agent's template: is applied", r[0] == 0 and "Use rice now" in to.said(u.dev), (r, to.said(u.dev)))
+    r = u.ttt("ask", "-A", "cook", "-T", "other", "rice")
+    check("-T on the command line wins over the agent's template:",
+          r[0] == 0 and "Other rice" in to.said(u.dev) and "Use rice now" not in to.said(u.dev), (r, to.said(u.dev)))
+    u = Unit(reply=PICK)
+    u.agent("cook", "---\ntemplate: pantry\n---\nYou cook.\n")
+    r = u.ttt("decide", "which", "--option", "a", "--option", "b", "-A", "cook")
+    check("decide takes the agent's template too", r[0] == 0 and "Use which now" in to.said(u.dev), (r[0], r[2][-300:]))
+
+    u = Unit()
+    r = u.ttt("ask", "-A", "nope", "hi")
+    check("-A with a name that is not there: exit 2, both places are named, the device is asked nothing",
+          r[0] == 2 and ".config/ttt/agents/nope.md" in r[2] and "share/agents/nope.md" in r[2] and not u.asked(), (r, u.asked()))
+    for front in ("mcp: echo", "builtin: code"):
+        u = Unit()
+        put(os.path.join(u.h.root, ".config/ttt/mcp/echo.json"), "{}")
+        u.agent("tooled", "---\n%s\n---\nbody\n" % front)
+        r = u.ttt("ask", "-A", "tooled", "hi")
+        check("stage C1: an agent with `%s` is refused, because this ttt has no tools yet" % front,
+              r[0] == 2 and "tools" in r[2] and not u.asked(), (r, u.asked()))
+    u = Unit()
+    u.agent("terse", TERSE)
+    for words in (("say", "hi"), ("embed", "hi"), ("load", CHAT)):
+        r = u.ttt(*words, "-A", "terse")
+        check("ttt %s -A: exit 2, -A is for the chat commands" % words[0],
+              r[0] == 2 and "--agent (-A) is for the chat commands" in r[2] and not u.asked(), (r, u.asked()))
+    r = u.ttt("ask", "--agent-list")
+    check("--agent-list prints the names and descriptions, and asks the device nothing",
+          r[0] == 0 and "terse\tShort answers." in r[1] and not u.asked(), (r, u.asked()))
+    r = u.ttt("say", "--agent-list")
+    check("--agent-list on a command with no agents: exit 2", r[0] == 2 and "--agent" in r[2], r)
+
+    for cmd, words in WOOLLAMA:
+        for flag in (("-A", "terse"), ("--model", CHAT2), ("--model-list",)):
+            u = Unit(reply=PICK)
+            u.agent("terse", TERSE)
+            files(u)
+            r = u.ttt(*words, *flag, TTT_VIA_WOOLLAMA="1")
+            check("TTT_VIA_WOOLLAMA=1: ttt %s %s is exit 2, and the message names the variable" % (cmd, flag[0]),
+                  r[0] == 2 and "TTT_VIA_WOOLLAMA" in r[2] and flag[0] in r[2] and not u.dev.requests, (r, u.dev.requests))
+
+
+def model():
+    print("== the chat model: --model, then the agent's model:, then --smart, then the role ==")
+
+    def used(*words, front="", reply="fine", **env):
+        u = Unit(reply=reply)
+        files(u)
+        if front:
+            u.agent("a", "---\n%s\n---\nbody\n" % front)
+        r = u.ttt(*words, **env)
+        return r, u.chat()[1], u
+
+    r, got, _ = used("ask", "-A", "a", "hi", front="model: smart")
+    check("an agent's model: smart (a role): the request uses the model that the role means", r[0] == 0 and got == THINK, (r, got))
+    r, got, _ = used("ask", "-A", "a", "hi", front="model: " + CHAT2)
+    check("an agent's model: with a model id: that model", r[0] == 0 and got == CHAT2, (r, got))
+    r, got, u = used("ask", "-A", "a", "hi", "--model", CHAT2, front="model: " + THINK)
+    check("--model wins over the agent's model:, and the agent's body is still used",
+          r[0] == 0 and got == CHAT2 and "body" in to.said(u.dev) and to.said(u.dev).rstrip().endswith("hi"), (r, got))
+    r, got, _ = used("ask", "-A", "a", "hi", "--smart", front="model: coder")
+    check("the agent's model: wins over --smart", r[0] == 0 and got == CODER, (r, got))
+    r, got, _ = used("ask", "hi")
+    check("with no flag and no agent, the loaded chat model answers, as before", r[0] == 0 and got == CHAT, (r, got))
+    for cmd, words in WOOLLAMA:
+        r, got, _ = used(*words, "--model", CHAT2, reply=PICK if cmd == "decide" else "fine")
+        check("ttt %s --model X: the request names X" % cmd, r[0] == 0 and got == CHAT2, (r[0], r[2][-300:], got))
+    r, got, u = used("decide", "which", "--option", "a", "--option", "b", "--model", CHAT2, "--route", "y", reply=PICK)
+    check("decide with --model and --route: exit 2, the device is asked nothing",
+          r[0] == 2 and "--route" in r[2] and "--model" in r[2] and "unrecognized" not in r[2] and not u.asked(),
+          (r, u.asked()))
+    for cmd in ("ask", "prompt", "dialog", "options", "code", "review", "judge", "decide"):
+        r, got, u = used(cmd, "--model-list")
+        ids = r[1].split()
+        check("ttt %s --model-list: the chat models, the one this command uses first; no model is asked" % cmd,
+              r[0] == 0 and ids[:1] == [CHAT] and set(ids) == {CHAT, CHAT2, THINK, CODER} and not u.asked(), (r, u.asked()))
+    r, got, u = used("ask", "-A", "a", "--model-list", front="model: smart")
+    check("--model-list with an agent: the agent's model is first", r[0] == 0 and r[1].split()[:1] == [THINK], r)
+    r, got, u = used("ask", "--model", CHAT2, "--model-list")
+    check("--model-list with --model: that model is first", r[0] == 0 and r[1].split()[:1] == [CHAT2], r)
+    for cmd, words in (("prompt", ["prompt", "hi"]), ("code", ["code", "hi"])):
+        r, got, u = used(*words, "--model", "nope/nope")
+        check("ttt %s --model with a model that is not installed: the message names --model-list" % cmd,
+              r[0] != 0 and "--model-list" in r[2] and not u.asked(), (r, u.asked()))
+
+
+GROUPS = {g.__name__: g for g in (find, template, agentfile, agent, model)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
