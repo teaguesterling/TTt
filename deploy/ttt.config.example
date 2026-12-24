@@ -12,6 +12,15 @@
 # A key on two lines: the later line wins, with a warning (before, the first did).
 # A name that is not all upper-case and is no setting gives a warning and is not read.
 # '#' starts a comment line. Quotes around a value are removed.
+#
+# Plain keys, and the same key for one device (here a device named kitchen):
+#model = fast
+#volume = 40
+#device.kitchen.volume = 20
+#device.kitchen.ocr.engine = rapidocr
+#
+# The lines below use the older upper-case names. They work as before; each is
+# the same key as a plain one (TTT_RESTORE is restore, TTT_OCR_ENGINE is ocr.engine).
 
 # --- which models stay loaded -------------------------------------------------
 # A model that a command loads stays loaded. If the device unloaded other models

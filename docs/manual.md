@@ -1264,6 +1264,83 @@ rapidocr
 - On a command without that choice, a list flag is an error (exit 2).
 - `--model` also works on `ask`, `prompt`, `dialog` and `options`. There it names the chat model that answers. If that model is installed and not loaded, ttt loads it and says so; the device unloads other models when there is no room. `-R` does not load them again after one of these four commands: ttt prints the `ttt load` line for each model that went. These four commands have no `--model-list`: `ttt models` prints the ids.
 
+### Settings: the config file
+
+`ttt` reads one file of settings at each start: `config` in the ttt config directory (`$XDG_CONFIG_HOME/ttt`, or `.config/ttt` in your home). `TTT_CONFIG` names another file. A line is `KEY = VALUE`. No part of a line is ever run as a command.
+
+```text
+$ ttt config set volume 40
+volume = 40  (…/ttt/config)
+$ ttt config set model fast
+model = fast  (…/ttt/config)
+$ ttt -C kitchen config set volume 20
+device.kitchen.volume = 20  (…/ttt/config)
+$ ttt config list
+model         fast                     file (line 2)
+volume        40                       file (line 1)
+$ ttt -C kitchen config list
+model         fast                     file (line 2)
+volume        20                       device kitchen (line 3)
+$ ttt config get volume
+40
+```
+
+This transcript is from a test home with one named device and no real device behind it.
+
+- `ttt config keys` prints every setting. `ttt config list` prints the settings that are set, each with its source: `environment`, `file (line N)` or `device NAME (line N)`.
+- `ttt config get KEY` prints one value. With no value it prints nothing, and the exit code is 1.
+- `ttt config set KEY VALUE` and `ttt config unset KEY` change the file. Every other line keeps its bytes. With `-C NAME` or `--device NAME` on the command line, they change the setting of that device only.
+- You can also edit the file by hand. `#` starts a comment line. Quotes around a value are removed.
+
+**The order of values.** A flag wins over the environment. The environment wins over a key for the device in use (`device.NAME.KEY`). That key wins over the general key. The general key wins over the built-in default. The device in use is the one that `-C NAME`, `--device NAME`, `TTT_DEVICE` or the `device` setting names. With `-C FILE`, no device key applies.
+
+**The model setting.** `model` names the chat model for `ask`, `prompt`, `dialog`, `options`, `code`, `review`, `judge` and `decide`. `--model`, the `model:` line of an agent and `--smart` each win over it. It has no effect on other commands, and none with `TTT_VIA_WOOLLAMA=1`.
+
+| Key | Environment name | What it sets |
+|---|---|---|
+| `device` | `TTT_DEVICE` | The device to use when no -C or --device is given. Not for one device. |
+| `model` | `TTT_DEFAULT_MODEL` | The chat model for the chat commands: an id, an alias or a role. Default: the loaded model, else the command's role. |
+| `quiet` | `TTT_QUIET` | 1 hides progress lines, as -q does. Default 0. |
+| `verbose` | `TTT_VERBOSE` | 1 shows each request, as -v does. Default 0. |
+| `restore` | `TTT_RESTORE` | 1 puts back the models that the device unloaded, as -R does. Default 0. |
+| `volume` | `TTT_VOLUME` | The volume for --play, 0 to 100. Default 100. |
+| `voice` | `TTT_VOICE` | The voice for ttt say. Default: the model's own. |
+| `say.lang` | `TTT_SAY_LANG` | The language for ttt say. |
+| `opener` | `TTT_OPENER` | The program that opens a picture or a page. |
+| `timeout` | `TTT_TIMEOUT` | Seconds to wait for an answer. |
+| `load.timeout` | `TTT_LOAD_TIMEOUT` | Seconds to wait for a model to load. |
+| `ocr.engine` | `TTT_OCR_ENGINE` | tiiny (a vision model on the device) or rapidocr (this computer). Default tiiny. |
+| `ocr.model` | `TTT_OCR_MODEL` | The vision model for ttt ocr. |
+| `image.model` | `TTT_IMAGE_MODEL` | The model for ttt image. |
+| `embed.model` | `TTT_EMBED_MODEL` | The model for ttt embed. |
+| `tts.model` | `TTT_TTS_MODEL` | The model for ttt say. |
+| `asr.model` | `TTT_ASR_MODEL` | The model for ttt asr and ttt listen. |
+| `rerank.model` | `TTT_RERANK_MODEL` | The model for ttt rerank. |
+| `music.model` | `TTT_MUSIC_MODEL` | The model for ttt music. |
+| `changes.dir` | `TTT_CHANGES_DIR` | The folder for the log of model changes. Default: no log. |
+
+**Older lines.** A line with an environment name in upper case, such as `TTT_VOLUME=40`, is exported as it stands, as before. `TTT_VOLUME` and `volume` are one key.
+
+**What the file can do.** The file is trusted like a shell start file: a person who can write it can change what `ttt` and its child programs do. A line with an upper-case environment name is exported to them. `ttt` does not read these names from the file, and gives a warning: `PATH`, `BASH_ENV`, `ENV`, `IFS`, `PYTHONPATH`, `PYTHONSTARTUP` and each name that starts with `LD_`. That list is not complete. Keep the file writable only by you.
+
+Three kinds of line have no effect, and each gives a warning with the line number:
+
+- a name from the list above;
+- a name that is no setting and is not all in upper case, such as `volme = 40` or `http_proxy=x`;
+- a line with no `=`, or with a name that has other characters, such as `x[0]=1`.
+
+A key on two lines: the later line wins, with a warning that names both lines. Before this version, the first line won.
+
+A device name with a dot whose last part starts a setting, such as `kitchen.image`, cannot have device keys. `ttt` says so.
+
+### Flags before the command
+
+`-m` is the short form of `--model`. `-m`, `--model`, `--model-list`, `-T`, `--template` and `--smart` may stand before the command or behind it: `ttt -m fast prompt "hi"` is `ttt prompt -m fast "hi"`.
+
+- A flag before `config`, `state` or `changes` is an error (exit 2), and so are `-T` and `--smart` before `classify`. Before `tiiny` each is an error too: the words behind `tiiny` go to the vendor CLI.
+- Behind `status`, `top` and `models`, the words go to the vendor CLI as you typed them.
+- A flag that takes a value takes the next word, whatever it is. `ttt -m prompt prompt hi` asks for a model named `prompt`.
+
 ### Quiet and verbose
 
 `ttt` writes three kinds of line to stderr.
