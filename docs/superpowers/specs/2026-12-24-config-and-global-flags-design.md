@@ -102,11 +102,17 @@ The `tools.` keys replace the planned `ttt/tools` file. Plan C stage C2 changes:
 - None of these contacts a device, and none prints a key of a device.
 - Help and Tab know the new words; Tab offers the key names after `get`, `set`, `unset`.
 
+## Changes after the plan review (2026-12-24)
+
+- The config file is trusted like a shell start file: a line with any environment name is exported, as today. Whether to restrict the names is Teague's call.
+- A key is checked as a name before bash uses it. A line such as `x[$(cmd)]=1` ran `cmd` on main; pull request 37 fixes that.
+- `ttt config default NAME` writes `device = NAME` and removes an old `TTT_DEVICE` line.
+- The plan lists its rulings R1 to R9 against this text; the plan wins where they differ.
+
 ## Left to the builder
 
 - How the bash reader holds the lines (one pass into an associative array, then the device keys over the general ones).
 - The exact wording of messages.
-- Whether `ttt config default NAME` writes `device = NAME` or keeps the `TTT_DEVICE` line (both mean the same).
 
 ## My calls, for Teague to veto
 
