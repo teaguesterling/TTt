@@ -302,6 +302,7 @@ Text and code
   review FILE   review a file
   judge R C     grade C against R
   decide Q      pick one option
+  options Q     lay out the choices
   classify Q T  yes/no, choice or score
   rerank Q C..  order by relevance
   duckeye TEXT  write a duckeye command
@@ -392,7 +393,7 @@ unset TTT_CHAT_ROLE
 case "$cmd" in
   code|review) [ "${TTT_VIA_WOOLLAMA:-}" = 1 ] || export TTT_CHAT_ROLE=coder;;
   judge|decide) [ "${TTT_VIA_WOOLLAMA:-}" = 1 ] || export TTT_CHAT_ROLE=fast;;
-  ask|prompt|dialog|duckeye|rerank) export TTT_CHAT_ROLE=fast;;
+  ask|prompt|dialog|options|duckeye|rerank) export TTT_CHAT_ROLE=fast;;
 esac
 
 # These take their own flags, so they leave before ttt's flag parser.
@@ -408,8 +409,18 @@ fi
 # collect optional flags
 PATH_ARG="$PWD"; SMART=0; TRANSPARENT=0; OUT_ARG=""; PX_ARG=""; FILE_ARG=""; ALL=0; ENGINE_ARG=""; MODEL_ARG=""; STAMPS=0; ARGS=(); LIST_ARG=""
 ERRORS=0; N_ARG=""; POST_ARG=""; SESSION_ARG=""; VOICE_ARG=""; LANG_ARG=""; PLAY=0; VOLUME_ARG=""; SECS_ARG=""; DIALOG=0; TEXT_ARG=""; TEMPLATE_ARG=""; FULL=0; DRYRUN=0; ANSWER=0; ALLOWWHERE=0
+CHOICES=(); PICK_OTHER=0; PICK=0
 AS_ARG=""; VIA_ARG=""; OPEN=0; LIBRARIAN=0; TOPK_ARG=""; RAW=0; CHARS_ARG=""; CORPUS_ARG=""; CODE=0; PATH_SET=0; JSON=0; ALIASES=0
 while [ $# -gt 0 ]; do
+  # status, top and models hand their words to the vendor CLI. The flags that
+  # came with `ttt options` are not ours there: the word stays, and its value
+  # follows as the next word.
+  case "$cmd:$1" in
+    status:-T|top:-T|models:-T|status:--template*|top:--template*|models:--template*|\
+    status:--choices*|top:--choices*|models:--choices*|\
+    status:--other|top:--other|models:--other|status:--pick|top:--pick|models:--pick)
+      ARGS+=("$1"); shift; continue;;
+  esac
   case "$1" in
     --dialog) DIALOG=1; shift;;
     --json) JSON=1; shift;;
@@ -429,7 +440,7 @@ while [ $# -gt 0 ]; do
     --text) TEXT_ARG="$2"; shift 2;;
     --text=*) TEXT_ARG="${1#*=}"; shift;;
     --file=*) FILE_ARG="${1#*=}"; shift;;
-    --template) TEMPLATE_ARG="$2"; shift 2;;
+    --template|-T) TEMPLATE_ARG="$2"; shift 2;;
     --template=*) TEMPLATE_ARG="${1#*=}"; shift;;
     --voice) VOICE_ARG="$2"; shift 2;;
     --lang|--language) LANG_ARG="$2"; shift 2;;
@@ -463,6 +474,12 @@ while [ $# -gt 0 ]; do
     --as=*|--via=*) [ -n "${1#*=}" ] || { echo "ttt $cmd: ${1%%=*} needs a value" >&2; exit 2; }
       if [ "${1%%=*}" = --as ]; then AS_ARG="${1#*=}"; else VIA_ARG="${1#*=}"; fi; shift;;
     --open) OPEN=1; shift;;
+    --choices) [ -n "${2:-}" ] || { echo "ttt $cmd: --choices needs a value" >&2; exit 2; }
+      CHOICES+=("$2"); shift 2;;
+    --choices=*) [ -n "${1#*=}" ] || { echo "ttt $cmd: --choices needs a value" >&2; exit 2; }
+      CHOICES+=("${1#*=}"); shift;;
+    --other) PICK_OTHER=1; shift;;
+    --pick) PICK=1; shift;;
     --voice-list) LIST_ARG=voice; shift;;
     --model-list) LIST_ARG=model; shift;;
     --engine-list) LIST_ARG=engine; shift;;
@@ -474,7 +491,7 @@ done
 # The flags that say how a result is shown belong to the commands that show one.
 # On another command they were once taken silently, so say it.
 case "$cmd" in
-  dialog|prompt|image) ;;
+  dialog|prompt|image|options) ;;
   status|top|models)   # the vendor CLI's commands: the words are its own
     if [ -n "$AS_ARG" ]; then ARGS+=(--as "$AS_ARG"); AS_ARG=""; fi
     if [ -n "$VIA_ARG" ]; then ARGS+=(--via "$VIA_ARG"); VIA_ARG=""; fi
@@ -482,6 +499,66 @@ case "$cmd" in
   *) [ -z "$AS_ARG$VIA_ARG" ] || { echo "ttt $cmd: --as and --via are for ttt dialog and ttt image" >&2; exit 2; };;
 esac
 [ "$OPEN" = 0 ] || [ "$cmd" = image ] || { echo "ttt $cmd: --open is for ttt image" >&2; exit 2; }
+# A template that a command does not use was once dropped without a word.
+case "$cmd" in
+  prompt|dialog|options|status|top|models) ;;
+  *) [ -z "$TEMPLATE_ARG" ] \
+       || { echo "ttt $cmd: --template (-T) is for ttt prompt, ttt dialog and ttt options" >&2; exit 2; };;
+esac
+
+# Where a person picks one option: --via, or the first that works (zenity,
+# tkinter, the terminal). This runs before the device is asked anything.
+pick_place() {
+  local d="${DISPLAY:-}${WAYLAND_DISPLAY:-}"
+  case "$VIA_ARG" in
+    "") if [ -n "$d" ] && command -v zenity >/dev/null 2>&1; then PICK_VIA=zenity
+        elif [ -n "$d" ] && tk_opens; then PICK_VIA=tk
+        elif { : </dev/tty; } 2>/dev/null; then PICK_VIA=terminal
+        else echo "ttt $cmd: no display and no terminal to ask on" >&2; exit 2; fi;;
+    zenity) command -v zenity >/dev/null 2>&1 || missing "zenity for --via zenity" "install it, or use --via terminal"
+            [ -n "$d" ] || missing "a display for --via zenity" "there is none here; use --via terminal"
+            PICK_VIA=zenity;;
+    tk) "$PY" -c 'import tkinter' 2>/dev/null \
+          || missing "tkinter for --via tk" "install the python3-tk package, or use another --via"
+        [ -n "$d" ] || missing "a display for --via tk" "there is none here; use --via terminal"
+        tk_opens \
+          || missing "a tkinter that can open a window for --via tk" "this display refused it; use another --via"
+        PICK_VIA=tk;;
+    terminal) { : </dev/tty; } 2>/dev/null || missing "a terminal for --via terminal" "there is none here"
+              PICK_VIA=terminal;;
+    browser) echo "ttt $cmd: a browser page cannot return a choice; --via takes zenity, terminal or tk here" >&2; exit 2;;
+    *) echo "ttt $cmd: --via takes zenity, terminal or tk here, not '$VIA_ARG'" >&2; exit 2;;
+  esac
+}
+# pick_one TITLE: a JSON list of options on stdin -> the picked label on stdout
+# (--json: the option). Exit 1 when the person cancels.
+pick_one() {
+  local got
+  got="$("$PY" "$HERE/tiiny-show.py" pick --via "$PICK_VIA" --title="${1:0:200}" $([ "$PICK_OTHER" = 1 ] && echo --other))" || exit $?
+  JSON="$JSON" "$PY" -c '
+import json, os, sys
+o = json.loads(sys.argv[1]); o.pop("index", None)
+print(json.dumps(o, ensure_ascii=False) if os.environ["JSON"] == "1" else o["label"])' "$got"
+}
+
+# ttt dialog --choices A --choices B "Question": the pick with no model.
+if [ ${#CHOICES[@]} -gt 0 ]; then
+  [ "$cmd" = dialog ] || { echo "ttt $cmd: --choices is for ttt dialog" >&2; exit 2; }
+  [ ${#CHOICES[@]} -ge 2 ] || { echo "ttt dialog: --choices needs at least two" >&2; exit 2; }
+  [ -z "$AS_ARG" ] || { echo "ttt dialog: --as lays out an answer; --choices has none" >&2; exit 2; }
+  # A choice is one line of text. One that is empty is a slip on the command line.
+  LIST="$("$PY" -c '
+import json, sys
+labels = [" ".join(a.split()) for a in sys.argv[1:]]
+sys.exit(3) if not all(labels) else print(json.dumps([{"label": a, "detail": ""} for a in labels]))' "${CHOICES[@]}")" \
+    || { echo "ttt dialog: a --choices value is empty" >&2; exit 2; }
+  pick_place
+  printf '%s' "$LIST" | pick_one "${ARGS[0]:-${TEXT_ARG:-Pick one}}"
+  exit 0
+fi
+[ "$PICK_OTHER" = 0 ] || [ "$cmd" = options ] \
+  || { echo "ttt $cmd: --other goes with --choices (or with ttt options --pick)" >&2; exit 2; }
+[ "$PICK" = 0 ] || [ "$cmd" = options ] || { echo "ttt $cmd: --pick is for ttt options" >&2; exit 2; }
 
 # A list flag prints the choices for this command and runs nothing: no payload,
 # no model loaded. The voices and the engines need no device.
@@ -534,11 +611,18 @@ play() {
 # Resolve the device for the commands that talk to it. (ocr decides by engine.)
 case "$cmd" in
   code|review|judge) [ "${TTT_VIA_WOOLLAMA:-}" = 1 ] || need_device;;
-  ask|image|embed|asr|say|music|rerank|duckeye|prompt|dialog|unlock|logs|doctor|api)
+  ask|image|embed|asr|say|music|rerank|duckeye|prompt|dialog|options|unlock|logs|doctor|api)
     need_device;;
 esac
 
 if [ "$SMART" = 1 ] && [ -n "${TTT_CHAT_ROLE:-}" ]; then export TTT_CHAT_ROLE=smart; fi
+# --model on a command that asks the chat model names that model
+# (tiinylib.require_chat_model). Like the role, it is ttt's to set.
+unset TTT_CHAT_MODEL
+case "$cmd" in
+  ask|prompt|dialog|options) [ -z "$MODEL_ARG" ] || export TTT_CHAT_MODEL="$MODEL_ARG"
+    unset TTT_MODEL_FLAG;;      # these have no --model-list for a message to name
+esac
 if [ "$SMART" = 1 ] && [ -n "$KEY" ]; then
   case "$cmd" in
     ask|code|review)
@@ -1471,6 +1555,34 @@ PYEOF
       exec "$PY" "$HERE/tiiny-duckeye.py" "$DQ" "${DARGS[@]}"
     ;;
 
+  options)
+    # The model lays out the choices for a question. Everything that needs no
+    # model is checked first.
+    case "$N_ARG" in ""|[2-9]) ;;
+      *) echo "ttt options: -n takes a number from 2 to 9, not '$N_ARG'" >&2; exit 2;; esac
+    if [ -n "$TEMPLATE_ARG" ] && [ ! -f "$TEMPLATE_ARG" ]; then
+      echo "ttt options: no such template: $TEMPLATE_ARG" >&2; exit 1
+    fi
+    QTEXT="$(payload_text 'ttt options "<question>" | -   [-n N] [-T FILE] [--json] [--pick [--other]]')"
+    OARGS=()
+    if [ -n "$N_ARG" ]; then OARGS+=(-n "$N_ARG"); fi
+    if [ -n "$TEMPLATE_ARG" ]; then OARGS+=(--template "$TEMPLATE_ARG"); fi
+    [ -z "$AS_ARG" ] || { echo "ttt options: --as is for ttt dialog" >&2; exit 2; }
+    if [ "$PICK" = 0 ]; then
+      [ "$PICK_OTHER" = 0 ] && [ -z "$VIA_ARG" ] \
+        || { echo "ttt options: --other and --via go with --pick" >&2; exit 2; }
+      if [ "$JSON" = 1 ]; then OARGS+=(--json); fi
+      require_model "$cmd" >/dev/null || exit 1
+      # The question goes in on stdin: it may be long, and it may start with -.
+      printf '%s' "$QTEXT" | tl "$HERE/tiiny-options.py" --stdin ${OARGS[@]+"${OARGS[@]}"}
+      exit $?
+    fi
+    # --pick: a person chooses. Where to ask is settled before the model works.
+    pick_place
+    require_model "$cmd" >/dev/null || exit 1
+    LIST="$(printf '%s' "$QTEXT" | tl "$HERE/tiiny-options.py" --stdin ${OARGS[@]+"${OARGS[@]}"} --json)" || exit $?
+    printf '%s' "$LIST" | pick_one "$QTEXT"
+    ;;
   prompt|dialog)
     # Plumbing first: text in, text out, chatter on stderr, so this composes.
     #

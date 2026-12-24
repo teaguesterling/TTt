@@ -560,6 +560,9 @@ class Device:
         `image`, `music` and others can take the chat model out for a while and load
         it again, all under the lock. So no model is only final once we had our turn.
         """
+        want = os.environ.get("TTT_CHAT_MODEL")     # --model on a chat command
+        if want:
+            return self._named_chat_model(want)
         models = self.chat_models()
         if not models and self.queue:
             with self.lock():
@@ -583,8 +586,43 @@ class Device:
             self._start_and_wait(model, lambda: model in self.chat_models())
         return model
 
+    def _named_chat_model(self, name):
+        """The chat model that --model names: an id, an alias or a role. If it is
+        not loaded, load it; the device unloads what it must, and ttt says so."""
+        model = self.resolve_model(name)
+        if model in self.chat_models():
+            _HOW.setdefault(model, "--model")
+            return model
+        self.require_installed(model)
+        if is_service_model(model):
+            raise DeviceError("%s is not a chat model; see the ids with:  ttt models" % model, "no-model")
+        with self.lock():
+            if model not in self.chat_models():  # another process may have loaded it
+                # -R puts nothing back for a chat command: say how. The two lists are
+                # only for that word, so a device that cannot give one stops nothing.
+                before = self._running_or_none() if restore_wanted() else None
+                self._no_room_notice(model)
+                note(printable("loading %s (--model) on the device…" % model))
+                self._start_and_wait(model, lambda: model in self.chat_models())
+                if restore_wanted():
+                    now = self._running_or_none() if before is not None else None
+                    if now is None:
+                        note("ttt: -R cannot tell which models the device unloaded for --model; "
+                             "see what runs with:  ttt state")
+                    for gone in (m for m in before or [] if now is not None and m not in now):
+                        note(printable("ttt: -R does not load a model again after --model here; "
+                                       "to do it:  ttt load %s" % gone))
+        _HOW.setdefault(model, "--model")
+        return model
+
     def running(self):
         return self.api("/models/running", timeout=10).get("running") or []
+
+    def _running_or_none(self):
+        try:
+            return self.running()
+        except DeviceError:
+            return None
 
     def installed(self):
         """Ids of every model downloaded to the device."""
