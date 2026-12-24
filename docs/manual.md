@@ -1364,6 +1364,44 @@ stopped  tiinymusic  :18880
 
 *exit 0 · 2.5 s*
 
+### Who changed a model, and why
+
+Several people, scripts and services can share one device, and each can load or delete a model. `ttt` can keep a note of who asked. This is off until you set `TTT_CHANGES_DIR` to a folder that exists (in the environment, or in the ttt config file).
+
+With it set, `ttt` writes one line to `claims/<host>.jsonl` in that folder before it loads or unloads a model. It does the same for `load`, `unload`, `download`, `update` and `rm` when you run them through `ttt tiiny`. `ttt tiiny import`, `ttt api`, `tiiny-import-model.sh` and `tiiny-embedder-watchdog.sh` write nothing. If the line cannot be written, for example because the folder is missing, `ttt` warns and does the command anyway. One exception: on a network share that hangs, the command waits for the share.
+
+Use one account on each computer. The first one to write owns the file, so a second account gets the warning.
+
+Give the reason with `--why`, before the word `tiiny`:
+
+````text
+ttt --why "making room for the image model" unload Qwen/Qwen3-8B
+ttt --why "not used since the summer" tiiny rm Qwen/Qwen3-8B
+````
+
+| Key | What it holds |
+|---|---|
+| `v`, `id`, `t` | format version, a unique ID, seconds since 1970 |
+| `unit`, `addr` | the device's name, if you picked one, and its address |
+| `action`, `model` | `load`, `unload`, `download`, `update` or `delete`; the model ID, or `*` for `unload --all` |
+| `who` | `TTT_CALLER` if set; else `claude@` and the start of the session ID in a Claude Code session; else your user name |
+| `why` | the text of `--why`, at most 200 characters |
+| `session`, `job`, `host`, `tool` | the Claude Code session ID, the Slurm job ID, the computer, and `ttt` |
+
+A line says that someone asked for a change, not that the change happened. Do not put a secret in the reason: your group can read the file.
+
+`ttt changes` shows what happened. It reads `changes.jsonl` in the same folder. `ttt` does not write that file: a watcher that you run does, by comparing the device's model list over time with the claims. `ttt` does not include such a watcher. Each line of the file is one JSON object with `unit`, `model`, `event`, `at`, `who`, `why` and `match`. (Made-up records:)
+
+````text
+$ ttt changes
+time              unit     event    model               who              why
+2026-01-02 03:04  mytiiny  loaded   Qwen/Qwen3-8B       claude@01234567  a test
+2026-01-02 03:06  mytiiny  loaded   openai/gpt-oss-20b  my-script?
+2026-01-02 03:07  mytiiny  deleted  Qwen/Qwen3-8B       unexplained
+````
+
+A `?` after a name means that the time fits, but nobody claimed the change (`match` is `consistent` or `weak`). `made-room` in the record means that the model was dropped to load another one; the name is that of whoever loaded it. `unexplained` means that nothing fits (`none`). `log not available` means that the watcher could not read one of its sources (`no-log`). `-n 5` shows the last 5, `-C mytiiny` shows one device, and `--json` prints the records as they are. If `TTT_DEVICE` is set, only that device is shown.
+
 ## When something breaks
 
 Start with `ttt doctor`, then `ttt logs --errors`.

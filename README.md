@@ -47,6 +47,7 @@ ttt decide "<q>" --option A --option B  pick one option, with scores
 ttt classify "<q>" "<text>"             yes/no, choice or score (d3 models)
 ttt fits   <model>                      would it load without unloading another?
 ttt disk | usage | apps                 space, tokens this week, device apps
+ttt changes                             who changed a model, and why (off by default)
 ttt image  "<prompt>" [--out F]         image generation
 ttt embed  "<text>" | --file F          local embeddings
 ttt ocr    <image>                      image → text
