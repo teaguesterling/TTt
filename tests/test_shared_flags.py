@@ -439,6 +439,14 @@ def agent():
     r = u.ttt("ask", "--agent-list")
     check("--agent-list prints the names and descriptions, and asks the device nothing",
           r[0] == 0 and "terse\tShort answers." in r[1] and not u.asked(), (r, u.asked()))
+    for words in (("ask", "-A", ""), ("review", "--agent", "")):
+        r = u.ttt("__complete", *words)
+        check("Tab after %s %s offers the agent names" % words[:2], r[0] == 0 and "terse" in r[1].split(), r)
+    r = u.ttt("__complete", "code", "--")
+    check("Tab offers --agent, --agent-list, --model and --model-list on a chat command",
+          {"--agent", "--agent-list", "--model", "--model-list", "--template"} <= set(r[1].split()), r)
+    r = u.ttt("code", "--help")
+    check("code --help has --model, -A and -T", r[0] == 0 and all(w in r[1] for w in ("--model ID", "-A, --agent", "-T, --template")), r[1][:200])
     r = u.ttt("say", "--agent-list")
     check("--agent-list on a command with no agents: exit 2", r[0] == 2 and "--agent" in r[2], r)
 
