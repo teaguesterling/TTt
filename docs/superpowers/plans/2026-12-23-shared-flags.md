@@ -69,6 +69,8 @@ An agent file can name an MCP file by any path, also one above its own folder (`
 
 Teague's decision, 2026-12-23: no piecemeal fence in plan C. A security model for tools as a whole comes later, and this risk is known and accepted until then. So ruling 1 stays as written, ttt does not announce a server before it starts, and no task tests a refusal of `../`. The manual says, in the `-A` and `-M` sections of stage C2, that an agent file or an MCP file can start programs and must come from a place that you trust.
 
+For the same security model, one candidate option (Teague, 2026-12-23): a config setting that lets `-T card.md` find a file in the current folder by its bare name again. A template is text and starts nothing, so the option would cover `-T` only. Plan C does not build it.
+
 ---
 
 ## File structure
