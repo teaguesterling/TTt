@@ -255,6 +255,20 @@ def settings():
         r = get(key, body)
         check("%s is read from the config file, with no warning" % key,
               r[0] == 0 and r[1] == want + "\n" and r[2] == "", r)
+    sf.put(conf, "")
+    for key in ("tools.max_steps", "tools.chars", "tools.timeout"):
+        r = u.ttt("config", "set", key, "0")
+        check("config set %s 0: exit 2, and nothing is written" % key,
+              r[0] == 2 and "above 0" in r[2] and open(conf).read() == "", (r, open(conf).read()))
+    r = u.ttt("config", "set", "tools.max_steps", "3")
+    check("config set tools.max_steps 3 is written", r[0] == 0 and "tools.max_steps = 3" in open(conf).read(), r)
+    r = u.ttt("config", "set", "volume", "0")
+    check("config set volume 0 is still taken: 0 is a volume", r[0] == 0, r)
+    sf.put(conf, "")
+    for key in ("tools.pass", "tools.deny"):
+        r = u.ttt("config", "set", key, "A,B")
+        check("config set %s A,B: exit 2 with the way to write a list, and nothing is written" % key,
+              r[0] == 2 and "comma" in r[2] and open(conf).read() == "", (r, open(conf).read()))
     r = get("tools.max_steps", "tools.nope = 1\ntools.max_steps = 4\n")
     check("tools.nope is a warning with the line number, and has no effect",
           r[0] == 0 and r[1] == "4\n" and "line 1" in r[2] and "tools.nope is not a setting" in r[2], r)
@@ -554,6 +568,15 @@ def mcp():
                 and msgs[:1] and msgs[0].startswith("tool error:") and u.left() == []), (r, msgs, u.left())
     case("a call to die(): the run ends with a message and no traceback; no server process is left", dead)
 
+    def not_a_server():
+        u = unit(["never asked"])
+        u.mcp("echo", body=json.dumps({"mcpServers": {"echo": {"command": "/bin/echo", "args": ["junk"]}}}))
+        r = u.ttt("ask", "-M", "./echo.json", "x")
+        lines = [ln for ln in r[2].splitlines() if ln.strip()]
+        return (r[0] == 1 and "Traceback" not in r[2] and len(lines) == 1 and lines[0].startswith("ttt ask:")
+                and not to.chats(u.dev)), (r, lines[:3])
+    case("a program that is not an MCP server: exit 1, one line of ttt on stderr, no traceback", not_a_server)
+
     def slow_start():
         u = unit(["never asked"])
         u.mcp("echo", env={"ECHO_START_WAIT": "600"})
@@ -694,7 +717,7 @@ def shipped():
     # A Python stand-in: the probe (-c) passes; a helper start is recorded, not run.
     with open(stub, "w") as f:
         f.write('#!/bin/sh\n[ "$1" = -c ] && exit 0\n'
-                '{ printf "%%s\\n" "$@"; echo "system=$TTT_SYSTEM_FILE"; } > %s\n' % log)
+                '{ printf "%%s\\n" "$@"; echo "builtin=$TTT_BUILTIN_FILE"; echo "system=$TTT_SYSTEM_FILE"; } > %s\n' % log)
     os.chmod(stub, 0o755)
 
     def started(*words, **env):
@@ -732,8 +755,20 @@ def shipped():
     check("a config agents/code.md with no builtin: is a plain agent, the person's first",
           r[0] == 0 and got is None and msgs[:1] and msgs[0]["content"].strip() == "My own code agent.", (r, got, msgs[:1]))
 
+    # -A NAME with --code or --librarian: the person's agent and the built-in prompt.
+    u.agent("terse", "---\ndescription: short answers\n---\nMARKER answer in one line.\n")
+    for flag, helper, shipped_file in (("--code", "tiiny-ask.py", "code.md"), ("--librarian", "tiiny-librarian.py", "librarian.md")):
+        r, got = started("ask", "-A", "terse", flag, "q")
+        check("ask -A NAME %s: the helper gets the person's agent as the system file and the shipped %s as the built-in file"
+              % (flag, shipped_file),
+              r[0] == 0 and got is not None and got[0] == helper and got[-1].endswith("agents/terse.md")
+              and got[-2].startswith("builtin=") and got[-2].endswith("share/agents/" + shipped_file), (r, got))
+    r, got = started("ask", "--code", "q", TTT_BUILTIN_FILE="/tmp/from-the-shell.md")
+    check("TTT_BUILTIN_FILE from the person's shell is dropped",
+          r[0] == 0 and got is not None and got[-2] == "builtin=", (r, got))
+
     if not shutil.which("squackit"):
-        skipped += 2
+        skipped += 3
         print("  skip  the system message of ask --code; a ttt with no share/ folder (no squackit)")
         return
     import test_ask_code_sandbox as sb
@@ -754,6 +789,16 @@ def shipped():
     check("the system message of ask --code is the text from before the shipped agent",
           r[0] == 0 and first[:1] and first[0]["content"] == CODE_SYSTEM.replace("{path}", proj)
           and [m["role"] for m in first[:2]] == ["system", "user"], (r, first[:1]))
+    h, proj = sb.project()
+    sf.put(os.path.join(h.root, ".config/ttt/agents/terse.md"), "---\ndescription: short\n---\nMARKER answer in one line.\n")
+    real = h.ttt
+    h.ttt = lambda *words, **kw: real(words[0], "-A", "terse", *words[1:], **kw)
+    r, _, sent = sb.run(h, proj, [])
+    first = json.loads(sent)[0]["messages"] if r[0] == 0 else []
+    system = "\n".join(m["content"] for m in first if m["role"] == "system")
+    check("ask -A NAME --code: the model gets the agent's body, then the code prompt",
+          r[0] == 0 and "MARKER answer in one line." in system and CODE_SYSTEM.replace("{path}", proj) in system
+          and system.index("MARKER") < system.index(CODE_SYSTEM[:40]), (r, system[:300]))
 
 
 GROUPS = {g.__name__: g for g in (fake, loop, settings, mcpfile, mcp, codesteps, words, shipped)}
