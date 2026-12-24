@@ -5,6 +5,7 @@ Layout for a narrow (phone) terminal: the command or flag on its own line, its
 description indented below. Never two columns. The one-screen index is usage()
 in `ttt`.
 """
+import os
 import re
 import shutil
 import sys
@@ -30,6 +31,16 @@ LOADS = " When no chat model is loaded, it loads one (%s)."
 FAST, CODER = LOADS % "fast", LOADS % "coder"
 VENDOR = "Runs the vendor CLI on the selected device and exits with its code."
 
+TEMPLATE = ("-T, --template NAME|FILE",
+            "Put the text where the template says {{input}}, or after it when it has no "
+            "{{input}}. NAME is templates/NAME.md in the ttt config directory "
+            "($XDG_CONFIG_HOME/ttt, or .config/ttt in your home). A value with a / is a file: ./card.md is card.md in this "
+            "folder. A file here is never found by its bare name.")
+# -T is plain text work on these: no model reads the template itself.
+TEMPLATE_EACH = ("-T, --template NAME|FILE",
+                 "Put each text where the template says {{input}} (embed: each item; "
+                 "rerank: each candidate, not the query). NAME and FILE: see ttt prompt --help.")
+
 # command: (usage lines, description, [(flag, description)])
 HELP = {
     "ask": (["ttt ask TEXT"],
@@ -50,7 +61,7 @@ HELP = {
                 CHATMODEL, SMART]),
     "prompt": (["ttt prompt [TEXT]"],
                "Text in, text out, for pipes. Reads stdin when there is no argument." + FAST, [
-                   ("--template FILE", "Put the text where FILE says {{input}}."),
+                   TEMPLATE,
                    ("--dialog", "Ask and answer as ttt dialog does, with its --as and --via."),
                    ("--as plain|rich", "With --dialog: see ttt dialog."),
                    ("--via zenity|terminal|browser|tk", "With --dialog: see ttt dialog."),
@@ -59,7 +70,7 @@ HELP = {
                "Like prompt, for a person: it asks when you give no text, and it shows the "
                "answer. Stdout still gets the answer as the model wrote it, so a dialog "
                "also works in a pipe." + FAST, [
-                   ("--template FILE", "Put the text where FILE says {{input}}."),
+                   TEMPLATE,
                    ("--as plain|rich", "plain (the default) shows the answer as written. rich "
                     "lays it out: headings, lists, tables, code. The layout comes from "
                     "duckeye, else from the Python rich module."),
@@ -78,9 +89,9 @@ HELP = {
                 "line on what it costs or gives. A pipe gets number, label and line with tabs "
                 "between them. " + STDIN + FAST, [
                     ("-n N", "Ask for exactly N choices, 2 to 9."),
-                    ("-T, --template FILE", "Text that the model reads with the question, such "
-                     "as what is in the pantry. The question goes where FILE says {{input}}, "
-                     "or after it."),
+                    ("-T, --template NAME|FILE", "Text that the model reads with the question, "
+                     "such as what is in the pantry. The question goes where the template says "
+                     "{{input}}, or after it. NAME and FILE: see ttt prompt --help."),
                     ("--pick", "Show the choices and ask for one. The output is the label you "
                      "pick, so `ttt options Q --pick | next` works. Cancel is exit 1."),
                     ("--other", "With --pick: also take an answer that you type."),
@@ -277,6 +288,22 @@ def render(cmd, width):
     return "\n".join(out)
 
 
+for _c in ("ask", "code", "review", "judge", "decide", "say", "music", "image"):
+    HELP[_c][2].insert(0, TEMPLATE)
+for _c in ("embed", "rerank"):
+    HELP[_c][2].insert(0, TEMPLATE_EACH)
+
+
+def template_names():
+    """The names that -T takes: templates/NAME.md in the ttt config directory."""
+    d = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                     "ttt", "templates")
+    try:
+        return sorted(f[:-3] for f in os.listdir(d) if f.endswith(".md") and not f.startswith("."))
+    except OSError:
+        return []
+
+
 # --- completion ----------------------------------------------------------------
 # The flags come from HELP, so help and completion cannot disagree.
 
@@ -355,6 +382,8 @@ def complete(words):
         return lib().known_devices() + [FILES]
     flags = flags_of(cmd) if cmd in HELP else {}
     if flags.get(prev):
+        if prev in ("-T", "--template"):
+            return template_names() + [FILES]
         if prev == "--voice":
             return list(lib().VOICES)
         if prev == "--model":

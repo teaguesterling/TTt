@@ -1613,7 +1613,7 @@ PYEOF
   prompt|dialog)
     # Plumbing first: text in, text out, chatter on stderr, so this composes.
     #
-    #   ttt listen | ttt prompt --template selector.md | duckeye -Q -
+    #   ttt listen | ttt prompt --template ./selector.md | duckeye -Q -
     #   cat notes.md | ttt prompt "summarise this" | ttt say --play
     #
     # `ttt dialog` (or `ttt prompt --dialog`) wraps the same machinery in a
@@ -1653,8 +1653,8 @@ PYEOF
       echo "ttt prompt: --as and --via are for ttt dialog (or ttt prompt --dialog)" >&2; exit 2
     fi
     # --template is its OWN flag, not --file: the template and the payload are
-    # independent, so `ttt prompt --template card.md --file question.txt` and
-    # `… | ttt prompt --template card.md` both work. (Before this was fixed,
+    # independent, so `ttt prompt --template ./card.md --file question.txt` and
+    # `… | ttt prompt --template ./card.md` both work. (Before this was fixed,
     # --template fell through to the positional args and became the question.)
     TEMPLATE="$TEMPLATE_FILE"   # only "is there one" is read below
     # The dialog only asks when there is genuinely nothing to work from;

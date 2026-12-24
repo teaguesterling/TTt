@@ -81,7 +81,7 @@ payload (text for text commands, a path for file ones), `-` is stdin, and
 is read anyway. Results go to stdout, progress to stderr:
 
 ```bash
-ttt listen | ttt prompt --template card.md | duckeye -Q -    # speech → selector → code
+ttt listen | ttt prompt --template ./card.md | duckeye -Q -    # speech → selector → code
 (echo "summarise this:"; cat notes.md) | ttt prompt | ttt say --play
 ```
 
