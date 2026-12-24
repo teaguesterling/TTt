@@ -596,6 +596,43 @@ def mcp():
         return r[0] == 0 and r[1] == "done\n" and u.left() == [], (r, u.left())
     case("a tool that starts a child process which stays: after the run, no child is left", grandchild)
 
+    def gone(u, seconds=8):
+        """Wait until no process of the pid file is left -> what is left."""
+        end = time.time() + seconds
+        while u.left() and time.time() < end:
+            time.sleep(0.2)
+        return u.left()
+
+    def stubborn():
+        u = unit([call("stubborn"), "done"])
+        r = u.ttt("ask", "-M", "./echo.json", "x")
+        return r[0] == 0 and r[1] == "done\n" and gone(u) == [], (r, u.left())
+    case("a tool that starts a child process which ignores SIGTERM: after the run, no child is left", stubborn)
+
+    def slow_start_child():
+        u = unit(["never asked"])
+        u.mcp("echo", env={"ECHO_START_WAIT": "600", "ECHO_START_CHILD": "1"})
+        r = u.ttt("ask", "-M", "./echo.json", "x", TTT_TOOL_TIMEOUT="2")
+        return r[0] == 1 and "did not start" in r[2] and gone(u) == [], (r, u.left())
+    case("a server that does not come up and has a child which ignores SIGTERM: nothing is left", slow_start_child)
+
+    def ctrl_c():
+        u = unit([call("stubborn"), call("wait", seconds=60), "never"])
+        p = subprocess.Popen([td.TTT, "ask", "-M", "./echo.json", "x"], env=u.env, cwd=u.cwd,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             start_new_session=True)
+        end = time.time() + 40      # the server, the stubborn child, the child of wait
+        while time.time() < end and not (os.path.exists(u.pids) and len(open(u.pids).read().split()) >= 3):
+            time.sleep(0.2)
+        started = open(u.pids).read().split() if os.path.exists(u.pids) else []
+        os.killpg(p.pid, 2)         # ctrl-c goes to the whole group
+        try:
+            p.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            p.kill()
+        return len(started) >= 3 and gone(u) == [], (started, u.left(), p.returncode)
+    case("ctrl-c in the middle of a tool call, with a child which ignores SIGINT and SIGTERM: nothing is left", ctrl_c)
+
     def limit():
         u = unit([call("echo", text="again")])
         r = u.ttt("ask", "-M", "./echo.json", "x", TTT_MAX_STEPS="2")
@@ -610,7 +647,7 @@ def mcp():
         r = u.ttt("ask", "-A", "helper", "-M", "./echo.json", "x")
         names = u.offered()
         return (r[0] == 0 and any(n.startswith("echo") for n in names) and any(n.startswith("held") for n in names)
-                and len(names) == 12), (r, names)
+                and len(names) == 14), (r, names)
     case("an agent with mcp: and a -M file: the tools of both servers are in the request", both)
 
     def steps_of(u):

@@ -4,8 +4,9 @@
     python3 tests/mcp_echo.py [PID_FILE]
 
 With PID_FILE, the server writes its pid there, and the pid of each child that
-`wait` or `child` starts, one on a line. ECHO_START_WAIT=N: wait N seconds before
-the server answers anything.
+`wait`, `child` or `stubborn` starts, one on a line. ECHO_START_WAIT=N: wait N
+seconds before the server answers anything. ECHO_START_CHILD=1: first start a
+child process that ignores SIGTERM and SIGINT.
 """
 import os
 import subprocess
@@ -61,6 +62,19 @@ def child() -> str:
     return "started"
 
 
+STUBBORN = [sys.executable, "-c", "import signal, time\n"
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            "signal.signal(signal.SIGINT, signal.SIG_IGN)\ntime.sleep(600)"]
+
+
+@mcp.tool
+def stubborn() -> str:
+    """Start a child process that ignores SIGTERM and SIGINT, and answer at once."""
+    kid = subprocess.Popen(STUBBORN)
+    record(kid.pid)
+    return "started"
+
+
 @mcp.tool
 def die() -> str:
     """The server exits in the middle of the call."""
@@ -69,5 +83,7 @@ def die() -> str:
 
 if __name__ == "__main__":
     record(os.getpid())
+    if os.environ.get("ECHO_START_CHILD"):
+        record(subprocess.Popen(STUBBORN).pid)
     time.sleep(float(os.environ.get("ECHO_START_WAIT") or 0))  # a server that does not come up
     mcp.run(show_banner=False)
