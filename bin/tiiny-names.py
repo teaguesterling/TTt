@@ -64,6 +64,7 @@ def find(kind, value, base=None):
 
 
 KEYS = ("name", "description", "model", "mcp", "template", "max_steps", "builtin")
+LIMIT = 4 * 1024 * 1024                        # bytes of an agent file; a prompt is far smaller
 BAD = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")   # a value is one printable line
 
 
@@ -72,17 +73,25 @@ class BadAgent(Exception):
 
 
 def _scalar(text):
-    """One frontmatter value: a comment after a space goes, and so do quotes."""
-    text = re.sub(r"(^|\s)#.*$", "", text).strip()
-    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'":
-        text = text[1:-1]
-    return text
+    """One frontmatter value: a comment after a space goes, and so do quotes.
+    A # inside the quotes is part of the value."""
+    text = text.strip()
+    m = re.match(r"""(["'])(.*?)\1\s*(#.*)?$""", text)
+    if m:
+        return m.group(2)
+    return re.sub(r"(^|\s)#.*$", "", text).strip()
 
 
 def split_agent(path):
-    """(frontmatter lines, body) of an agent file. No frontmatter: all of it is the body."""
-    with open(path, encoding="utf-8", errors="replace", newline="") as f:
-        text = f.read()
+    """(frontmatter lines, body) of an agent file. No frontmatter: all of it is the body.
+    The file is UTF-8 (a byte order mark is skipped) and at most LIMIT bytes."""
+    if os.path.getsize(path) > LIMIT:
+        raise BadAgent("the file is larger than 4 MiB, the limit for an agent")
+    try:
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            text = f.read(LIMIT + 1)
+    except UnicodeDecodeError:
+        raise BadAgent("the file is not UTF-8 text") from None
     lines = text.split("\n")
     if lines[0].rstrip("\r") != "---":
         return [], text
@@ -111,6 +120,8 @@ def read_agent(path):
         if not m:
             raise BadAgent("not a `key: value` line: %r" % line[:60])
         key, value = m.group(1), _scalar(m.group(2))
+        if key in out:
+            raise BadAgent("%s: is given twice" % key)
         if value.startswith("[") and value.endswith("]"):
             out[key] = [_scalar(v) for v in value[1:-1].split(",") if v.strip()]
         elif value == "":

@@ -179,7 +179,7 @@ Run a test file with `python3 tests/<file>.py [group …]`. Before a stage's pul
 - Produces: `tiiny-names.py agent-body PATH` prints the body (the system prompt).
 - Produces: `tiiny-names.py agent-list` prints `NAME<TAB>DESCRIPTION`, the person's agents first, then the shipped ones that the person did not replace.
 - Produces (bash, after the early phase): `AGENT_FILE`, `AGENT_MODEL`, `AGENT_TEMPLATE`, `AGENT_STEPS`, `AGENT_BUILTIN`, `AGENT_MCP=()`; and the environment variable `TTT_SYSTEM_FILE` (the agent file path) that the Python helpers read with `tiiny-names.agent_body`.
-- Frontmatter rules: the file starts with a `---` line; keys are `name`, `description`, `model`, `mcp`, `template`, `max_steps`, `builtin`. A value is a scalar, or a list as `[a, b]` or as `- item` lines. `#` starts a comment after a space. Quotes around a scalar are removed. No frontmatter: the whole file is the body.
+- Frontmatter rules: the file starts with a `---` line; keys are `name`, `description`, `model`, `mcp`, `template`, `max_steps`, `builtin`. A value is a scalar, or a list as `[a, b]` or as `- item` lines. `#` starts a comment after a space. Quotes around a scalar are removed. No frontmatter: the whole file is the body. Added after the review of PR 36 (F1, F2): the file is UTF-8, and a byte that is not is exit 2; a byte order mark is skipped; a file above 4 MiB is exit 2 before it is read; a key given twice is exit 2; a `#` inside quotes is part of the value. A symbolic link is followed, because a dotfiles setup makes every config file a link. Open for Teague: the reviewer suggests that a file with no frontmatter is refused as an agent; the plan keeps it as a body until he decides.
 
 - [ ] **Step 1: Write the failing tests.**
 

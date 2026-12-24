@@ -212,8 +212,6 @@ def with_agent(messages):
         return messages
     if messages and messages[0].get("role") == "system":
         own = messages[0].get("content") or ""
-        if own.startswith(body):       # a tool loop sends the same list again
-            return messages
         return [dict(messages[0], content=body + "\n\n" + own)] + list(messages[1:])
     return [{"role": "system", "content": body}] + list(messages)
 
