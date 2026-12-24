@@ -247,7 +247,73 @@ def reader():
           == (CHAT2, "rapidocr", "de", "9", "/x"), (r[2][:300], {k: v for k, v in got.items() if k.startswith("TTT_")}))
 
 
-GROUPS = {g.__name__: g for g in (flags, reader)}
+def setting(text, reply="fine"):
+    u = sf.Unit(reply=reply)
+    sf.put(os.path.join(u.h.root, ".config/ttt/config"), text)
+    sf.files(u)
+    u.h.unit("kitchen", u.dev)
+    return u
+
+
+RUNS = (("ask", ("ask", "hi"), "fine"), ("prompt", ("prompt", "hi"), "fine"), ("options", ("options", "hi"), to.ANSWER),
+        ("code", ("code", "hi"), "fine"), ("review", ("review", "a.py"), "fine"),
+        ("judge", ("judge", "rub.txt", "cand.txt"), "fine"), ("decide", DECIDE, PICK))
+
+
+def model():
+    print("== the model setting: below -m, the agent and --smart; above the role ==")
+    for cmd, words, reply in RUNS:
+        u = setting("model = %s\n" % CHAT2, reply)
+        r = u.ttt(*words)
+        check("model = X in the file: ttt %s asks X" % cmd, r[0] == 0 and u.chat()[1] == CHAT2, (r[0], r[2][-200:], u.chat()[1]))
+    for cmd in ("ask", "prompt", "dialog", "options", "code", "review", "judge", "decide"):
+        u = setting("model = %s\n" % CHAT2)
+        r = u.ttt(cmd, "--model-list")
+        check("ttt %s --model-list puts the setting's model first" % cmd, r[0] == 0 and r[1].split()[:1] == [CHAT2] and not u.asked(), (r, u.asked()))
+        r = u.ttt(cmd, "--model-list", "-m", sf.THINK)
+        check("ttt %s --model-list -m Y puts Y first" % cmd, r[0] == 0 and r[1].split()[:1] == [sf.THINK], r)
+    for cmd, words, reply in (RUNS[0], RUNS[-1]):
+        u = setting("model = %s\n" % CHAT2, reply)
+        r = u.ttt(*words, "-m", sf.THINK)
+        check("%s: -m wins over the setting" % cmd, r[0] == 0 and u.chat()[1] == sf.THINK, (r[0], r[2][-200:], u.chat()[1]))
+        u = setting("model = %s\n" % CHAT2, reply)
+        u.agent("a", "---\nmodel: %s\n---\nbody\n" % sf.CODER)
+        r = u.ttt(*words, "-A", "a")
+        check("%s: an agent's model: wins over the setting" % cmd, r[0] == 0 and u.chat()[1] == sf.CODER, (r[0], r[2][-200:], u.chat()[1]))
+        u = setting("", reply)
+        base = (u.ttt(*words, "--smart")[0], u.chat()[1])
+        u = setting("model = %s\n" % CHAT2, reply)
+        r = u.ttt(*words, "--smart")
+        check("%s: --smart wins over the setting (the same model as with no setting)" % cmd,
+              (r[0], u.chat()[1]) == base and u.chat()[1] != CHAT2, (r[0], r[2][-200:], u.chat()[1], base))
+        u = setting("model = %s\n" % CHAT2, reply)
+        r = u.ttt(*words, TTT_DEFAULT_MODEL=sf.THINK)
+        check("%s: TTT_DEFAULT_MODEL in the environment wins over the file" % cmd, r[0] == 0 and u.chat()[1] == sf.THINK, (r[0], r[2][-200:], u.chat()[1]))
+        u = setting("model = %s\ndevice.kitchen.model = %s\n" % (CHAT2, sf.THINK), reply)
+        r = u.ttt("-C", "kitchen", *words)
+        check("%s: the device key wins over the general key" % cmd, r[0] == 0 and u.chat()[1] == sf.THINK, (r[0], r[2][-200:], u.chat()[1]))
+    for words in (("say", "hi"), ("embed", "hi")):
+        u = setting("")
+        a = u.ttt(*words)
+        n = len(u.dev.requests)
+        u2 = setting("model = %s\n" % CHAT2)
+        b = u2.ttt(*words)
+        models = lambda unit: [(q.get("body") or {}).get("model") for q in unit.dev.requests]  # noqa: E731
+        check("ttt %s: the model setting has no effect" % words[0], a[0] == b[0] == 0 and models(u) == models(u2) and CHAT2 not in models(u2), (a, b, n))
+    u = setting("")
+    a = u.ttt("code", "hi", TTT_VIA_WOOLLAMA="1")
+    u2 = setting("model = %s\n" % CHAT2)
+    b = u2.ttt("code", "hi", TTT_VIA_WOOLLAMA="1")
+    check("TTT_VIA_WOOLLAMA=1: the setting has no effect on code, and is no error", a[0] == b[0] and a[2] == b[2] and not u2.dev.requests, (a, b))
+    for cmd, words, reply in (RUNS[1], RUNS[3], RUNS[-1]):
+        u = setting("model = nope/nope\n", reply)
+        r = u.ttt(*words)
+        check("model = nope/nope, ttt %s: exit 1; the message names the config file and the setting, not --model-list" % cmd,
+              r[0] == 1 and "not installed" in r[2] and ".config/ttt/config" in r[2] and "model setting" in r[2]
+              and "--model-list" not in r[2] and not u.asked(), (r, u.asked()))
+
+
+GROUPS = {g.__name__: g for g in (flags, reader, model)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
