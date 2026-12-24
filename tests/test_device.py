@@ -523,7 +523,8 @@ def help_():
     top = h.ttt("--help", env=env)
     check("`ttt --help` at 40 columns", top[0] == 0 and not narrow(top), (top[0], narrow(top)))
     unlisted = [c for c in COMMANDS if not any(ln.split()[:1] == [c] for ln in top[1].splitlines())]
-    check("the index lists every command", not unlisted, unlisted)
+    # `do` will move to a plugin (plan C), so it is the one command that the index leaves out.
+    check("the index lists every command but `do`", unlisted == ["do"], unlisted)
     check("the index ends by saying where the detail is",
           top[1].strip().endswith("ttt <cmd> --help for details"), top[1][-80:])
     for cmd in COMMANDS:
