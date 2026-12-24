@@ -31,6 +31,9 @@ esac
 # Global flags, accepted before or after the subcommand. Everything after a
 # `tiiny` subcommand belongs to the vendor CLI and is left untouched.
 _args=(); AGENT_ARG=""; AGENT_LIST=0; _late=(); _late_raw=()
+# The TTT_ names that the environment had at the start, before a flag or the config
+# file set one. `ttt config list` tells an environment value from a file value by it.
+export TTT_ENV_AT_START="${!TTT_@}"
 while [ $# -gt 0 ]; do
   case "$1" in
     # An agent is read before the command's role is set, so its flag is global.

@@ -5,6 +5,8 @@
     ttt config add NAME            name the unit `tiiny` is logged in to now
     ttt config default [NAME|--none]
     ttt config remove NAME
+    ttt config list | keys         the settings that are set; every setting
+    ttt config get KEY | set KEY VALUE | unset KEY
 
 It keeps no store of its own. A named unit is the vendor's config file under
 another name (~/.local/tiiny/NAME.json, what `-C NAME` reads), and the default is
@@ -21,7 +23,23 @@ import tempfile
 import tiinylib as t
 
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
-DEFAULT_LINE = re.compile(r"\s*TTT_DEVICE\s*=(.*)")
+ENV_NAME = re.compile(r"[A-Z_][A-Z0-9_]*")
+BOOL = ("1", "0", "true", "false", "yes", "no", "on", "off")
+
+
+def table():
+    """config-keys.tsv -> {key: (environment name, scope, type, help)}, in file order."""
+    rows = {}
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config-keys.tsv"),
+              encoding="utf-8") as f:
+        for line in f:
+            if line.strip() and not line.startswith("#"):
+                key, env, scope, kind, text = line.rstrip("\n").split("\t")
+                rows[key] = (env, scope, kind, text)
+    return rows
+
+
+KEYS = table()
 
 
 class Usage(Exception):
@@ -73,21 +91,201 @@ def write(path, text, mode=0o600):
         raise t.DeviceError("cannot write %s: %s" % (path, e), "config") from None
 
 
+def read_raw(path):
+    """The file with its own line ends: read() drops each \\r."""
+    try:
+        with open(path, encoding="utf-8", newline="") as f:
+            return f.read()
+    except FileNotFoundError:
+        return ""
+    except (OSError, UnicodeDecodeError) as e:
+        raise t.DeviceError("cannot read %s: %s" % (path, e), "config") from None
+
+
+def parse(line):
+    """One line of the config file -> (device name or "", environment name, value),
+    or None for a line that sets nothing. The rules are those of the reader in ttt."""
+    line = line.rstrip("\r").lstrip()
+    if not line or line.startswith("#") or "=" not in line:
+        return None
+    key, value = line.split("=", 1)
+    key, value = key.rstrip(), value.strip()
+    value = value[1:] if value.startswith('"') else value
+    value = value[:-1] if value.endswith('"') else value
+    if ENV_NAME.fullmatch(key):
+        return "", key, value
+    if key in KEYS:
+        return "", KEYS[key][0], value
+    if key.startswith("device."):
+        rest = key[len("device."):]
+        for part in sorted(KEYS, key=len, reverse=True):         # the longest key first
+            if rest.endswith("." + part) and len(rest) > len(part) + 1 and KEYS[part][1] == "any":
+                return rest[:-len(part) - 1], KEYS[part][0], value
+    return None
+
+
+def entries():
+    """[(line number, device, environment name, value)] of the config file."""
+    out = []
+    for n, line in enumerate(read_raw(settings_file()).split("\n"), 1):
+        got = parse(line)
+        if got:
+            out.append((n,) + got)
+    return out
+
+
+def change(env, device, new):
+    """The one function that changes the file. Every line that sets `env` for
+    `device` ("" is the general scope) goes; `new`, if any, takes the place of the
+    first of them, or comes last. Lines are split on \\n only, and each other line
+    keeps its bytes. -> how many lines went."""
+    path = settings_file()
+    text = read_raw(path)
+    end = "\r\n" if text.split("\n", 1)[0].endswith("\r") else "\n"
+    lines = text.split("\n")
+    if lines[-1] == "":
+        lines.pop()                       # the file ends with an end-of-line
+    elif end == "\r\n":
+        lines[-1] += "\r"                 # the last line had none: it gets the file's
+    out, gone, placed = [], 0, False
+    for line in lines:
+        got = parse(line)
+        if got and got[:2] == (device, env):
+            gone += 1
+            if new is not None and not placed:
+                out.append(new + end.rstrip("\n"))
+                placed = True
+            continue
+        out.append(line)
+    if new is not None and not placed:
+        out.append(new + end.rstrip("\n"))
+    if gone or new is not None:
+        write(path, "".join(ln + "\n" for ln in out), 0o644)
+    return gone
+
+
 def file_default():
-    """The TTT_DEVICE that the config file sets. ttt takes the first such line."""
-    for line in read(settings_file()).splitlines():
-        m = DEFAULT_LINE.fullmatch(line)
-        if m and m.group(1).strip().strip('"'):
-            return m.group(1).strip().strip('"')
-    return ""
+    """The device that the config file sets: `device = NAME` or the older
+    TTT_DEVICE=NAME. They are one key, and the later line wins, as in ttt."""
+    found = ""
+    for _n, device, env, value in entries():
+        if not device and env == "TTT_DEVICE" and value:
+            found = value
+    return found
 
 
 def set_default(name):
-    path = settings_file()
-    lines = [ln for ln in read(path).splitlines() if not DEFAULT_LINE.fullmatch(ln)]
-    if name:
-        lines.append("TTT_DEVICE=%s" % name)
-    write(path, "".join(ln + "\n" for ln in lines), 0o644)
+    # The older form is written: a ttt from before the settings reads it too.
+    change("TTT_DEVICE", "", "TTT_DEVICE=%s" % name if name else None)
+
+
+def sources():
+    """What ttt took from the file for this run: {environment name: (line, scope)}."""
+    out = {}
+    for row in os.environ.get("TTT_CONFIG_SOURCES", "").splitlines():
+        env, line, scope = row.split("\t")
+        out[env] = (line, scope)
+    return out
+
+
+def from_shell(env):
+    """The name was in the environment when ttt started, so the file did not set it."""
+    return env in os.environ.get("TTT_ENV_AT_START", "").split() and env not in sources()
+
+
+def key_of(name):
+    if name not in KEYS:
+        raise Usage("%s is not a setting (ttt config keys lists them)" % t.printable(name))
+    return KEYS[name]
+
+
+def target(scope):
+    """The device that set and unset write for: only one named on the command line
+    (-C NAME, else --device NAME). -> its name, or "" for the general scope."""
+    picked = os.environ.get("TTT_SELECT_CONFIG", "")
+    if picked and ("/" in picked or picked.endswith(".json")):
+        raise Usage("-C FILE has no settings of its own: give -C NAME, or no -C")
+    name = picked or (os.environ.get("TTT_DEVICE", "")
+                      if os.environ.get("TTT_PICKED_BY") == "--device" else "")
+    if not name:
+        return ""
+    if name not in t.known_devices():
+        raise Usage("unknown device '%s': a setting for one device needs a known name"
+                    % t.printable(name))
+    if "." in name and any(k.startswith(name.rsplit(".", 1)[1] + ".") for k in KEYS):
+        raise Usage("device keys cannot be used with the device name %s "
+                    "(its last part starts a setting)" % t.printable(name))
+    if scope != "any":
+        raise Usage("this setting is not for one device: give it with no -C or --device")
+    return name
+
+
+def keys(_args):
+    for key, (_env, _scope, _kind, text) in KEYS.items():
+        print("%-13s %s" % (key, text))
+
+
+def listing(_args):
+    known, src = t.known_devices(), sources()
+    for n, device, _env, _value in entries():
+        if device and device not in known:
+            print("ttt config: %s line %d: no device is named %s" % (settings_file(), n,
+                  t.printable(device)), file=sys.stderr)
+    for key, (env, _scope, _kind, _text) in KEYS.items():
+        if env in src:
+            line, scope = src[env]
+            where = "file (line %s)" % line if scope == "general" else "%s (line %s)" % (scope, line)
+        elif from_shell(env) and os.environ.get(env):
+            where = "environment"
+        else:
+            continue
+        print("%-13s %-24s %s" % (key, t.printable(os.environ.get(env, "")), where))
+
+
+def get(args):
+    env = key_of(args.key)[0]
+    if env not in sources() and not (from_shell(env) and os.environ.get(env)):
+        sys.exit(1)
+    print(os.environ[env])
+
+
+def check_value(key, kind, value):
+    if "\n" in value or "\r" in value:
+        raise Usage("a value is one line")
+    if kind == "int" and not (value.isascii() and value.isdigit()):
+        raise Usage("%s takes a number, not '%s'" % (key, t.printable(value)))
+    if kind == "bool" and value.lower() not in BOOL:
+        raise Usage("%s takes 1 or 0, not '%s'" % (key, t.printable(value)))
+    if value != value.strip() or value[:1] == '"' or value[-1:] == '"':
+        raise Usage("a value cannot start or end with a space or a quote mark")
+
+
+def set_(args):
+    env, scope, kind, _text = key_of(args.key)
+    check_value(args.key, kind, args.value)
+    device = target(scope)
+    name = "device.%s.%s" % (device, args.key) if device else args.key
+    change(env, device, "%s = %s" % (name, args.value))
+    t.note("%s = %s  (%s)" % (name, args.value, settings_file()))
+    if from_shell(env):
+        print("ttt config: %s=%s in the environment wins over the file."
+              % (env, t.printable(os.environ.get(env, ""))), file=sys.stderr)
+    using = os.environ.get("TTT_DEVICE", "") or file_default()
+    if not device and using:
+        own = [v for _n, d, e, v in entries() if d == using and e == env]
+        if own:
+            print("ttt config: the device %s has its own value, %s, which wins there. To change it:\n"
+                  "    ttt -C %s config set %s %s"
+                  % (t.printable(using), t.printable(own[-1]), using, args.key, args.value),
+                  file=sys.stderr)
+
+
+def unset(args):
+    env, scope, _kind, _text = key_of(args.key)
+    device = target(scope)
+    name = "device.%s.%s" % (device, args.key) if device else args.key
+    if not change(env, device, None):
+        print("ttt config: %s is not set in %s" % (name, settings_file()), file=sys.stderr)
 
 
 def address(name):
@@ -100,7 +298,7 @@ def shell_default():
     """A TTT_DEVICE from the shell, which wins over the file. ttt has already put
     the file's own value in the environment, so only a different one is the shell's."""
     env = os.environ.get("TTT_DEVICE", "")
-    return env if env != file_default() else ""
+    return env if "TTT_DEVICE" not in sources() and env != file_default() else ""
 
 
 def show(_args):
@@ -213,6 +411,12 @@ def main():
     r = sub.add_parser("remove", add_help=False, allow_abbrev=False)
     r.add_argument("name")
     r.set_defaults(fn=remove)
+    for word, fn, names in (("list", listing, ()), ("keys", keys, ()), ("get", get, ("key",)),
+                            ("set", set_, ("key", "value")), ("unset", unset, ("key",))):
+        c = sub.add_parser(word, add_help=False, allow_abbrev=False)
+        for n in names:
+            c.add_argument(n)
+        c.set_defaults(fn=fn)
     try:
         args = p.parse_args()
         t.run("config", lambda: args.fn(args))
