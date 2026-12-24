@@ -598,13 +598,18 @@ class Device:
             raise DeviceError("%s is not a chat model; see the ids with:  ttt models" % model, "no-model")
         with self.lock():
             if model not in self.chat_models():  # another process may have loaded it
-                before = self.running()
+                # -R puts nothing back for a chat command: say how. The two lists are
+                # only for that word, so a device that cannot give one stops nothing.
+                before = self._running_or_none() if restore_wanted() else None
                 self._no_room_notice(model)
                 note(printable("loading %s (--model) on the device…" % model))
                 self._start_and_wait(model, lambda: model in self.chat_models())
-                if restore_wanted():  # -R puts nothing back for a chat command: say how
-                    now = self.running()
-                    for gone in (m for m in before if m not in now):
+                if restore_wanted():
+                    now = self._running_or_none() if before is not None else None
+                    if now is None:
+                        note("ttt: -R cannot tell which models the device unloaded for --model; "
+                             "see what runs with:  ttt state")
+                    for gone in (m for m in before or [] if now is not None and m not in now):
                         note(printable("ttt: -R does not load a model again after --model here; "
                                        "to do it:  ttt load %s" % gone))
         _HOW.setdefault(model, "--model")
@@ -612,6 +617,12 @@ class Device:
 
     def running(self):
         return self.api("/models/running", timeout=10).get("running") or []
+
+    def _running_or_none(self):
+        try:
+            return self.running()
+        except DeviceError:
+            return None
 
     def installed(self):
         """Ids of every model downloaded to the device."""
