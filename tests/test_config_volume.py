@@ -286,7 +286,31 @@ def config():
     b.stop()
 
 
-GROUPS = {g.__name__: g for g in (volume, formats, players, config)}
+def keys():
+    print("== a config line's key is a name, never a piece of shell ==")
+    h = Home()
+    env = h.env()
+    path = os.path.join(h.root, CONF)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    mark = os.path.join(h.root, "MARK")
+    for label, key in (("a command in an index", "x[$(touch${IFS}%s)]" % mark),
+                       ("backticks", "x[`touch${IFS}%s`]" % mark),
+                       ("a name with a dash", "TTT-VOLUME"), ("a name that starts with a digit", "1X")):
+        with open(path, "w") as f:
+            f.write("%s=1\nTTT_QUIET=maybe\n" % key)
+        r = h.ttt("help", env=env)
+        check("%s: nothing runs, the line is reported with its number, and the next line is still read" % label,
+              not os.path.exists(mark) and "config" in r[2] and "line 1" in r[2]
+              and r[0] == 2 and "TTT_QUIET must be 1 or 0" in r[2], (os.path.exists(mark), r))
+        if os.path.exists(mark):
+            os.unlink(mark)
+    with open(path, "w") as f:
+        f.write("TTT_QUIET = maybe\n")
+    r = h.ttt("help", env=env)
+    check("a good name is read as before", r[0] == 2 and "TTT_QUIET must be 1 or 0" in r[2] and "line 1" not in r[2], r)
+
+
+GROUPS = {g.__name__: g for g in (volume, formats, players, config, keys)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
