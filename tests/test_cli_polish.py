@@ -247,7 +247,7 @@ def lists():
     r = h.ttt("-q", "say", "--model-list", env=h.legacy(dev))
     check("the hint about other model ids is a notice: -q hides it",
           "also accepted" in loud[2] and r[0] == 0 and r[2] == "" and r[1] == loud[1], (loud, r))
-    r = h.ttt("prompt", "--model-list", env=h.legacy(dev))
+    r = h.ttt("logs", "--model-list", env=h.legacy(dev))   # prompt has a model list since plan C
     check("a command with no --model refuses --model-list", r[0] == 2 and "no --model here" in r[2], r)
     r = h.ttt("embed", "x", "--model", "no/such-model", env=h.legacy(dev))
     check("a --model that is not installed names --model-list",
