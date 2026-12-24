@@ -630,7 +630,25 @@ def codesteps():
     dev.stop()
 
 
-GROUPS = {g.__name__: g for g in (fake, loop, settings, mcpfile, mcp, codesteps)}
+def words():
+    print("== help and Tab for -M and --max-steps ==")
+    u = Tools()
+    u.mcp("pantry", where="config")
+    for cmd in ("ask", "prompt", "dialog", "options", "judge", "decide", "code", "review"):
+        r = u.ttt(cmd, "--help")
+        check("ttt %s --help has -M and --max-steps" % cmd,
+              r[0] == 0 and "-M, --mcp NAME|FILE" in r[1] and "--max-steps N" in r[1], r[1][-400:])
+    r = u.ttt("say", "--help")
+    check("ttt say --help has no -M", r[0] == 0 and "--mcp" not in r[1], r[1][-300:])
+    r = u.ttt("__complete", "ask", "-M", "")
+    check("Tab after -M offers the MCP files of the config directory, and files",
+          r[0] == 0 and "pantry" in r[1].split() and "__files__" in r[1].split(), r)
+    r = u.ttt("__complete", "ask", "--m")
+    check("Tab after --m offers --mcp and --max-steps",
+          r[0] == 0 and {"--mcp", "--max-steps"} <= set(r[1].split()), r)
+
+
+GROUPS = {g.__name__: g for g in (fake, loop, settings, mcpfile, mcp, codesteps, words)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
