@@ -28,7 +28,19 @@ AGENT = ("-A, --agent NAME|FILE",
          "Use an agent: one markdown file whose text is the system prompt. Its first lines "
          "can name a model: and a template:. --model and -T on the command line win over "
          "them. NAME is agents/NAME.md in the ttt config directory, or an agent that ships "
-         "with ttt; a value with a / is a file. --agent-list prints the agents, and stops.")
+         "with ttt; a value with a / is a file. Its mcp: line gives the model tools, as -M "
+         "does. The agents code and librarian ship with ttt, for ttt ask only: they are "
+         "ask --code and ask --librarian. --agent-list prints the agents, and stops.")
+MCP = ("-M, --mcp NAME|FILE",
+       "Give the model tools: the servers of an MCP file (a JSON file with an mcpServers "
+       "map). NAME is mcp/NAME.json in the ttt config directory; a value with a / is a "
+       "file. You can give -M more than once. An MCP file starts programs: use one from a "
+       "place that you trust. A server does not get the device key. With tools the answer "
+       "is printed when it is complete, not as it arrives. It needs fastmcp.")
+MAXSTEPS = ("--max-steps N",
+            "With tools: ask the model at most N times (default: TTT_MAX_STEPS, then the "
+            "agent's max_steps:, then the tools.max_steps setting, then 12). With no "
+            "answer after N, the exit code is 1.")
 STDIN = "TEXT can be an argument, - for stdin, --text TEXT, or --file FILE."
 RESTORE = ("-R, --restore", "Afterwards, unload this model and load again what the device "
                             "unloaded for it. TTT_RESTORE=1 does this every time.")
@@ -326,16 +338,23 @@ for _c in ("ask", "prompt", "dialog", "options", "judge", "decide", "code", "rev
     if CHATMODEL not in HELP[_c][2]:
         HELP[_c][2].append(CHATMODEL)
     HELP[_c][2].append(AGENT)
+    HELP[_c][2].append(MCP)
+    HELP[_c][2].append(MAXSTEPS)
+
+
+def config_names(kind, ext):
+    """The names in one folder of the ttt config directory: KIND/NAME.EXT."""
+    d = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
+                     "ttt", kind)
+    try:
+        return sorted(f[:-len(ext)] for f in os.listdir(d) if f.endswith(ext) and not f.startswith("."))
+    except OSError:
+        return []
 
 
 def template_names():
     """The names that -T takes: templates/NAME.md in the ttt config directory."""
-    d = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
-                     "ttt", "templates")
-    try:
-        return sorted(f[:-3] for f in os.listdir(d) if f.endswith(".md") and not f.startswith("."))
-    except OSError:
-        return []
+    return config_names("templates", ".md")
 
 
 # --- completion ----------------------------------------------------------------
@@ -428,6 +447,8 @@ def complete(words):
             return template_names() + [FILES]
         if prev in ("-A", "--agent"):
             return [ln.split("\t")[0] for ln in lib().names().agent_list()] + [FILES]
+        if prev in ("-M", "--mcp"):
+            return config_names("mcp", ".json") + [FILES]
         if prev == "--voice":
             return list(lib().VOICES)
         if prev == "--model":

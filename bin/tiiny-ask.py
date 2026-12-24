@@ -36,6 +36,7 @@ except ImportError:
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import tiinylib  # noqa: E402  (which device, its key, and the request)
+import tiinytools  # noqa: E402  (the tool loop and its limits)
 
 
 def squackit_bin():
@@ -64,7 +65,7 @@ def squackit_bin():
           "           Install squackit, or set SQUACKIT=/path/to/squackit.", file=sys.stderr)
     raise SystemExit(3)
 ROUTE = os.environ.get("TIINY_ROUTE", "default")  # device model id; 'default' = the loaded one
-MAX_STEPS = 12
+RESULT_CHARS = 2000  # of one tool result; squackit's answers are short
 # squackit's default modules, minus `conversations`: that one reads every Claude
 # Code log under ~/.claude/projects into memory at startup (measured: 300 s and
 # 7 GB on one workstation, against 5 s and 0.3 GB without), and no tool below uses
@@ -383,41 +384,55 @@ SELECTOR_GUIDE = (
     "To understand ONE symbol (definition, callers, callees) use `investigate(name)`."
 )
 
+def system_prompt(path):
+    """The body of the agent file (share/agents/code.md, or the person's own with
+    `builtin: code`), with the folder where it says {path}, then the selector guide.
+    The name leaves the environment: tiinylib would add the body a second time."""
+    agent = os.environ.pop("TTT_SYSTEM_FILE", "") or os.path.join(
+        os.path.dirname(HERE), "share", "agents", "code.md")
+    if not os.path.isfile(agent):
+        refuse(f"the agent file {agent} is not there; ask --code reads its prompt from it "
+               "(ttt needs its share/ folder beside bin/)")
+    body = tiinylib.names().split_agent(agent)[1].strip()
+    return body.replace("{path}", path) + "\n\n" + SELECTOR_GUIDE
+
+
 def chat(messages, tools, max_tokens):
     d = tiinylib.resolve()
     model = d.require_chat_model() if ROUTE == "default" else ROUTE
     return d.chat(messages, model, max_tokens, think=os.environ.get("TIINY_THINK") == "1",
                   timeout=400, tools=tools, tool_choice="auto")
 
-async def ask(question, path, quiet):
+async def ask(question, path, quiet, steps=None):
     squackit = squackit_bin()
     if not os.path.isdir(path):
         refuse(f"{path} is not a folder")
+    system = system_prompt(path)   # before the copy: no prompt, no work
     jail = jail_command(squackit)  # before the copy: no jail, no work
     with flag_file() as flag:  # no name; the jail's watcher writes here
         full = flag.fileno()
         with pack(path) as copy:
             # The real path: a link such as ~/.local/bin/squackit is not in the jail.
             command = with_copy(jail, copy.fileno(), full) + [os.path.realpath(squackit)]
+            broke = False
             try:
-                answer = await converse(question, path, quiet, command)
+                answer = await converse(question, path, quiet, command, steps, system)
             except Exception:
                 if not os.pread(full, 4, 0):
                     raise
-                answer = None  # said below: /work was full, and that broke the run
+                answer, broke = None, True  # said below: /work was full, and that broke the run
             if os.pread(full, 4, 0):
                 refuse("the copy ran out of space in the jail's /work (the copy plus "
                        f"{WORK_MARGIN_MB} MB), so squackit's answers cannot be trusted; "
                        "point `ask --code` at a smaller folder")
             if answer is not None:
                 print(answer)
+            elif not broke:
+                print("(tiiny-ask: reached step limit without a final answer)", file=sys.stderr)
+                raise SystemExit(1)
 
-def schema_of(tool):
-    # fastmcp warns on `inputSchema` since MCP SDK v2; older fastmcp has only that.
-    return tool.input_schema if hasattr(tool, "input_schema") else tool.inputSchema
 
-
-async def converse(question, path, quiet, command):
+async def converse(question, path, quiet, command, steps=None, system=None):
     # --init false: a .fledgling-init.sql runs as SQL before squackit's own sandbox
     # closes. It is not in the copy either.
     serve = ["mcp", "serve", "--init", "false"] + [a for m in MODULES for a in ("-m", m)]
@@ -425,53 +440,28 @@ async def converse(question, path, quiet, command):
     def log(m):
         if not quiet: tiinylib.note(m)
     async with Client(cfg) as sq:
-        avail = {t.name: t for t in await sq.list_tools()}
-        oai = [{"type": "function", "function": {
-                    "name": n, "description": TOOLSET[n],
-                    "parameters": schema_of(avail[n]) or {"type": "object", "properties": {}}}}
-               for n in TOOLSET if n in avail]
+        oai = tiinytools.as_functions(await sq.list_tools(), TOOLSET)
         log(f"[tiiny-ask] repo={path} model={ROUTE} tools={[t['function']['name'] for t in oai]}")
         messages = [
-            {"role": "system", "content":
-             f"You are a precise code-intelligence agent working in the repo at {path}. "
-             "Answer the user's question by calling tools to gather FACTS — never guess "
-             "about code you haven't inspected. Analyze the PROJECT'S OWN code — ignore "
-             "vendored dependency trees (.venv, node_modules, site-packages); scope globs "
-             "to the project source (e.g. src/**/*.py or the top-level package), not blanket "
-             "**/*.py. Prefer the fewest calls that establish the "
-             f"answer, then state it plainly and concisely.\n\n{SELECTOR_GUIDE}"},
+            {"role": "system", "content": system or system_prompt(path)},
             {"role": "user", "content": question},
         ]
-        for step in range(1, MAX_STEPS + 1):
-            ch = chat(messages, oai, max_tokens=900)
-            msg = ch["message"]; messages.append(msg)
-            calls = msg.get("tool_calls") or []
-            if not calls:
-                return (msg.get("content") or "").strip()
-            for c in calls:
-                name = c["function"]["name"]
-                try: args = json.loads(c["function"]["arguments"] or "{}")
-                except Exception: args = {}
-                log(f"  · {name}({json.dumps(args)[:100]})")
-                try:
-                    why = refusal(name, args, path)
-                    if why:
-                        out = f"refused: {why}"
-                    else:
-                        res = await sq.call_tool(name, args)
-                        out = "".join(getattr(b, "text", "") for b in (res.content or []))
-                        # paths stay relative to the project, as the model must give them
-                        out = out.replace(WORK + "/", "")[:2000]
-                        if not out.strip(): out = "(no results)"
-                except Exception as e:
-                    out = f"tool error: {e}"
-                messages.append({"role": "tool", "tool_call_id": c["id"], "content": out})
-        print("(tiiny-ask: reached step limit without a final answer)", file=sys.stderr)
+
+        def gate(name, args):
+            log(f"  · {name}({json.dumps(args)[:100]})")
+            return refusal(name, args, path)
+
+        # paths stay relative to the project, as the model must give them
+        return await tiinytools.loop(
+            sq, messages, lambda m, tools: chat(m, tools, max_tokens=900), oai,
+            max_steps=tiinytools.steps(steps, os.environ.get("TTT_AGENT_STEPS") or None), limit=RESULT_CHARS, timeout=tiinytools.timeout(),
+            refuse=gate, rewrite=lambda text: text.replace(WORK + "/", ""))
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("question")
     ap.add_argument("--path", default=os.getcwd(), help="repo root to analyze (default: cwd)")
     ap.add_argument("--quiet", action="store_true", help="suppress the tool trail on stderr")
+    ap.add_argument("--max-steps", help="how many times the model is asked (default 12)")
     a = ap.parse_args()
-    tiinylib.run("ask --code", lambda: asyncio.run(ask(a.question, os.path.abspath(a.path), a.quiet)))
+    tiinylib.run("ask --code", lambda: asyncio.run(ask(a.question, os.path.abspath(a.path), a.quiet, a.max_steps)))

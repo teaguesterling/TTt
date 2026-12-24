@@ -145,10 +145,16 @@ def main():
         return 0
 
     body = "\n\n".join(f"[{n}] {loc}\n{text}" for n, loc, text in numbered)
-    prompt = ("Answer the question using ONLY the numbered passages below. Cite the "
-              "passages you rely on as [n]. If they do not answer the question, say so "
-              "plainly rather than filling the gap.\n\n"
-              f"Question: {a.question}\n\nPassages:\n{body}")
+    # The instruction is the body of the agent file (share/agents/librarian.md, or the
+    # person's own with `builtin: librarian`). The name leaves the environment:
+    # tiinylib would add the body a second time, as a system message.
+    agent = os.environ.pop("TTT_SYSTEM_FILE", "") or os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "share", "agents", "librarian.md")
+    if not os.path.isfile(agent):
+        raise SystemExit(f"tiiny-librarian: the agent file {agent} is not there; ask --librarian "
+                         "reads its prompt from it (ttt needs its share/ folder beside bin/)")
+    instruction = tiinylib.names().split_agent(agent)[1].strip()
+    prompt = f"{instruction}\n\nQuestion: {a.question}\n\nPassages:\n{body}"
     print(chat(prompt))
     print("\nSources")
     for n, loc, _ in numbered:
