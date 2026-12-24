@@ -76,6 +76,8 @@ Rules:
 - No flag is renamed in these plans. Every flag that exists today keeps its
   spelling and its meaning; the plans only add flags, and add existing flags
   to more commands.
+- (Corrected 2026-12-23, finding F5: `-T` is taken since plan B, as the short
+  form of `--template` on prompt, dialog and options. Only `-M` and `-A` are free.)
 - The short forms `-T`, `-M`, `-A` are free today (measured: the flag parser in
   `bin/ttt` has only `-C`, `-R`, `-q`, `-v`, `-n`, `-s`, `-h`). `options -n N`
   reuses `-n`, which `logs` has as "lines"; both mean a count.
@@ -133,7 +135,7 @@ loop is the one in `bin/tiiny-ask.py`, taken out into a module that both use.
   the MCP client (`HOME`, `PATH` and a few more; measured), the names on the
   person's pass list, and its own `env` map. No `TIINY_*`, `WOOLLAMA*`,
   `TTT_*` or `TL_*` name ever goes, and the person can add deny patterns.
-  The lists are in `ttt/tool-env` in the config directory (changed
+  The lists are in `ttt/tools` in the config directory (changed
   2026-12-23, review finding F2: the first list of names was incomplete). A test starts a server that prints
   its environment and checks that the key is not in it.
 

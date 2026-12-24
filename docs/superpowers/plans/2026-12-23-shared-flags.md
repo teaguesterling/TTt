@@ -17,8 +17,10 @@
 - The chat commands are `ask`, `prompt`, `dialog`, `options`, `judge`, `decide`, `code`, `review`.
 - No flag is renamed. Every flag that exists today keeps its spelling and its meaning.
 - ttt reads an MCP or agent file only when the person names its path, or when it is in the ttt config directory (`${XDG_CONFIG_HOME:-~/.config}/ttt/`). Nothing is picked up from the current folder by name: a value with no `/` is always a name, for `-T`, `-M` and `-A` alike. A file in the current folder needs `./` (Teague, 2026-12-23, on review finding F1). This breaks `--template card.md` for a file in the current folder, which works today: task 2 changes each such example in the README, the manual and the help to `./card.md`.
-- The device key never reaches a tool server. A server gets the short list that the MCP client passes by default (measured on fastmcp 4.2.7: `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM`, `USER`), the names on the person's pass list, and its own `env` map. A name on the deny list never goes: built in are `TIINY_*`, `WOOLLAMA*`, `TTT_*` and `TL_*`, and the person can add more. Both lists are in `${XDG_CONFIG_HOME:-~/.config}/ttt/tool-env` (Teague, 2026-12-23, on review finding F2).
-- The step limit is 12; `TTT_MAX_STEPS` changes it. A tool result is cut at 8000 characters; `TTT_TOOL_CHARS` changes it.
+- The device key never reaches a tool server. A server gets the short list that the MCP client passes by default (measured on fastmcp 4.2.7: `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM`, `USER`), the names on the person's pass list, and its own `env` map. A name on the deny list never goes: built in are `TIINY_*`, `WOOLLAMA*`, `TTT_*` and `TL_*`, and the person can add more. Both lists are in `${XDG_CONFIG_HOME:-~/.config}/ttt/tools` (Teague, 2026-12-23, on review finding F2).
+- The step limit is 12. It is set, first match wins, by `--max-steps N` on the command line, `TTT_MAX_STEPS`, `max_steps:` in the agent file, `max_steps = N` in `ttt/tools`, then 12 (Teague, 2026-12-23, on finding F7: the person's shell wins over a file). `--max-steps` is a flag of every command that can run tools: the eight chat commands, with `ask --code` among them. Without tools it is exit 2.
+- A tool result is cut at 8000 characters (`TTT_TOOL_CHARS`, then `chars = N` in `ttt/tools`). A tool call has 120 s (`TTT_TOOL_TIMEOUT`, then `timeout = N` in `ttt/tools`); this limit also applies to `ask --code`, which has none today.
+- With `TTT_VIA_WOOLLAMA=1`, the flags `-M`, `-A`, `--model` and `--max-steps` are exit 2 on `code`, `review`, `judge` and `decide`, and the message names the variable. Plan C does not join tools and woollama (Teague, 2026-12-23, on finding F8).
 - Not found is exit 2 and the message names each place that was read. A missing program is exit 3 (`missing`).
 - No new required dependency. No PyYAML: the agent frontmatter parser is our own.
 - A command with no `-T`, `-M` or `-A` starts no extra Python. The startup time of `ttt ask "x"` does not grow.
@@ -42,7 +44,7 @@ Each is a call of the planner where the spec is silent or leaves the choice to t
 1. **Inside an agent file, the current folder is never read.** For `mcp:` and `template:`, a value with a `/` is a path (a relative one starts at the agent file's folder; `~` is expanded). A value with no `/` is always a name in the config directory. Reason: the anti-goal. An agent in the config directory must not change with the folder you stand in.
 2. **A name is `[A-Za-z0-9_-][A-Za-z0-9._-]*`.** Any other value with no `/` is exit 2. When a file of that name is in the current folder, the message gives the way: `./NAME`.
 3. **An agent's body goes before a command's own system prompt.** `review`, `judge`, `decide` and `options` have a system prompt that makes the command work. The agent adds to it and does not replace it.
-4. **With tools, `code`, `review` and `judge` do not stream.** The answer is printed when the loop ends. Without tools they stream as today.
+4. **With tools, no chat command streams.** All eight go through the tool loop, and the answer is printed when the loop ends. Without tools, each command streams or not as it does today. (Finding F6: the first text named three commands only.)
 5. **The step limit is a failure.** When the loop ends with no answer, ttt prints one line on stderr and exits 1. Today `ask --code` exits 0 there.
 6. **A tool call has a time limit of 120 s** (`TTT_TOOL_TIMEOUT`). A late or dead server gives the model the text `tool error: …`, and the loop goes on.
 7. **`--model-list` comes to the eight chat commands.** It prints the installed chat models and marks the one that the order (`--model`, agent, `--smart`, role) gives. The case in `tests/test_cli_polish.py` that pins "prompt refuses --model-list" is corrected in its own commit.
@@ -151,7 +153,7 @@ Run a test file with `python3 tests/<file>.py [group …]`. Before a stage's pul
 | `ttt prompt -T nope hello` | exit 2; stderr names the config path; the device got no request |
 | `ttt prompt --template card.md hello` with `card.md` in cwd (worked before plan C) | exit 2; stderr gives `./card.md`; the device got no request |
 | `ttt prompt -T ./no/such.md hello` | exit 1 and `no such template`, as today |
-| `ttt say -T pantry hi` | exit 2: `-T is for the chat commands` |
+| `ttt say -T pantry hi`, and the same on `embed`, `rerank`, `music`, `image` | exit 2: `--template (-T) is for the chat commands: ask, prompt, dialog, options, judge, decide, code, review`; no device request (finding F5: the message of plan B names three commands) |
 | time | `ttt prompt -T ./pantry.md hi` starts no `tiiny-names.py` (a stub `PY` wrapper counts the calls) |
 
 - [ ] **Step 2: Run, see them fail, commit the tests alone.**
@@ -198,6 +200,7 @@ Group `agent` (through `ttt`):
 | agent with `template: pantry` | the template is applied |
 | `-A terse -T other` | `other` wins |
 | `-A nope` | exit 2, both places named, no device request |
+| stage C1 only: an agent with `mcp:` or `builtin:` | exit 2: this agent needs tools, and this version of ttt has none; no device request. Stage C2 takes the refusal away, in the commit that makes the tools work (finding F4) |
 | `ttt say -A terse hi` | exit 2: `-A is for the chat commands` |
 | `ttt ask --agent-list` | the list; no device request |
 
@@ -258,7 +261,8 @@ Group `model`:
 - `as_functions(tools, describe: dict | None = None) -> list[dict]`. With `describe`, only those names, with those descriptions (the squackit list). Without it, every tool with its own description.
 - `result_text(result, limit: int) -> str`. Text parts joined; a part that is not text becomes the line `[image omitted]`; over `limit` it is cut, and the last line is `[cut: N more characters]`; empty is `(no results)`.
 - `async loop(session, messages, chat, functions, *, max_steps, limit, on_call=None, refuse=None, rewrite=None, timeout=120) -> str | None`. `chat(messages, functions) -> {"message": …}`. `on_call(name, seconds)` is called after each call. `refuse(name, args) -> str | None` and `rewrite(text) -> text` are the hooks that keep the jail rules in `tiiny-ask.py`. Returns `None` at the step limit.
-- `steps() -> int` (`TTT_MAX_STEPS`, default 12) and `chars() -> int` (`TTT_TOOL_CHARS`, default 8000). A value that is not a whole number above 0 is a `DeviceError` (exit 1 through `tiinylib.run`).
+- `steps(flag=None, agent=None) -> int`, `chars() -> int` and `timeout() -> int`, each in the order of the Global Constraints. A value that is not a whole number above 0 is a `DeviceError` (exit 1 through `tiinylib.run`) that names its source: the flag, the variable, the agent file, or `ttt/tools` with its line number.
+- `tool_settings() -> dict` reads `max_steps`, `chars` and `timeout` from `ttt/tools`; `tool_env_lists` (task 7) reads the `pass` and `deny` lines of the same file. Any other key is exit 2 with the file and the line number.
 
 - [ ] **Step 1: Failing tests** (group `loop`), against a fake session object in the test (`list_tools`, `call_tool`), so this group needs no fastmcp:
 
@@ -272,7 +276,8 @@ Group `model`:
 | `call_tool` raises; `call_tool` sleeps past `timeout=0.2` | `tool error: …` in the `tool` message; the loop goes on |
 | the model calls a tool at every step, `max_steps=3` | 3 chat requests, returns `None` |
 | `refuse` returns a reason | the `tool` message is `refused: REASON`; `call_tool` was not called |
-| `TTT_MAX_STEPS=x`, `TTT_TOOL_CHARS=0` | `DeviceError` |
+| `TTT_MAX_STEPS=x`, `TTT_TOOL_CHARS=0`, `TTT_TOOL_TIMEOUT=soon`, `max_steps = x` in `ttt/tools` | `DeviceError`, and the message names the source |
+| the order: flag 2, variable 3, agent 4, `ttt/tools` 5 | 2; without the flag 3; without the variable 4; without the agent 5; with none 12 |
 
 - [ ] **Step 2: See them fail; commit.**
 - [ ] **Step 3: Write `bin/tiinytools.py`.**
@@ -283,13 +288,13 @@ Group `model`:
 
 **Files:**
 - Create: `bin/tiiny-chat.py`, `tests/mcp_echo.py`
-- Modify: `bin/tiinytools.py` (`read_mcp`, `server_env`), `bin/ttt` (`-M|--mcp` in the parser, repeatable; a `chat_with_tools` function; the eight arms), `bin/tiiny-decide.py`, `bin/tiiny-help.py`
+- Modify: `bin/tiinytools.py` (`read_mcp`, `server_env`), `bin/ttt` (`-M|--mcp` in the parser, repeatable; `--max-steps N`; a `chat_with_tools` function; the eight arms), `bin/tiiny-decide.py`, `bin/tiiny-help.py`
 - Test: `tests/test_tools.py` (groups `mcpfile`, `mcp`)
 
 **Interfaces:**
 - `read_mcp(paths: list[str]) -> dict`: the joined `{"mcpServers": {…}}`. A file that is not JSON, has no `mcpServers` map, or repeats a server name is `ValueError` with a message that names the file and the server.
 - `server_env(environ, own: dict) -> dict`: what ttt adds to the client's default list for one server. It is the pass-list names that `environ` holds, with `own` (the server's `env` map from the file) laid over them, less every name that a deny pattern matches. `read_mcp` puts the result under the server's `env`. ttt does not copy the whole environment.
-- `tool_env_lists() -> (pass: list[str], deny: list[str])` reads `ttt/tool-env` in the config directory: lines `pass = NAME` and `deny = PATTERN` (shell globs, `#` comments, the line form of `ttt/models`). No file means no pass names. The deny list always starts with `TIINY_*`, `WOOLLAMA*`, `TTT_*`, `TL_*`; the file cannot take those away. Deny wins over pass and over `own`; a name that is dropped from `own` gets one `warn` line with the name, never the value.
+- `tool_env_lists() -> (pass: list[str], deny: list[str])` reads `ttt/tools` in the config directory: lines `pass = NAME` and `deny = PATTERN` (shell globs, `#` comments, the line form of `ttt/models`). No file means no pass names. The deny list always starts with `TIINY_*`, `WOOLLAMA*`, `TTT_*`, `TL_*`; the file cannot take those away. Deny wins over pass and over `own`; a name that is dropped from `own` gets one `warn` line with the name, never the value.
 - `tiiny-chat.py --who CMD [--mcp FILE]… [--max-steps N] [--max-tokens N] [--system TEXT]…`: the user message on stdin, the answer on stdout. The model is `d.require_chat_model()`, so `TTT_CHAT_MODEL` and `TTT_CHAT_ROLE` apply. Each `--system` text is one part of the system message, in order; the agent body (from `TTT_SYSTEM_FILE`) is the first.
 - bash: `chat_with_tools USER_TEXT [SYSTEM_TEXT]` finds the Python with `code_py`, sets `FASTMCP_ENV_FILE=/dev/null`, and runs the runner. No fastmcp: `missing "fastmcp for -M" "install fastmcp, or name a python that has it in TTT_CODE_PY"` (exit 3). The check runs before the device is asked anything.
 - `tests/mcp_echo.py`: tools `echo(text)`, `env()` (its environment as text), `big(n)` (n characters), `wait(seconds)`, `die()` (the server exits).
@@ -301,15 +306,15 @@ Group `model`:
 | mcpfile | two files, different servers | one map with both |
 | mcpfile | the same server name in two files; in one file and the agent's | exit 2; the message names the server |
 | mcpfile | not JSON; no `mcpServers`; `-M nope` | exit 2; no device request |
-| mcpfile | `server_env` with `TIINY_AUTH_KEY`, `TIINY_API_KEY`, `TIINY_KEY`, `TIINY_TOKEN`, `TIINY_TOKEN_FILE`, `TIINY_MAIN_PASSWORD`, `TIINY_HOST`, `WOOLLAMA_URL`, `TTT_X`, `TL_Y`, `OTHER_SECRET` in the environment, no `tool-env` file | an empty map |
+| mcpfile | `server_env` with `TIINY_AUTH_KEY`, `TIINY_API_KEY`, `TIINY_KEY`, `TIINY_TOKEN`, `TIINY_TOKEN_FILE`, `TIINY_MAIN_PASSWORD`, `TIINY_HOST`, `WOOLLAMA_URL`, `TTT_X`, `TL_Y`, `OTHER_SECRET` in the environment, no `ttt/tools` file | an empty map |
 | mcpfile | the same with `pass = OTHER_SECRET` and `pass = TIINY_*` | only `OTHER_SECRET` |
 | mcpfile | `deny = OTHER_*` and `pass = OTHER_SECRET` | an empty map |
 | mcpfile | a server `env` map with `MODE` and `TTT_X` | `MODE` stays; `TTT_X` goes, with one stderr line that names it and not its value |
-| mcpfile | a `tool-env` line that is neither `pass =` nor `deny =` | exit 2; the message names the file and the line number |
+| mcpfile | a `ttt/tools` line that is neither `pass =` nor `deny =` | exit 2; the message names the file and the line number |
 | mcp | `ttt ask -M echo.json "say hi"`, scripted call to `echo` | the final text on stdout; the device saw the tool list and the `tool` message |
 | mcp | the same on `prompt`, `code`, `review`, `judge`, `options`, `decide`, `dialog --via terminal` | each command's own output shape, built from the final text |
 | mcp | scripted call to `env` | with each credential name above and `OTHER_SECRET` set in the test's environment, the `tool` message has none of them and no key value. This also pins the client's default: a fastmcp that starts to pass the whole environment turns it red |
-| mcp | the same with `pass = OTHER_SECRET` in `tool-env` | the `tool` message has `OTHER_SECRET` and no `TIINY_`, `WOOLLAMA`, `TTT_` or `TL_` name |
+| mcp | the same with `pass = OTHER_SECRET` in `ttt/tools` | the `tool` message has `OTHER_SECRET` and no `TIINY_`, `WOOLLAMA`, `TTT_` or `TL_` name |
 | mcp | `-v` | one stderr line for each call with the tool name and a time; no argument text, no result text |
 | mcp | no `-v` | no tool line |
 | mcp | call to `big(20000)` | 8000 characters and the cut line |
@@ -318,6 +323,10 @@ Group `model`:
 | mcp | a tool call at every step, `TTT_MAX_STEPS=2` | exit 1, one line on stderr |
 | mcp | agent with `mcp: echo` and `-M other.json` | both servers' tools are in the request |
 | mcp | agent with `max_steps: 1` | one tool step |
+| mcp | agent with `max_steps: 1` and `TTT_MAX_STEPS=2`; then also `--max-steps 3` | two tool steps; then three |
+| mcp | `--max-steps 2` on `ttt ask --code` | two tool steps |
+| mcp | `ttt prompt hi --max-steps 2` with no `-M` and no agent with tools | exit 2: the flag is for a command that runs tools |
+| mcp | `TTT_VIA_WOOLLAMA=1` with `-M echo` on `code`, `review`, `judge`, `decide`; the same with `-A terse`, `--model X`, `--max-steps 2` | exit 2; the message names `TTT_VIA_WOOLLAMA`; no request to the device or to woollama |
 | mcp | `PY` with no fastmcp and no `TTT_CODE_PY` | exit 3, the hint, no device request |
 | mcp | `ttt say -M echo.json hi` | exit 2: `-M is for the chat commands` |
 
@@ -403,3 +412,5 @@ Group `model`:
 - A jail for `-M` servers (spec, open point 4).
 - The key cache, the tutorial mode, zsh and fish completion.
 - Removal of `ttt do` (it comes with the plugin design).
+- Tools, agents or `--model` on the woollama path. Teague's idea for later (2026-12-23): woollama looks like one more configuration, as in `-C woollama`, and `TTT_VIA_WOOLLAMA` goes.
+- A security model for tools as a whole (see "Known risk, accepted").
