@@ -549,7 +549,7 @@ def model():
     n = len(dev.requests)
     r = no_tty(ttt(h, "prompt", "hi", "--model", "nobody/none"), env, cwd=h.root)
     check("--model names a model that is not installed: exit 1, it says so, and nothing is asked or started",
-          r[0] == 1 and "not installed" in r[2] and "--model-list" not in r[2] and not chats(dev, n)
+          r[0] == 1 and "not installed" in r[2] and "--model-list" in r[2] and not chats(dev, n)
           and not [q for q in dev.requests[n:] if q["path"].endswith("/start")], (r, dev.requests[n:]))
     n = len(dev.requests)
     r = no_tty(ttt(h, "prompt", "hi", "--model", EMB), env, cwd=h.root)
