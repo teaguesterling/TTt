@@ -219,6 +219,27 @@ def no_site_detail(tmp, deb):
     check("no address except the vendor's fixed ones and loopback", not pub, pub[:5])
 
 
+def empty_file(tmp):
+    print("== one size rule: a file is its size rounded up to 1 KiB (empty is 0), a folder or link is 1 ==")
+    repo = make_repo(os.path.join(tmp, "e"))
+    os.makedirs(os.path.join(repo, "share", "empty-dir-test"), exist_ok=True)
+    open(os.path.join(repo, "share", "empty-dir-test", "empty"), "w").close()
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "empty file")
+    out = os.path.join(tmp, "e", "out")
+    os.makedirs(out)
+    r = build(repo, out)
+    deb = r.stdout.split(None, 1)[1].strip() if r.returncode == 0 and r.stdout.strip() else None
+    if not deb:
+        check("the build with an empty file succeeds", False, (r.returncode, r.stderr))
+        return
+    rows = [ln.split(None, 5) for ln in listing(deb)]
+    kib = sum(-(-int(c[2]) // 1024) if c[0][0] == "-" else 1 for c in rows)
+    has = [c for c in rows if c[0][0] == "-" and int(c[2]) == 0 and c[5].endswith("empty-dir-test/empty")]
+    check("an empty regular file counts 0 in Installed-Size, as the test counts it",
+          bool(has) and field(deb, "Installed-Size") == str(kib), (field(deb, "Installed-Size"), kib, bool(has)))
+
+
 def maintainer(tmp):
     print("== the maintainer line comes from the environment ==")
     repo = make_repo(os.path.join(tmp, "m"))
@@ -253,11 +274,14 @@ def repeatable(tmp):
     check("a SOURCE_DATE_EPOCH from outside does not change the bytes (the commit time rules)", sums[0] == sums[2], sums)
     out = os.path.join(tmp, "r", "out5")
     os.makedirs(out)
-    r = run(["taskset", "-c", "0", "bash", os.path.join(repo, SCRIPT), out], cwd=repo)
-    check("on one CPU the bytes are the same as on all of them", r.returncode == 0 and r.stdout.split()[0] == sums[0], (r.stdout, r.stderr))
+    cpu = str(min(os.sched_getaffinity(0)))  # a job may not have CPU 0
+    r = run(["taskset", "-c", cpu, "bash", os.path.join(repo, SCRIPT), out], cwd=repo)
+    one = r.stdout.split()[0] if r.returncode == 0 and r.stdout.split() else None
+    check("on one CPU (%s) the bytes are the same as on all of them" % cpu, one == sums[0], (r.returncode, r.stdout, r.stderr))
     full = git(repo, "rev-parse", "HEAD").stdout.strip()
+    built = r.stdout.split(None, 1)[1].strip() if one else None
     check("the sha in the version is the first 7 characters of the full sha",
-          ("." + full[:7] + "-1homelab1") in field(r.stdout.split(None, 1)[1].strip(), "Version"), full)
+          bool(built) and ("." + full[:7] + "-1homelab1") in field(built, "Version"), (full, built))
     old = os.umask(0o077)
     try:
         out = os.path.join(tmp, "r", "out3")
@@ -337,6 +361,7 @@ def main():
             repo, out, deb, member = built
             no_site_detail(tmp, deb)
             installed_layout(tmp, deb)
+        empty_file(tmp)
         maintainer(tmp)
         repeatable(tmp)
         # read-only files in the unpacked tree stop the folder from being removed

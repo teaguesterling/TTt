@@ -78,9 +78,9 @@ ln -s ../lib/ttt/bin/ttt "$pkg/usr/bin/ttt"
 chmod 0644 "$pkg/DEBIAN/md5sums"
 
 # Installed-Size from the file sizes only (du counts disk blocks, which differ by host):
-# each regular file rounded up to 1 KiB, plus 1 for each folder and link, DEBIAN not counted.
-installed=$(find "$pkg" -path "$pkg/DEBIAN" -prune -o \( -type f -printf '%s\n' -o -printf '0\n' \) \
-  | awk '{ n += ($1 > 0) ? int(($1 + 1023) / 1024) : 1 } END { print n + 0 }')
+# each regular file rounded up to 1 KiB (an empty file is 0), plus 1 for each folder and link, DEBIAN not counted.
+installed=$(find "$pkg" -path "$pkg/DEBIAN" -prune -o \( -type f -printf 'f %s\n' -o -printf 'o 0\n' \) \
+  | awk '{ n += ($1 == "f") ? int(($2 + 1023) / 1024) : 1 } END { print n + 0 }')
 cat > "$pkg/DEBIAN/control" <<CTL
 Package: ttt
 Version: $version
