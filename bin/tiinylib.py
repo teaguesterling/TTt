@@ -665,6 +665,9 @@ class Device:
                               "not-installed")
 
     def _verb(self, model, verb, timeout):
+        if os.environ.get("TTT_CHANGES_DIR"):
+            import tiinychanges
+            tiinychanges.claim("load" if verb == "start" else "unload", model, self.name, self.addr)
         self.api("/models/%s/%s" % (urllib.parse.quote(model, safe=""), verb), {}, timeout=timeout)
 
     def stop(self, model):
@@ -1204,8 +1207,29 @@ def vendor_flags(passthrough=False, address=True):
     return flags
 
 
+def _claim_vendor(flags, args):
+    """Record who asks the vendor CLI for a model change. The unit comes from what the CLI gets."""
+    import tiinychanges
+    change = tiinychanges.vendor_change(args)
+    if not change:
+        return
+    given = dict(zip(flags, flags[1:]))  # --config PATH, --device-address ADDR
+    words = [w for a in args for w in a.split("=", 1)]
+    given.update({k: v for k, v in zip(words, words[1:]) if k in tiinychanges.TAKES_VALUE})
+    path = given.get("--config") or _expand(VENDOR_DEFAULT)
+    try:
+        addr = given.get("--device-address") or _vendor_address(path)
+    except DeviceError:
+        addr = ""
+    name = os.path.splitext(os.path.basename(path))[0]
+    unit = name if "--config" in given else os.environ.get("TTT_DEVICE") or name
+    tiinychanges.claim(change[0], change[1], "" if unit == "config" else unit, addr or "")
+
+
 def exec_vendor(flags, args):
     sys.stdout.flush()
+    if os.environ.get("TTT_CHANGES_DIR"):
+        _claim_vendor(flags, args)
     try:
         os.execvp("tiiny", ["tiiny"] + flags + args)
     except FileNotFoundError:

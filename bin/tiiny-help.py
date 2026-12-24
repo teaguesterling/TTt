@@ -280,7 +280,7 @@ def render(cmd, width):
 # --- completion ----------------------------------------------------------------
 # The flags come from HELP, so help and completion cannot disagree.
 
-GLOBAL = ["-C", "--config", "--device", "-R", "--restore", "--keep", "-q", "--quiet",
+GLOBAL = ["-C", "--config", "--device", "-R", "--restore", "--keep", "--why", "-q", "--quiet",
           "-v", "--verbose"]
 PICKS = {"--engine": ["tiiny", "rapidocr"], "--batch-format": ["lines", "jsonl", "yaml"]}
 LISTS = {"--model": "--model-list", "--voice": "--voice-list", "--engine": "--engine-list"}
