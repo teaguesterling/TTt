@@ -1190,6 +1190,37 @@ $ ttt dialog --choices Tea --choices Coffee "Which one?"
 Coffee
 ```
 
+### Agents: a system prompt in a file
+
+An agent is one markdown file. Its text is the system prompt. Its first lines, between two `---` lines, can name a model and a template:
+
+```
+---
+description: One-word answers.
+model: fast
+---
+Answer in one word.
+```
+
+`-A` (or `--agent`) uses it on the eight chat commands: `ask`, `prompt`, `dialog`, `options`, `judge`, `decide`, `code` and `review`. The transcript below is from the test device of the test suite, not from a real unit.
+
+```
+$ ttt ask --agent-list
+terse	One-word answers.
+$ ttt ask -A terse "what colour is the sky"
+Blue.
+```
+
+- A name, such as `-A terse`, is `agents/terse.md` in the ttt config directory. A value with a `/` is a file, as for `-T`.
+- The agent's text goes first in the system message. A command with a prompt of its own (`review`, `judge`, `decide`, `options`) keeps that prompt after it.
+- The model order is `--model`, then the agent's `model:`, then `--smart`, then the command's usual model. `--model-list` prints the installed chat models, first the one that the command would use.
+- `-T` on the command line wins over the agent's `template:`.
+- A key that ttt does not read (such as `tools:` in a Claude Code agent file) gives a warning, and the file still works.
+- An agent that names tools (`mcp:` or `builtin:`) is refused for now: tools for agents come in a later version.
+- With `TTT_VIA_WOOLLAMA=1`, the router picks the model. So `-A`, `--model` and `--model-list` are refused on `code`, `review`, `judge` and `decide`.
+
+`ttt do` still works, and it will move to a plugin. `ttt help` no longer lists it.
+
 ### Image: see the picture
 
 `ttt image` writes a PNG and prints its path. Three flags let you see it.

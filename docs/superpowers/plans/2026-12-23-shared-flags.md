@@ -159,7 +159,7 @@ Run a test file with `python3 tests/<file>.py [group …]`. Before a stage's pul
 | `ttt music -T pantry hi`, `ttt image -T pantry hi` | the request has the filled text |
 | `ttt embed -T passage a b` with the template `passage: {{input}}` | the embed request has `passage: a` and `passage: b` |
 | `ttt rerank q -T passage a b` | the candidates are `passage: a` and `passage: b`; the query is `q` |
-| `ttt models -T pantry`, `ttt status -T pantry` | exit 2: `--template (-T) is for a command that takes a text`; no device request (finding F5: the message of plan B names three commands) |
+| `ttt load X -T pantry`, and the same on `logs`, `duckeye`, `ocr`, `fits` (not `models` or `status`: those hand `-T` to the vendor CLI as its own word, `bin/ttt:415`; a ruling of the build) | exit 2: `--template (-T) is for a command that takes a text`; no device request (finding F5: the message of plan B names three commands) |
 | time | `ttt prompt -T ./pantry.md hi` starts no `tiiny-names.py` (a stub `PY` wrapper counts the calls) |
 
 - [ ] **Step 2: Run, see them fail, commit the tests alone.**
