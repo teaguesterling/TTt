@@ -632,6 +632,8 @@ def lead():
         if flags:
             check("--model, %s: one line says that ttt cannot tell which models went" % what,
                   r[2].count("-R cannot tell") == 1 and "Traceback" not in r[2], r[2][-400:])
+            check("--model, %s: ttt names no model as unloaded, because it does not know" % what,
+                  "ttt load" not in r[2], r[2][-400:])
         dev.stop()
 
     h = Home()
