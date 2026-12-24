@@ -118,9 +118,9 @@
 | `PATH=/x`, `IFS=x` | the same warning; the child sees the value of the environment, as on main (only the warning half fails first) |
 | `http_proxy=x`, `Http_Proxy=x`, `TTT_volume=x` (R10) | a warning `ttt: FILE line N: NAME is not a setting`; a child of ttt does not see the name (on main it does) |
 | `HTTP_PROXY=x`, `TIINY_HOST=h` | exported, no warning |
-| `TTT_X[$(touch MARK)]=1`, `X[0]=1` | no file MARK; a warning with the line number |
+| `TTT_X[$(touch MARK)]=1`, `X[0]=1` | no file MARK; a warning with the line number (passes on main since pull request 37: a guard of the rewrite, not a failing-first row) |
 | a last line `volume = 40` with no end-of-line; a line `  volume = 40` | 40 each |
-| `x[$(touch MARK)]=1`, `a[0]=1`, `volume[$(touch MARK)] = 1` | no file MARK; a warning with the line number; the next line is read. These rows and the upper-case pair below pass on main since pull request 37: they do not fail first. They guard the rewrite of the loop, and the test commit says so |
+| `x[$(touch MARK)]=1`, `a[0]=1`, `volume[$(touch MARK)] = 1` | no file MARK; a warning with the line number; the next line is read. These rows and the upper-case pair above pass on main since pull request 37: they do not fail first. They guard the rewrite of the loop, and the test commit says so |
 | `device.kitchen.device = x` | a warning that names the line; no effect |
 | `volme = 40` | one warning on stderr with the line number; exit code of the command unchanged; `-q` does not hide it |
 | `volume = $(touch MARK)`, a value with backticks | no file MARK; the command's own "not a number" message |
