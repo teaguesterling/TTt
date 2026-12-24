@@ -581,7 +581,268 @@ def do():
     check("Tab after d does not offer do", "do" not in r[1].split(), r)
 
 
-GROUPS = {g.__name__: g for g in (find, template, agentfile, agent, model, do)}
+def asks(u):
+    """The user text of each chat request, in order."""
+    return [c["body"]["messages"][-1]["content"] for c in to.chats(u.dev)]
+
+
+def records(text):
+    """The JSON records of a --json output: one object on a line."""
+    out = [to.js(ln) for ln in text.splitlines()]
+    return out if out and all(isinstance(o, dict) for o in out) else []
+
+
+DASH = "first line\n---\nlast line"   # an answer that holds the line that parts results
+
+
+def inputs():
+    print("== many inputs: --text, --file, --batch; one result for each; records ==")
+    u = Unit(reply=["A", "B"])
+    r = u.ttt("ask", "--text", "a", "--text", "b")
+    check("ask --text a --text b: A, a line ---, B; two requests in that order",
+          r[0] == 0 and r[1] == "A\n---\nB\n" and asks(u) == ["a", "b"], (r, asks(u)))
+    first = r[1]
+    u = Unit(reply=["X", "Y"])
+    r = u.ttt("ask", "--batch", "-", "--batch-format", "yaml", stdin=first)
+    check("that output given back as a yaml batch: the items are parted at ---",
+          r[0] == 0 and asks(u) == ["A", "B"], (r, asks(u)))
+    u = Unit(reply=["X", "Y"])
+    put(os.path.join(u.cwd, "q.yaml"), "one\nmore\n---\ntwo\n")
+    r = u.ttt("ask", "--batch", "q.yaml", "--batch-format", "yaml")
+    check("ask --batch q.yaml --batch-format yaml: one request for each document",
+          r[0] == 0 and asks(u) == ["one\nmore", "two"] and r[1] == "X\n---\nY\n", (r, asks(u)))
+
+    u = Unit(reply=["A", "B"])
+    put(os.path.join(u.cwd, "x.txt"), "from x\n")
+    put(os.path.join(u.cwd, "y.txt"), "from y\n")
+    r = u.ttt("prompt", "--file", "x.txt", "--file", "y.txt")
+    check("prompt --file x --file y: one result for each file, in order",
+          r[0] == 0 and r[1] == "A\n---\nB\n" and asks(u) == ["from x", "from y"], (r, asks(u)))
+    put(os.path.join(u.cwd, "q.txt"), "first\n\nsecond\n")
+    u.dev.reply = ["A", "B"]
+    n = len(to.chats(u.dev))
+    r = u.ttt("code", "--batch", "q.txt")
+    got = asks(u)[n:]
+    check("code --batch q.txt: one result for each line",
+          r[0] == 0 and r[1].split("\n---\n") == ["A", "B\n"] and len(got) == 2
+          and "first" in got[0] and "second" in got[1], (r, got))
+    u = Unit(reply=to.ANSWER)
+    put(os.path.join(u.cwd, "q.txt"), "first\nsecond\n")
+    r = u.ttt("options", "--batch", "q.txt")
+    check("options --batch q.txt: one list for each line, parted by ---",
+          r[0] == 0 and len(to.chats(u.dev)) == 2 and r[1].count("\n---\n") == 1, (r, len(to.chats(u.dev))))
+    r = u.ttt("options", "--batch", "q.txt", "--json")
+    got = records(r[1])
+    check("options --batch --json: each record's result is a list",
+          r[0] == 0 and len(got) == 2 and all(isinstance(o.get("result"), list) for o in got)
+          and [o["text"] for o in got] == ["first", "second"], r)
+    r = u.ttt("options", "one question", "--json")
+    check("options with one input and --json: the bare list, as today",
+          r[0] == 0 and isinstance(to.js(r[1]), list), r)
+
+    for words in (("a.py", "b.py"), ("--file", "a.py", "--file", "b.py")):
+        u = Unit(reply=["RA", "RB"])
+        put(os.path.join(u.cwd, "a.py"), "alpha = 1\n")
+        put(os.path.join(u.cwd, "b.py"), "beta = 2\n")
+        r = u.ttt("review", *words)
+        got = [" ".join(str(m.get("content")) for m in c["body"]["messages"]) for c in to.chats(u.dev)]
+        parts = r[1].split("\n---\n")
+        check("review %s: two reviews, parted by ---" % " ".join(words),
+              r[0] == 0 and len(parts) == 2 and parts[0].startswith("RA\n") and parts[1].startswith("RB\n")
+              and len(got) == 2
+              and "alpha" in got[0] and "beta" in got[1] and "beta" not in got[0], (r, got))
+
+    u = Unit(reply="A")
+    r = u.ttt("ask", "hello")
+    check("ask hello: as today, no ---", r[0] == 0 and r[1] == "A\n" and asks(u) == ["hello"], (r, asks(u)))
+    r = u.ttt("ask", "hello", "--json")
+    got = records(r[1])
+    check("ask hello --json: one record",
+          r[0] == 0 and len(got) == 1 and got[0] == {"n": 1, "label": "hello", "text": "hello", "result": "A"}, r)
+
+    u = Unit(reply="A")
+    r = u.ttt("dialog", "--via", "terminal", "--text", "a", "--text", "b")
+    check("dialog --text a --text b: one request, with a, a blank line, b",
+          r[0] == 0 and asks(u) == ["a\n\nb"], (r, asks(u)))
+    u = Unit(reply="A")
+    put(os.path.join(u.cwd, "x.txt"), "from x\n")
+    r = u.ttt("dialog", "--via", "terminal", "--file", "x.txt", "--text", "b")
+    check("dialog joins --text and --file in the order of the input set (--text first)",
+          r[0] == 0 and asks(u) == ["b\n\nfrom x"], (r, asks(u)))
+    u = Unit(reply=to.ANSWER)
+    r = u.ttt("options", "--pick", "--via", "zenity", "--text", "a", "--text", "b", DISPLAY=":9")
+    said = asks(u)
+    check("options --pick --text a --text b: one request, with both texts joined",
+          len(said) == 1 and "a\n\nb" in said[0], (r, said))
+
+    # image, say, music: one file for each input, and the paths on stdout.
+    u = Unit()
+    r = u.ttt("image", "--text", "a fox", "--text", "a hen", "--out", "p.png")
+    argv = open(u.h.tiiny_log).read() if os.path.exists(u.h.tiiny_log) else ""
+    files = sorted(f for f in os.listdir(u.cwd) if f.startswith("p"))
+    check("image --text a --text b --out p.png: p-1.png and p-2.png, the two paths on stdout, no ---",
+          r[0] == 0 and files == ["p-1.png", "p-2.png"] and r[1].split() == ["p-1.png", "p-2.png"]
+          and "---" not in r[1], (r, files, argv[-200:]))
+    r = u.ttt("image", "--text", "a", "--text", "b", "--json")
+    got = records(r[1])
+    check("image --json: two records, and each result is a path to a file",
+          r[0] == 0 and len(got) == 2 and all(os.path.exists(os.path.join(u.cwd, o.get("result", "/nope"))) for o in got)
+          and got[0]["result"] != got[1]["result"], r)
+    r = u.ttt("image", "--text", "a", "--text", "b", "--out", "-")
+    check("image with two inputs and --out -: exit 2", r[0] == 2 and "--out -" in r[2], r)
+    u = Unit(pantry="A wet street at night. {{input}}")
+    put(os.path.join(u.cwd, "subjects.txt"), "a fox\na hen\n")
+    r = u.ttt("image", "-T", "pantry", "--batch", "subjects.txt", "--out", "s.png")
+    argv = open(u.h.tiiny_log).read() if os.path.exists(u.h.tiiny_log) else ""
+    check("image -T NAME --batch: one picture for each line, each with the template filled",
+          r[0] == 0 and "A wet street at night. a fox" in argv and "A wet street at night. a hen" in argv
+          and sorted(f for f in os.listdir(u.cwd) if f.startswith("s-")) == ["s-1.png", "s-2.png"], (r, argv[-300:]))
+    u = Unit()
+    r = u.ttt("say", "--text", "one", "--text", "two", "--out", "v.wav")
+    got = [b["input"] for b in u.bodies("/audio/speech")]
+    check("say --text a --text b --out v.wav: two requests, v-1.wav and v-2.wav, the paths on stdout",
+          r[0] == 0 and got == ["one", "two"] and r[1].split() == ["v-1.wav", "v-2.wav"]
+          and all(os.path.exists(os.path.join(u.cwd, f)) for f in ("v-1.wav", "v-2.wav")), (r, got))
+    r = u.ttt("music", "--text", "rain", "--text", "sun", "--seconds", "5", "--out", "m.wav")
+    got = [q for q in u.dev.requests if "/music/generate" in q["path"]]
+    check("music --text a --text b --out m.wav: two requests, m-1.wav and m-2.wav, the paths on stdout",
+          r[0] == 0 and len(got) == 2 and "rain" in str(got[0]["body"]) and "sun" in str(got[1]["body"])
+          and r[1].split() == ["m-1.wav", "m-2.wav"], (r, [q["path"] for q in got]))
+
+    # Records.
+    u = Unit(reply=["A", DASH])
+    r = u.ttt("ask", "--text", "a", "--text", "b", "--json")
+    got = records(r[1])
+    check("ask --json: one JSON object on a line for each input, with n, label, text, result",
+          r[0] == 0 and got == [{"n": 1, "label": "a", "text": "a", "result": "A"},
+                                {"n": 2, "label": "b", "text": "b", "result": DASH}], r)
+    as_json = r[1]
+    u = Unit(reply=["X", "Y"])
+    r = u.ttt("ask", "--batch", "-", "--batch-format", "jsonl", stdin=as_json)
+    check("the --json output as a jsonl batch: the items are the results, not the inputs",
+          r[0] == 0 and asks(u) == ["A", DASH], (r, asks(u)))
+    u = Unit(reply=["A", DASH])
+    r = u.ttt("ask", "--text", "a", "--text", "b", "--yaml")
+    docs = r[1].split("\n---\n")
+    check("ask --yaml: two documents, each starts with n:",
+          r[0] == 0 and len(docs) == 2 and docs[0].startswith("n: 1\n") and docs[1].startswith("n: 2\n"), r)
+    as_yaml = r[1]
+    u = Unit(reply=["X", "Y"])
+    r = u.ttt("ask", "--batch", "-", "--batch-format", "yaml", stdin=as_yaml)
+    check("the --yaml output as a yaml batch: two items, and the second holds its --- line whole",
+          r[0] == 0 and asks(u) == ["A", DASH], (r, asks(u)))
+    for name, text in (("a first line that starts with four spaces", "    indented\nnext"),
+                       ("a line that ends in a space", "ends in a space \nnext"),
+                       ("a blank line inside", "top\n\nbottom"),
+                       ("a tab and a colon", "key: value\n\tindented"),
+                       ("a control character", "bell\x07 here")):
+        u = Unit(reply=[text, "B"])
+        r = u.ttt("ask", "--text", "a", "--text", "b", "--yaml")
+        u2 = Unit(reply=["X", "Y"])
+        r2 = u2.ttt("ask", "--batch", "-", "--batch-format", "yaml", stdin=r[1])
+        check("--yaml with %s reads back the same" % name,
+              r[0] == 0 and r2[0] == 0 and asks(u2) == [text, "B"], (r, r2, asks(u2)))
+    u = Unit(reply=["A", "B"])
+    put(os.path.join(u.cwd, "b.jsonl"),
+        '{"text": "x"}\n{"n": 2, "label": "l", "text": "in", "result": "out"}\n{"n": 3, "label": "l", "text": "in", "error": "refused"}\n')
+    r = u.ttt("ask", "--batch", "b.jsonl", "--batch-format", "jsonl")
+    check("a jsonl batch with a text line, a record and an error record: items x and the result; one warning for record 3",
+          r[0] == 0 and asks(u) == ["x", "out"] and r[2].count("3") >= 1 and "error" in r[2], (r, asks(u)))
+    u = Unit(reply="A")
+    r = u.ttt("ask", "-T", "pantry", "--text", "a", "--json")
+    got = records(r[1])
+    check("ask -T NAME --json: the record's text is the input, not the filled text",
+          r[0] == 0 and len(got) == 1 and got[0]["text"] == "a" and asks(u) == ["Use a now"], (r, asks(u)))
+    u = Unit(reply=["A", "B"])
+    r = u.ttt("ask", "-T", "pantry", "--text", "a", "--text", "b")
+    check("ask -T NAME with two inputs: the template is applied to each",
+          r[0] == 0 and asks(u) == ["Use a now", "Use b now"], (r, asks(u)))
+
+    # embed and rerank keep --file as one item for each line (ruling 12).
+    u = Unit()
+    put(os.path.join(u.cwd, "a.txt"), "a1\na2\n")
+    put(os.path.join(u.cwd, "b.txt"), "b1\n")
+    r = u.ttt("embed", "--file", "a.txt", "--file", "b.txt")
+    got = u.bodies("/embeddings")
+    check("embed --file a --file b: one request with the lines of a, then those of b",
+          r[0] == 0 and len(got) == 1 and got[0]["input"] == ["a1", "a2", "b1"], (r[0], r[2][-300:], got))
+    u = Unit()
+    put(os.path.join(u.cwd, "l.txt"), "l1\nl2\n")
+    r = u.ttt("embed", "--file", "l.txt")
+    one = u.bodies("/embeddings")
+    r2 = u.ttt("embed", "--batch", "l.txt")
+    two = u.bodies("/embeddings")
+    check("embed --file l.txt: one item for each line, as today", r[0] == 0 and one[0]["input"] == ["l1", "l2"], (r, one))
+    check("embed --batch l.txt: the same request and result as --file",
+          r2[0] == 0 and len(two) == 2 and two[1]["input"] == ["l1", "l2"] and r2[1] == r[1], (r2, two))
+    r = u.ttt("rerank", "which", "--file", "l.txt")
+    got = u.bodies("/rerank")
+    check("rerank --file l.txt: one candidate for each line, as today",
+          r[0] == 0 and len(got) == 1 and got[0]["documents"] == ["l1", "l2"], (r[0], r[2][-300:], got))
+
+    # A failed input.
+    five = ["--text", "one", "--text", "two", "--text", "three", "--text", "four", "--text", "five"]
+    u = Unit(reply=["R1", "R2", "R3", "R4", "R5"])
+    u.dev.nth = {"/chat/completions": {3: 500}}
+    r = u.ttt("ask", *five)
+    check("five inputs, a 500 on the third: two results on stdout, stderr names input 3, exit not 0, no fourth request",
+          r[0] != 0 and r[1] == "R1\n---\nR2\n" and "input 3" in r[2] and len(to.chats(u.dev)) == 3,
+          (r, len(to.chats(u.dev))))
+    u = Unit(reply=["R1", "R2", "R3", "R4", "R5"])
+    u.dev.nth = {"/chat/completions": {3: 413}}
+    r = u.ttt("ask", *five)
+    check("five inputs, a 413 on the third: five results, the third is ERROR<TAB>label, a warning with input 3, exit 1, five requests",
+          r[0] == 1 and r[1].split("\n---\n") == ["R1", "R2", "ERROR\tthree", "R4", "R5\n"]
+          and "input 3" in r[2] and len(to.chats(u.dev)) == 5, (r, len(to.chats(u.dev))))
+    u = Unit(reply=["R1", "R2", "R3", "R4", "R5"])
+    u.dev.nth = {"/chat/completions": {3: 413}}
+    r = u.ttt("ask", *five, "--json")
+    got = records(r[1])
+    check("the same with --json: the third record has error and no result",
+          r[0] == 1 and len(got) == 5 and "error" in got[2] and "result" not in got[2]
+          and got[3].get("result") == "R4", r)
+    u = Unit(reply="A")
+    r = u.ttt("ask", "--text", "a" * 60 + "\nsecond line", "--text", "b", "--json")
+    got = records(r[1])
+    check("a label is one line of 40 characters at most",
+          r[0] == 0 and len(got) == 2 and got[0]["label"] == "a" * 40, r)
+
+    # Usage errors, before the device is asked.
+    u = Unit()
+    for words, why in ((("ask", "--batch-format", "yaml", "x"), "--batch-format with no --batch"),
+                       (("ask", "--file", "-", "--batch", "-"), "- named twice"),
+                       (("ask", "--text", "", "--text", "b"), "an empty input"),
+                       (("ask", "--batch", "nope.txt"), "a batch file that is not there"),
+                       (("ask", "--text", "a", "--json", "--yaml"), "--json with --yaml")):
+        r = u.ttt(*words)
+        check("%s: exit 2, and the device is not asked" % why,
+              r[0] == 2 and r[2].startswith("ttt ask") and "Traceback" not in r[2] and not to.chats(u.dev), r)
+
+    # -R: once, after the last input.
+    u = Unit()
+    r = u.ttt("-R", "image", "--text", "a", "--text", "b", "--out", "r.png")
+    starts = [q["path"] for q in u.dev.requests if q["path"].endswith(("/start", "/stop"))]
+    check("-R with two pictures: the picture model is loaded once and unloaded once, after the last",
+          r[0] == 0 and len([p for p in starts if p.endswith("/start")]) == 1
+          and len([p for p in starts if p.endswith("/stop")]) == 1 and starts[-1].endswith("/stop")
+          and all(os.path.exists(os.path.join(u.cwd, f)) for f in ("r-1.png", "r-2.png"))
+          and QIMG not in u.dev.running, (r[0], r[2][-300:], starts, u.dev.running))
+
+    # The fast path: one input starts no input helper.
+    u = Unit(reply=["A", "B", "C"])
+    count = os.path.join(u.h.root, "items.count")
+    td.script(os.path.join(u.h.bin, "python3"),
+              '#!/bin/sh\ncase " $* " in *tiiny-items.py*) echo x >> %s;; esac\nexec %s "$@"\n'
+              % (count, shutil.which("python3")))
+    r = u.ttt("ask", "hello")
+    n1 = len(open(count).read().split()) if os.path.exists(count) else 0
+    r2 = u.ttt("ask", "--text", "a", "--text", "b")
+    n2 = len(open(count).read().split()) if os.path.exists(count) else 0
+    check("ask hello starts no tiiny-items.py; two inputs start it",
+          r[0] == 0 and r2[0] == 0 and n1 == 0 and n2 >= 1, (r[0], r2, n1, n2))
+
+
+GROUPS = {g.__name__: g for g in (find, template, agentfile, agent, model, do, inputs)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:

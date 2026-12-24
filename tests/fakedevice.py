@@ -13,6 +13,7 @@ percent of the NPU}; unlisted models take 10), `refuse` (models whose start gets
 an error), `music` (False: the music routes 404; "fail": they report an error),
 `logs` (serve the model-log API), `mgmt` (False: /api/v1/models/* 404), `port` (default ephemeral),
 `errors` ({path suffix: after}: HTTP 500 for that path once a request whose path ends in `after` came; "" is always),
+`nth` ({path suffix: {n: status}}: the n-th request for that path, counted from 1, gets that HTTP status),
 `replies` ({path suffix: body}: that reply, 200, in place of the built-in one). With `npu` set, a start that does
 not fit unloads the largest loaded models until it does, as the real device does.
 """
@@ -52,7 +53,8 @@ class FakeDevice:
                  locked=False, cut=False, delay=0.0, ipv6=False, gone=False, installed=None,
                  pending=0, npu=None, refuse=(), music=True, logs=False, port=0, mgmt=True,
                  replies=None, finish="stop", slow=None, info=True, bad_states=(), strict_chat=False,
-                 errors=None):
+                 errors=None, nth=None):
+        self.nth = nth or {}  # {path suffix: {n: status}}: that status for the n-th request of the path
         self.errors = errors or {}  # {path suffix: after}: a 500, once a request for `after` came ("": always)
         self.strict_chat = strict_chat  # True: chat for a model that is not loaded is a 404, as on a real unit
         self.finish = finish
@@ -155,6 +157,12 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if path.endswith(suffix) and (not after or any(q["path"].endswith(after)
                                                            for q in d.requests[:-1])):
                 return self.send(500, b"Internal Server Error", "text/plain")
+        for suffix, which in d.nth.items():
+            n = sum(q["path"].endswith(suffix) for q in d.requests)
+            if path.endswith(suffix) and n in which:
+                if suffix.endswith("/chat/completions") and isinstance(d.reply, list) and len(d.reply) > 1:
+                    d.reply.pop(0)  # the refused request uses up its reply
+                return self.send(which[n], {"error": {"message": "refused by the fake device"}})
         for suffix, reply in d.replies.items():
             if path.endswith(suffix):
                 return self.send(200, reply)
