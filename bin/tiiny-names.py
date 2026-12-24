@@ -85,13 +85,18 @@ def _scalar(text):
 def split_agent(path):
     """(frontmatter lines, body) of an agent file. No frontmatter: all of it is the body.
     The file is UTF-8 (a byte order mark is skipped) and at most LIMIT bytes."""
+    big = BadAgent("the file is larger than 4 MiB, the limit for an agent")
+    if not os.path.isfile(path):          # a FIFO or a device would hang or never end
+        raise BadAgent("%s is not a regular file" % path)
     if os.path.getsize(path) > LIMIT:
-        raise BadAgent("the file is larger than 4 MiB, the limit for an agent")
+        raise big
     try:
         with open(path, encoding="utf-8-sig", newline="") as f:
             text = f.read(LIMIT + 1)
     except UnicodeDecodeError:
         raise BadAgent("the file is not UTF-8 text") from None
+    if len(text) > LIMIT:                 # it grew after its size was read
+        raise big
     lines = text.split("\n")
     if lines[0].rstrip("\r") != "---":
         return [], text
