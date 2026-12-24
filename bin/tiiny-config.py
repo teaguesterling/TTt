@@ -143,6 +143,8 @@ def change(env, device, new):
     first of them, or comes last. Lines are split on \\n only, and each other line
     keeps its bytes. -> how many lines went."""
     path = settings_file()
+    if new is None and not os.path.exists(path):
+        return 0                          # nothing to take out: make no folder
     with locked(path):
         return _change(path, env, device, new)
 
@@ -150,18 +152,24 @@ def change(env, device, new):
 @contextlib.contextmanager
 def locked(path):
     """One writer at a time: a second ttt waits here, then reads what the first
-    wrote. The lock is on the folder of the file, so no lock file stays behind."""
+    wrote. The lock is on the folder of the file, so no lock file stays behind.
+    A folder that can be written but not opened (mode 0300) gets no lock."""
     folder = os.path.dirname(os.path.realpath(path))
+    fd = None
     try:
         os.makedirs(folder, mode=0o700, exist_ok=True)
         fd = os.open(folder, os.O_RDONLY)
+    except PermissionError:
+        pass
     except OSError as e:
         raise t.DeviceError("cannot write %s: %s" % (path, e), "config") from None
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        if fd is not None:
+            fcntl.flock(fd, fcntl.LOCK_EX)
         yield
     finally:
-        os.close(fd)
+        if fd is not None:
+            os.close(fd)
 
 
 def _change(path, env, device, new):
