@@ -93,6 +93,13 @@ def reap(procs):
             time.sleep(0.05)
 
 
+def clean_up():
+    """End what the servers left. One more ctrl-c must not stop this in the middle,
+    so from here SIGINT is ignored: the run is at its end anyway."""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    reap(descendants())
+
+
 async def converse(a, messages):
     try:
         config = tiinytools.read_mcp(a.mcp)
@@ -138,7 +145,7 @@ async def converse(a, messages):
     finally:
         # Also after a time limit or ctrl-c: what is still below this process now is
         # what the servers left (see adopt_orphans).
-        reap(descendants())
+        clean_up()
     if answer is None:
         raise t.DeviceError("no answer in %d steps with tools; --max-steps N gives the model more"
                             % steps, "tools")
@@ -158,7 +165,13 @@ def main():
     a = ap.parse_args()
     messages = json.load(sys.stdin)
     adopt_orphans()
-    t.run(a.who, lambda: print(asyncio.run(converse(a, messages))))
+
+    def answer():
+        try:
+            return asyncio.run(converse(a, messages))
+        finally:
+            clean_up()      # again: a ctrl-c can end converse() before its own clean-up is done
+    t.run(a.who, lambda: print(answer()))
 
 
 if __name__ == "__main__":

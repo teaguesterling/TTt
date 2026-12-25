@@ -1042,10 +1042,17 @@ def tools_answer(messages, max_tokens, think=False):
         try:
             out = runner.communicate(json.dumps(messages))[0]
         except KeyboardInterrupt:
+            # The signal may have come to this process alone, so the runner gets it
+            # from here too. One more ctrl-c must not cut the wait short.
+            import signal
+            before = signal.signal(signal.SIGINT, signal.SIG_IGN)
             try:
+                runner.send_signal(signal.SIGINT)
                 runner.wait(timeout=8)
             except subprocess.TimeoutExpired:
                 runner.kill()
+            finally:
+                signal.signal(signal.SIGINT, before)
             raise
     done = subprocess.CompletedProcess(argv, runner.returncode, out)
     if done.returncode:
