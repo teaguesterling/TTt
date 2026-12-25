@@ -633,6 +633,49 @@ def mcp():
         return len(started) >= 3 and gone(u) == [], (started, u.left(), p.returncode)
     case("ctrl-c in the middle of a tool call, with a child which ignores SIGINT and SIGTERM: nothing is left", ctrl_c)
 
+    def interrupted(send):
+        """ttt in the middle of a tool call, with a stubborn child; `send(p)` interrupts
+        it -> (what had started, what is left, the exit code)."""
+        u = unit([call("stubborn"), call("wait", seconds=60), "never"])
+        p = subprocess.Popen([td.TTT, "ask", "-M", "./echo.json", "x"], env=u.env, cwd=u.cwd,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             start_new_session=True)
+        end = time.time() + 40
+        while time.time() < end and not (os.path.exists(u.pids) and len(open(u.pids).read().split()) >= 3):
+            time.sleep(0.2)
+        started = open(u.pids).read().split() if os.path.exists(u.pids) else []
+        send(p)
+        try:
+            p.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            p.kill()
+        left = gone(u)
+        if left:                    # the test's own cleanup: what the run left behind
+            for pid in left:
+                try:
+                    os.kill(int(pid), 9)
+                except (OSError, ValueError):
+                    pass
+        return started, left, p.returncode
+
+    def sigint_alone():
+        started, left, code = interrupted(lambda p: os.kill(p.pid, 2))
+        return len(started) >= 3 and left == [] and code == 130, (started, left, code)
+    case("a SIGINT to the ttt process alone, in the middle of a tool call: exit 130 and nothing is left",
+         sigint_alone)
+
+    def ctrl_c_twice():
+        def send(p):
+            os.killpg(p.pid, 2)
+            time.sleep(0.5)
+            try:
+                os.killpg(p.pid, 2)
+            except OSError:
+                pass
+        started, left, code = interrupted(send)
+        return len(started) >= 3 and left == [], (started, left, code)
+    case("ctrl-c two times within a second, in the middle of a tool call: nothing is left", ctrl_c_twice)
+
     def limit():
         u = unit([call("echo", text="again")])
         r = u.ttt("ask", "-M", "./echo.json", "x", TTT_MAX_STEPS="2")
