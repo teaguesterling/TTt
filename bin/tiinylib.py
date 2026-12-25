@@ -1046,6 +1046,8 @@ def tools_answer(messages, max_tokens, think=False):
             # from here too. One more ctrl-c must not cut the wait short.
             import signal
             before = signal.signal(signal.SIGINT, signal.SIG_IGN)
+            note("ttt %s: stopped; waiting for the clean-up of the tool servers, 8 s at most"
+                 % os.environ.get("TTT_TOOLS_WHO", "chat"))
             try:
                 runner.send_signal(signal.SIGINT)
                 runner.wait(timeout=8)
