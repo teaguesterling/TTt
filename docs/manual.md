@@ -1061,7 +1061,7 @@ The commands that take a text take more than one. `--text` and `--file` can be g
 | `--batch FILE` | each line of the file that is not empty is an input |
 | `TEXT`, or `-` for a pipe | one input, as before |
 
-They add up in this order: `--text`, `--file`, `--batch`, then the argument. `-` (the pipe) can be named one time.
+They add up in this order: `--text`, `--file`, `--batch`, then the argument. The pipe can be read one time: `--file -` together with `--batch -` is an error (exit 2). Only the first argument is an input, so a second `-` as an argument is not read.
 
 What you get depends on the command:
 
