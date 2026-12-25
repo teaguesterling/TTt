@@ -96,7 +96,8 @@ def reap(procs):
 def clean_up():
     """End what the servers left. One more ctrl-c must not stop this in the middle,
     so from here SIGINT is ignored: the run is at its end anyway."""
-    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(s, signal.SIG_IGN)
     reap(descendants())
 
 
@@ -165,6 +166,12 @@ def main():
     a = ap.parse_args()
     messages = json.load(sys.stdin)
     adopt_orphans()
+
+    def stop(signum, frame):        # SIGTERM and SIGHUP end the run as ctrl-c does
+        raise KeyboardInterrupt
+    for s in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(s) == signal.SIG_DFL:   # not one that nohup set to ignore
+            signal.signal(s, stop)
 
     def answer():
         try:
