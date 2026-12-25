@@ -269,6 +269,10 @@ def shown():
     check("with no log it says that a watcher writes it", r[0] == 3 and "watcher" in r[2], r)
     r = h.ttt("changes", "--help")
     check("it has a help page", r[0] == 0 and "TTT_CHANGES_DIR" in r[1], r)
+    r = h.ttt("--help")
+    text = " ".join(r[1].split())
+    check("the help of --why says that the text is kept, so no secret belongs in it",
+          r[0] == 0 and "--why TEXT reason, for the change log; it is kept, so no secrets" in text, text[-1500:])
 
 
 GROUPS = {g.__name__: g for g in (own, vendor, names, no_terminal, who, broken, shown)}
