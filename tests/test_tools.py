@@ -637,9 +637,13 @@ def mcp():
         """ttt in the middle of a tool call, with a stubborn child; `send(p)` interrupts
         it -> (what had started, what is left, the exit code)."""
         u = unit([call("stubborn"), call("wait", seconds=60), "never"])
-        p = subprocess.Popen([td.TTT, "ask", "-M", "./echo.json", "x"], env=u.env, cwd=u.cwd,
-                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             start_new_session=True)
+        # stderr to a file, not a pipe: a program that the run leaves keeps a pipe open,
+        # and a read of it would not end.
+        errfile = os.path.join(u.cwd, "stderr.txt")
+        with open(errfile, "wb") as err:
+            p = subprocess.Popen([td.TTT, "ask", "-M", "./echo.json", "x"], env=u.env, cwd=u.cwd,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
+                                 start_new_session=True)
         end = time.time() + 40
         while time.time() < end and not (os.path.exists(u.pids) and len(open(u.pids).read().split()) >= 3):
             time.sleep(0.2)
@@ -649,7 +653,7 @@ def mcp():
             p.wait(timeout=20)
         except subprocess.TimeoutExpired:
             p.kill()
-        interrupted.err = p.stderr.read().decode("utf-8", "replace")
+        interrupted.err = open(errfile, encoding="utf-8", errors="replace").read()
         left = gone(u)
         if left:                    # the test's own cleanup: what the run left behind
             for pid in left:
@@ -672,6 +676,18 @@ def mcp():
                 and "8 s" in lines[0]), (lines, interrupted.err[-300:])
     case("ctrl-c with tools: one line on stderr says that ttt waits for the clean-up, 8 s at most",
          says_it_waits)
+
+    def ended_by(signum, group):
+        def run():
+            send = (lambda p: os.killpg(p.pid, signum)) if group else (lambda p: os.kill(p.pid, signum))
+            started, left, code = interrupted(send)
+            return len(started) >= 3 and left == [] and code in (-signum, 128 + signum), (started, left, code)
+        return run
+    for name, signum in (("SIGTERM", 15), ("SIGHUP", 1)):
+        case("a %s to the ttt process alone, in the middle of a tool call: ttt ends by it and nothing is left"
+             % name, ended_by(signum, False))
+        case("a %s to the group of ttt, as a closed terminal sends SIGHUP: nothing is left" % name
+             if signum == 1 else "a %s to the group of ttt: nothing is left" % name, ended_by(signum, True))
 
     def ctrl_c_twice():
         def send(p):
