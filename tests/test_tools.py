@@ -633,9 +633,15 @@ def mcp():
         return len(started) >= 3 and gone(u) == [], (started, u.left(), p.returncode)
     case("ctrl-c in the middle of a tool call, with a child which ignores SIGINT and SIGTERM: nothing is left", ctrl_c)
 
-    def interrupted(send):
+    def interrupted(send, ignored=()):
         """ttt in the middle of a tool call, with a stubborn child; `send(p)` interrupts
-        it -> (what had started, what is left, the exit code)."""
+        it -> (what had started, what is left, the exit code). ttt starts with the
+        signals of `ignored` set to ignore, as a background job of a script has SIGINT."""
+        import signal
+
+        def ignore():
+            for signum in ignored:
+                signal.signal(signum, signal.SIG_IGN)
         u = unit([call("stubborn"), call("wait", seconds=60), "never"])
         # stderr to a file, not a pipe: a program that the run leaves keeps a pipe open,
         # and a read of it would not end.
@@ -643,7 +649,7 @@ def mcp():
         with open(errfile, "wb") as err:
             p = subprocess.Popen([td.TTT, "ask", "-M", "./echo.json", "x"], env=u.env, cwd=u.cwd,
                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
-                                 start_new_session=True)
+                                 start_new_session=True, preexec_fn=ignore)
         end = time.time() + 40
         while time.time() < end and not (os.path.exists(u.pids) and len(open(u.pids).read().split()) >= 3):
             time.sleep(0.2)
@@ -688,6 +694,35 @@ def mcp():
              % name, ended_by(signum, False))
         case("a %s to the group of ttt, as a closed terminal sends SIGHUP: nothing is left" % name
              if signum == 1 else "a %s to the group of ttt: nothing is left" % name, ended_by(signum, True))
+
+    def background(signum):
+        def run():
+            started, left, code = interrupted(lambda p: os.kill(p.pid, signum), ignored=(2,))
+            return len(started) >= 3 and left == [] and code in (-signum, 128 + signum), (started, left, code)
+        return run
+    for name, signum in (("SIGTERM", 15), ("SIGHUP", 1)):
+        case("with SIGINT set to ignore (a background job), a %s to the ttt process alone: nothing is left"
+             % name, background(signum))
+
+    def early():
+        """The signal comes while the runner is being started: no traceback, and ttt
+        ends by the signal."""
+        code = ("import os, signal, subprocess, sys\n"
+                "sys.path.insert(0, %r)\n"
+                "real = subprocess.Popen\n"
+                "class Popen(real):\n"
+                "    def __init__(self, *a, **k):\n"
+                "        super().__init__(*a, **k)\n"
+                "        os.kill(os.getpid(), signal.SIGTERM)\n"
+                "subprocess.Popen = Popen\n"
+                "import tiinylib\n"
+                "tiinylib.tools_answer([{'role': 'user', 'content': 'x'}], 10)\n"
+                % os.path.dirname(td.TTT))
+        u = unit(["never"])
+        r = subprocess.run([sys.executable, "-c", code], env=dict(u.env, TTT_TOOLS_PY=sys.executable),
+                           cwd=u.cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        return r.returncode == -15 and "Traceback" not in r.stderr, (r.returncode, r.stderr[-300:])
+    case("a SIGTERM while the tool runner is being started: ttt ends by it, with no traceback", early)
 
     def nohup():
         import signal
