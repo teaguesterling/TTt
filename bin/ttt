@@ -530,7 +530,8 @@ Options
       put back the models that
       the device unloaded
   --why TEXT
-      reason, for the change log
+      reason, for the change log;
+      it is kept, so no secrets
   -q, --quiet
       hide progress lines
   -v, --verbose
