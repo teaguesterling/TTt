@@ -1,6 +1,9 @@
 # ttt config: lines of  KEY = VALUE.  No part of a line is ever run.
 # Copy to $XDG_CONFIG_HOME/ttt/config (or point $TTT_CONFIG at it), or let
-# `ttt config set KEY VALUE` write it.
+# `ttt config set KEY VALUE` write it. For a line of one device, such as
+# device.kitchen.volume below, the command is `ttt -C kitchen config set volume 20`:
+# `config set` takes the plain key, not the device.NAME. form. The device must
+# have a name first (`ttt config add kitchen`).
 #
 # KEY is a setting (`ttt config keys` lists them), a setting for one device
 # (device.NAME.KEY), or an upper-case environment name, which is exported.

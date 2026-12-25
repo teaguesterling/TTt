@@ -113,7 +113,7 @@ Answer in one short sentence. No lists.
 $ ttt ask -A terse "why is the sky blue?"
 Air scatters blue light most.
 $ ttt ask --agent-list
-terse
+terse	
 code	Answer a question about the code in a folder, with squackit's tools (the same as ttt ask --code).
 librarian	Answer from the passages that a search of a tiibrarian corpus finds (the same as ttt ask --librarian).
 ```
@@ -156,6 +156,8 @@ $ ttt options "what should we make for dinner"
 ```bash
 ttt options "what should we make for dinner" --pick | ttt prompt -T recipe
 ```
+
+That line needs a template `recipe`, made as in step 5: a file `templates/recipe.md` with a text such as `Give a short recipe for: {{input}}`. With no such file, `-T recipe` is an error (exit 2).
 
 `ttt dialog` is `prompt` for a person: it asks in a window, or on the terminal, and shows the answer there.
 

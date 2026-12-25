@@ -84,7 +84,7 @@ ttt config add mytiiny
 ttt config default mytiiny
 ```
 
-`ttt config add` saves a copy of the vendor config, key included, as `~/.local/tiiny/NAME.json`, readable only by you. `ttt config` lists the names with their addresses, and marks the default with `*`. `ttt config default NAME` writes `TTT_DEVICE=NAME` in the ttt config file, so `TTT_DEVICE` in your shell, `--device` and `-C` still win over it. `ttt config default --none` goes back to the unit `tiiny` is logged in to. `ttt config remove NAME` deletes that copy. None of these contacts a unit, so run `ttt -C NAME doctor` after `add`.
+`ttt config add` saves a copy of the vendor config, key included, as `~/.local/tiiny/NAME.json`, readable only by you. `ttt config` lists the names with their addresses, and marks the default with `*`. `ttt config default NAME` writes `TTT_DEVICE=NAME` in the ttt config file, so `TTT_DEVICE` in your shell, `--device` and `-C` still win over it. `ttt config default --none` goes back to the unit `tiiny` is logged in to. `ttt config remove NAME` deletes that copy. `ttt config add NAME --from FILE` names the unit of another vendor config file, not the one `tiiny` is logged in to now, and `--force` replaces a name that exists. None of these contacts a unit, so run `ttt -C NAME doctor` after `add`.
 
 With a default set, `TIINY_IP` and `TIINY_HOST` are ignored, as they are with `-C`. If a unit's address changes, run `ttt -C NAME tiiny scan` and `connect` again.
 
@@ -468,7 +468,7 @@ Sources
 
 *exit 0 · 19 s*
 
-`--raw` prints the passages and asks no model. To use it you need:
+`--raw` prints the passages and asks no model. `--topk N` sets how many passages are retrieved (default 8), and `--chars N` the longest passage in characters (default 1200). To use it you need:
 
 - a `tiibrarian` checkout, in `~/Projects/tiibrarian` or where `TIIBRARIAN_HOME` says, with what its README asks for (`cordexa` among them);
 - a Python with `duckdb` (`TIIBRARIAN_PY` names one);
@@ -879,6 +879,8 @@ The nightly backup finished.
 
 *exit 0 · 3.1 s*
 
+`asr --timestamps` puts a time before each part of the text, as `[00:01:30] …`, with one part on a line. `ttt` sends a long file in parts, and the time is the start of the part, not of each word.
+
 `listen` records from the microphone, then calls `asr`. It also needs a recorder (`parecord`, `pw-record` or `arecord`). It records *before* it checks for the model. It needs a person at a microphone, so only its help is shown.
 
 ````text
@@ -1061,7 +1063,7 @@ The commands that take a text take more than one. `--text` and `--file` can be g
 | `--batch FILE` | each line of the file that is not empty is an input |
 | `TEXT`, or `-` for a pipe | one input, as before |
 
-They add up in this order: `--text`, `--file`, `--batch`, then the argument. `-` (the pipe) can be named one time.
+They add up in this order: `--text`, `--file`, `--batch`, then the argument. The pipe can be read one time: `--file -` together with `--batch -` is an error (exit 2). Only the first argument is an input, so a second `-` as an argument is not read.
 
 What you get depends on the command:
 
@@ -1460,7 +1462,7 @@ NPU-RAM      [███████████████████         
 
 *exit 0 · 2.9 s*
 
-`logs` reads the unit's own service log (times are UTC).
+`logs` reads the unit's own service log (times are UTC). It reads the log session that runs now; `--session ID` reads an older one.
 
 ````text
 $ ttt -C mytiiny logs -n 8
