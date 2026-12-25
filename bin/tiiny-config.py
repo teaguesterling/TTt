@@ -288,8 +288,13 @@ def get(args):
 def check_value(key, kind, value):
     if "\n" in value or "\r" in value:
         raise Usage("a value is one line")
-    if kind == "int" and not (value.isascii() and value.isdigit()):
+    if kind in ("int", "count") and not (value.isascii() and value.isdigit()):
         raise Usage("%s takes a number, not '%s'" % (key, t.printable(value)))
+    if kind == "count" and int(value) < 1:
+        raise Usage("%s takes a whole number above 0, not '%s'" % (key, t.printable(value)))
+    if kind == "list" and "," in value:
+        raise Usage("%s takes names or patterns with a blank between them, not a comma; "
+                    "you can also give one on each line of the file" % key)
     if kind == "bool" and value.lower() not in BOOL:
         raise Usage("%s takes 1 or 0, not '%s'" % (key, t.printable(value)))
     if value != value.strip(WS) or value[:1] == '"' or value[-1:] == '"':

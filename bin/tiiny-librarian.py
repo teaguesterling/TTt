@@ -148,7 +148,9 @@ def main():
     # The instruction is the body of the agent file (share/agents/librarian.md, or the
     # person's own with `builtin: librarian`). The name leaves the environment:
     # tiinylib would add the body a second time, as a system message.
-    agent = os.environ.pop("TTT_SYSTEM_FILE", "") or os.path.join(
+    # With -A NAME of the person's own, the shipped file is in TTT_BUILTIN_FILE and
+    # that agent stays the system file.
+    agent = os.environ.pop("TTT_BUILTIN_FILE", "") or os.environ.pop("TTT_SYSTEM_FILE", "") or os.path.join(
         os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "share", "agents", "librarian.md")
     if not os.path.isfile(agent):
         raise SystemExit(f"tiiny-librarian: the agent file {agent} is not there; ask --librarian "
