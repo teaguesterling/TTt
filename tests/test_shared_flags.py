@@ -746,6 +746,24 @@ def inputs():
         r2 = u2.ttt("ask", "--batch", "-", "--batch-format", "yaml", stdin=r[1])
         check("--yaml with %s reads back the same" % name,
               r[0] == 0 and r2[0] == 0 and asks(u2) == [text, "B"], (r, r2, asks(u2)))
+    # Only a newline parts lines: U+2028, U+2029, U+0085 and a form feed are part of a text.
+    odd = ["a\u2028b", "c\u2029d\x85e"]
+    u = Unit(reply=list(odd))   # the test device takes the items out of its list
+    r = u.ttt("ask", "--text", "a", "--text", "b", "--json")
+    u2 = Unit(reply=["X", "Y"])
+    r2 = u2.ttt("ask", "--batch", "-", "--batch-format", "jsonl", stdin=r[1])
+    check("--json with U+2028, U+2029 and U+0085 in a result reads back as two items, the same",
+          r[0] == 0 and r2[0] == 0 and asks(u2) == odd, (r, r2, asks(u2)))
+    u = Unit(reply=["X", "Y"])
+    put(os.path.join(u.cwd, "odd.txt"), "one\u2028still one\ntwo\x0cstill two\n")
+    r = u.ttt("ask", "--batch", "odd.txt")
+    check("--batch lines: a line with U+2028 or a form feed in it is one input",
+          r[0] == 0 and asks(u) == ["one\u2028still one", "two\x0cstill two"], (r, asks(u)))
+    u = Unit(reply=["X", "Y"])
+    put(os.path.join(u.cwd, "odd.yaml"), "top\x0cmid\u2028end\n---\ntwo\x85more\n")
+    r = u.ttt("ask", "--batch", "odd.yaml", "--batch-format", "yaml")
+    check("--batch-format yaml: a form feed, U+2028 and U+0085 stay in the document as they are",
+          r[0] == 0 and asks(u) == ["top\x0cmid\u2028end", "two\x85more"], (r, asks(u)))
     # ask takes the blanks off the ends of an answer, so these go to the helper direct.
     items = os.path.join(BIN, "tiiny-items.py")
     for name, text in (("a first line that starts with four spaces", "    indented\nnext"),

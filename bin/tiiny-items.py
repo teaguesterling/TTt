@@ -35,7 +35,7 @@ def batch_items(p, text, form):
         # A stream of documents: a line that is `---` parts them. The text of each
         # is the item; ttt does not parse it.
         parts, now = [], []
-        for ln in text.splitlines():
+        for ln in text.split("\n"):     # not splitlines(): U+2028 and a form feed are text
             if ln.rstrip() == "---":
                 parts.append(now)
                 now = []
@@ -45,7 +45,7 @@ def batch_items(p, text, form):
                 if doc.strip()]
         return [item for item in map(from_record, docs) if item is not None]
     out = []
-    for n, ln in enumerate(text.splitlines(), 1):
+    for n, ln in enumerate(text.split("\n"), 1):
         if not ln.strip():
             continue
         if form != "jsonl":
