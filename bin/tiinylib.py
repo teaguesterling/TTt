@@ -1361,7 +1361,8 @@ def _state(argv):
         text = "".join(m + "\n" for m in running)
         out = getattr(a, "out", None)
         if a.verb is None or out == "-":
-            sys.stdout.write(printable(text))
+            # Each id by itself: printable() also takes the newline between two ids.
+            sys.stdout.write("".join(printable(m) + "\n" for m in running))
             return 0
         path = out or d.state_file()
         try:
