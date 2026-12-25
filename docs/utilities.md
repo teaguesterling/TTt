@@ -58,33 +58,51 @@ cloud tokens.
 ttt ask    "<question>" [--smart]                ask the device (general; default)
 ttt ask    --code [DIR] "<question>"             agentic code-intelligence
 ttt ask    --librarian "<question>" [--raw]      answer from a tiibrarian corpus
-ttt do     "<intent>"   [--path DIR]             read-only file task via lackpy
+ttt prompt ["<text>"] [-T NAME|FILE]             ask the device; text in, text out
+ttt dialog ["<text>"] [--as plain|rich] [--via zenity|terminal|browser|tk]
+ttt options "<question>" [-n N] [--pick [--other]] [--json]
 ttt code   "<prompt>"   [--smart]                write code
-ttt review <file>       [--smart]                first-pass code review
+ttt review <file> …     [--smart]                first-pass code review
 ttt judge  <rubric> <candidate> [--smart]        grade candidate against rubric
-ttt image  "<prompt>" [--transparent] [--px N] [--out F] [-R]
-ttt embed  "<text>" … | --file F                 1024-dim local embeddings
+ttt decide "<q>" --option A --option B [--criteria T] [--json]
+ttt classify "<q>" "<text>" … [--option L | --level T] [--batch F] [--json]
+ttt rerank "<query>" <candidate> … | --file F    order candidates by relevance
+ttt duckeye "<request>" [--path DIR] [--dry-run] [--answer]
+ttt image  "<prompt>" [--transparent] [--px N] [--out F] [--via V] [--open] [-R]
 ttt ocr    <image> [--engine tiiny|rapidocr] [--model ID] [--out F]  image → text
-ttt asr    <audio> [--model ID] [--out F]        speech → text (~6x real time)
+ttt embed  "<text>" … | --file F                 1024-dim local embeddings
 ttt say    "<text>" [--voice F1] [--lang L] [--play [--volume N]] [--out F]   text → speech
+ttt asr    <audio> [--model ID] [--out F]        speech → text (~6x real time)
 ttt listen [--seconds N] [--out F]               microphone → text
 ttt music  "<description>" [--seconds N] [--full] [--play [--volume N]] [--out F] [-R]
-ttt rerank "<query>" <candidate> … | --file F    order candidates by relevance
-ttt prompt ["<text>"] [--template FILE]          ask the device; text in, text out
-ttt dialog ["<text>"] [--template FILE]          the same, in a zenity window
-ttt duckeye "<request>" [--path DIR] [--dry-run] [--answer]
 ttt config [add NAME | default NAME | remove NAME]   name devices, pick the default
-ttt load   <alias|ID>                            load a model (aliases below)
-ttt unload <alias|ID> | --all                    free NPU again
+ttt config [list | keys | get KEY | set KEY VALUE | unset KEY]   settings
+ttt load   <role|ID>                             load a model (roles below)
+ttt unload <role|ID> | --all                     free NPU again
 ttt state  [save [--out F] | load [F]]           print, save or load the loaded set
 ttt models [--all | --aliases]                   loaded, installed, or role names
+ttt fits   <model>                               would it load beside the others?
+ttt disk | usage | apps | changes                space, tokens, apps, the change log
 ttt top                                          NPU budget + resident models
 ttt status                                       device health
 ttt doctor                                       every check, in diagnostic order
 ttt logs   ["<text>"] [--errors] [-n N]          the device's own service log
 ttt api    <PATH> [--post JSON]                  raw authenticated API call
+ttt tiiny  <args>                                the vendor CLI on the selected device
 ttt unlock                                       unlock /data after a reboot
+ttt completion bash                              Tab completion
+ttt do     "<intent>"   [--path DIR]             read-only file task via lackpy
 ```
+
+`ttt do` will move to a plugin, so `ttt --help` no longer lists it.
+
+**Flags that many commands share.** `-C NAME` picks the device, on every
+command. `-m ID` (or `--model`) and `--smart` pick the model. `-T NAME|FILE`
+puts the text in a template. On the eight chat commands (`ask`, `prompt`,
+`dialog`, `options`, `judge`, `decide`, `code`, `review`), `-A NAME|FILE` gives
+a system prompt from an agent file, and `-M NAME|FILE` gives the model the tools
+of an MCP file. `-q` hides the progress lines and `-v` shows each request. The
+[manual](manual.md#agents-a-system-prompt-in-a-file) has the rules for each.
 
 **Model names.** `load`, `unload` and `--model` take a model id, or a role:
 `fast`, `smart`, `coder`, `embed`, `rerank`, `ocr`, `image`, `tts`, `asr`,
@@ -195,19 +213,28 @@ Three commands differ, because their payload is shaped differently: `judge`
 takes **two** paths (rubric, then candidate), and `embed` and `rerank` treat
 `--file` as a **list** — one text or candidate per line.
 
+**More than one input.** `--text` and `--file` can be given again, and
+`--batch FILE` gives one input for each line. `ask`, `prompt`, `code`, `review`
+and `options` then give one result for each input, with a line `---` between
+them, or one record for each with `--json` or `--yaml`. `image`, `say` and
+`music` write one file for each. `dialog` joins the inputs to one text. See
+[Many inputs](manual.md#many-inputs-text-file-batch) in the manual.
+
 Results go to **stdout**, progress and warnings to **stderr**, so they compose
 like any other Unix tool, and a dialog is just another stage:
 
 ```bash
-ttt listen | ttt prompt --template ./card.md | duckeye -Q -        # speech → selector → code
+ttt listen | ttt prompt -T ./card.md | duckeye -Q -                # speech → selector → code
 (echo "summarise in two sentences:"; cat notes.md) | ttt prompt | ttt say --play
-ttt prompt --dialog                                              # same command, zenity front end
+ttt prompt --dialog                                              # same command, in a window
 ```
 
-`ttt dialog` is `ttt prompt --dialog`: a zenity entry for the question and a
-window for the answer, for hotkeys and launchers. It still prints the answer to
-stdout, so it can sit in a pipeline too. Without zenity or a display it says so
-and falls back to text rather than failing.
+`ttt dialog` is `ttt prompt --dialog`: an entry for the question and a window
+for the answer, for hotkeys and launchers. It still prints the answer to stdout,
+so it can sit in a pipeline too. With no `--via` it takes the first that works:
+zenity, then tkinter, then the terminal. `--as rich` lays the answer out, and
+`--via browser` shows it as one HTML page. `ttt options` asks the model for 2 to
+5 choices, and `--pick` lets you take one.
 
 [`examples/voice-code-query.sh`](https://github.com/teaguesterling/TTt/blob/main/examples/voice-code-query.sh) wires the
 whole chain together — microphone → selector → `duckeye -Q` retrieval →
@@ -262,8 +289,10 @@ venv-beside-script → venv-one-level-up → system `python3`.
   token, no eviction. Best for clean docs/screenshots; slightly weaker on odd
   glyphs (dropped an em-dash the device model kept).
 
-Defaults come from config: `~/.config/ttt/config` (see `deploy/ttt.config.example`),
-`TTT_OCR_ENGINE` / `TTT_OCR_MODEL`. Precedence: `--flag` > env var > config > default.
+Defaults come from the settings: `ttt config set ocr.engine rapidocr` writes the
+ttt config file (see `deploy/ttt.config.example`), and `ttt config keys` lists
+every setting, here `TTT_OCR_ENGINE` / `TTT_OCR_MODEL`. Precedence: `--flag` >
+env var > the setting for the device > the general setting > default.
 
 **Failure reporting:** `ttt models` distinguishes a rejected token (`HTTP
 401`), an unreachable endpoint, and a genuinely idle device. It used to render
@@ -536,7 +565,7 @@ tiiny-device <name> --no-restart   repoint only (applies on next launch)
 ```
 
 It reads a registry at `~/.config/tiiny/devices.toml` (template:
-[`examples/devices.toml`](../examples/devices.toml)), finds the named unit's
+[`examples/devices.toml`](https://github.com/teaguesterling/TTt/blob/main/examples/devices.toml)), finds the named unit's
 live address by UDP discovery, and **verifies the serial** against
 `:39218/device.json` before writing — so a DHCP reassignment can't point you at
 the wrong box. It shares the vhost list and `write_target()` with

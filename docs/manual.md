@@ -4,6 +4,8 @@
 
 Every block below is a real run against a unit called `mytiiny` on 2026-12-10, with `ttt` at commit `61c0f48`. The loaded chat model was `Qwen/Qwen3.6-35B-A3B-Turbo`. The only edits: unit names are changed (this one to `mytiiny`), addresses, home paths and one instance id are replaced with `<…>` or `~`, and long output is cut where marked.
 
+The sections that came later say so where their blocks are from another day, or from the test device of the test suite and not from a unit. The help pages in this manual are from 2026-12-24.
+
 ## ttt and tiiny
 
 | You want to | Use | Why |
@@ -103,10 +105,11 @@ Text and code
   review FILE   review a file
   judge R C     grade C against R
   decide Q      pick one option
+  options Q     lay out the choices
+  classify Q T  yes/no, choice or score
   rerank Q C..  order by relevance
   duckeye TEXT  write a duckeye command
-  do TEXT       read-only file task
-[… 43 more lines cut]
+[… 73 more lines cut]
 ````
 
 *exit 0 · 0.0 s*
@@ -122,30 +125,36 @@ ttt image TEXT
   ttt names them. Needs the vendor tiiny
   CLI, which uses the key in its vendor
   config file: TIINY_AUTH_KEY does not
-  reach it.
+  reach it. With more than one input,
+  there is one file for each, and stdout
+  gets the paths: --out NAME.EXT gives
+  NAME-1.EXT, NAME-2.EXT.
+
+-T, --template NAME|FILE
+  Put the text where the template says
+  {{input}}, or after it when it has no
+  {{input}}. NAME is templates/NAME.md
+  in the ttt config directory
+  ($XDG_CONFIG_HOME/ttt, or .config/ttt
+  in your home). A value with a / is a
+  file: ./card.md is card.md in this
+  folder. A file here is never found by
+  its bare name.
 
 -R, --restore
   Afterwards, unload this model and load
   again what the device unloaded for it.
   TTT_RESTORE=1 does this every time.
 
---transparent
-  Transparent background. Needs Pillow.
-
---px N
-  An N by N pixel sprite. Needs Pillow.
-
---model ID
-  Use this model, not the default one.
-
---out FILE
-  Where to write the result.
+[… 61 lines cut: one block like these for each flag]
 
 Any command takes -C NAME|FILE (or
 --device NAME) to pick the device, -q to
 hide progress lines, and -v to show each
-request. Exit codes: 0 ok, 1 failed, 2
-bad usage, 3 something is missing.
+request. -m, -T and --smart may stand
+before the command or behind it. Exit
+codes: 0 ok, 1 failed, 2 bad usage, 3
+something is missing.
 ````
 
 *exit 0 · 0.1 s*
@@ -236,7 +245,7 @@ This command finds all regular files (`-type f`) in the current directory, calcu
 
 *exit 0 · 7.0 s*
 
-`--smart` turns the model's reasoning on. This run took 48 s; the plain run above, a smaller task, took 7 s. Put it *after* the command: `ttt --smart code` answers `unknown command: --smart`.
+`--smart` turns the model's reasoning on. This run took 48 s; the plain run above, a smaller task, took 7 s. `--smart` can stand before the command or behind it.
 
 ````text
 $ ttt -C mytiiny code --smart "Write a Python function that merges overlapping integer intervals. Code only, under 15 lines."
@@ -254,7 +263,86 @@ def merge(intervals):
 
 *exit 0 · 47.5 s*
 
-`ttt dialog` is `prompt` in a desktop window. It needs `zenity` and a display, so it has no capture here.
+`ttt dialog` is `prompt` for a person: it asks in a window or on the terminal, and shows the answer there. `ttt options` asks the model for choices. The next two sections are about them; neither has a capture from a unit here.
+
+### Dialog: how the answer is shown
+
+`ttt dialog` is `ttt prompt` for a person. Two flags say how the answer looks and where it goes.
+
+`--as plain` (the default) shows the answer as the model wrote it. `--as rich` lays it out: headings, lists, tables and code blocks. The layout comes from `duckeye` when it is installed, else from the Python `rich` module. With neither, you get the answer as written, and one notice says why.
+
+`--via` says where the answer is shown:
+
+| `--via` | The answer is shown | Needs |
+|---|---|---|
+| `zenity` | in zenity's text window; a rich answer is laid-out text in a monospace font | zenity and a display |
+| `terminal` | on the terminal, in colour when it is rich | nothing |
+| `browser` | as one HTML page | `xdg-open`, or the program that `TTT_OPENER` names |
+| `tk` | in a tkinter window | the `python3-tk` package and a display |
+
+With no `--via`, ttt takes the first that works: zenity, then tkinter, then the terminal. The two windows need a display. That default never fails. A `--via` that you name and that cannot work is an error (exit 3), and ttt says what is missing before it asks the device anything.
+
+- Stdout gets the answer as the model wrote it, so `ttt dialog "..." --as rich | tee notes.md` keeps the plain text. One exception: with `--as rich --via terminal` and stdout on a terminal, you see the layout once, not the raw text and then the layout.
+- zenity 4 has no HTML widget, so a zenity window cannot show real rich text. For that, use `--via browser`.
+- The HTML page is a file that only you can read, in `$XDG_RUNTIME_DIR/ttt/`. It runs no script.
+- When you give no text and stdin is a terminal, ttt asks for it in the same place: a zenity entry, a tkinter entry, or a prompt on the terminal.
+
+A run on a real unit, 2026-12-23 (the bold and colour do not show here):
+
+```text
+$ ttt dialog --as rich --via terminal "three tips for sharpening a knife, as a short list"
+  • Maintain the Angle: Keep a consistent 15–20 degree angle between the blade
+    and the sharpening stone throughout each stroke.
+  • Use Light Pressure: Let the weight of the tool or your hand do the work;
+    excessive force can damage the edge or scratch the stone unevenly.
+  • Finish with Hones: After using stones, run the blade through a leather strop
+    or honing rod to align the microscopic teeth and remove any remaining burrs.
+```
+
+More forms:
+
+```text
+$ ttt dialog --as rich "summarise this" < notes.md      # a zenity window, laid out
+$ ttt dialog --via browser --as rich "explain rsync --link-dest, with a table"
+```
+
+### Options: let the model lay out the choices
+
+`ttt options` turns a question into a short list of choices. Each has a label, and one line that says what it costs or gives.
+
+A run on a real unit, 2026-12-23. The file `pantry.md` says "I have lentils, rice, and one chicken that expires tomorrow."
+
+```text
+$ ttt options "what should we make for dinner" -T ./pantry.md
+1  Chicken & Rice Bowl   Uses chicken and rice for a classic comfort meal.
+2  Hearty Lentil Stew    Combines lentils and chopped chicken in a savory broth.
+3  Stuffed Bell Peppers  Fills peppers with rice, lentils, and diced chicken.
+4  Chicken Fried Rice    Stirs diced chicken into leftover or instant rice.
+```
+
+- The model gives 2 to 5 choices. `-n N` asks for exactly N, from 2 to 9.
+- `-T FILE` gives the model text to read with the question. The question goes where the file says `{{input}}`, or after it.
+- On a terminal the list is in columns. A pipe gets one line for each choice: number, label and line, with tabs between them. `--json` prints a list of objects with `label` and `detail`.
+- ttt asks the model for JSON and checks the answer. It asks once more after a bad answer. A second bad answer is an error that shows what came back.
+
+`--pick` shows the choices and asks for one. The output is the label that you pick, and nothing else, so the pick works in the middle of a pipe:
+
+```text
+$ ttt options "what should we make for dinner" --pick | ttt prompt --template ./recipe.md
+```
+
+- With no `--via`, the pick takes the first that works: a zenity list, a tkinter list, a numbered prompt on the terminal. The prompt reads and writes the terminal itself, not stdin or stdout.
+- `--other` also takes an answer that you type.
+- `--pick --json` prints the picked object. A typed answer is `{"label": TEXT, "detail": "", "other": true}`.
+- Cancel is exit 1. With no display and no terminal, `--pick` is exit 2, before the model is asked.
+- `--via browser` does not work here: a page cannot return a choice.
+
+`ttt dialog --choices` is the same pick with no model, for a script that has its own list:
+
+```text
+$ ttt dialog --choices Tea --choices Coffee "Which one?"
+Coffee
+```
 
 ## Files and code
 
@@ -680,6 +768,28 @@ ttt ocr: engine=tiiny model=Qwen/Qwen3.6-35B-A3B-Turbo (11 chars)
 
 Other flags: `--transparent` and `--px N` for sprites (both need Pillow), and `ocr --engine rapidocr` to read on this computer's CPU instead.
 
+### Image: see the picture
+
+`ttt image` writes a PNG and prints its path. Three flags let you see it.
+
+- `--via chafa`, `--via jp2a`, `--via sixel` draw the picture in the terminal, on stderr. `sixel` uses `chafa -f sixels`, or `img2sixel` when there is no chafa; your terminal must support sixel.
+- `--open` (or `--via open`) opens the picture with the desktop's program for PNG files: `xdg-open`, or the program that `TTT_OPENER` names. It goes with another `--via`.
+- `--via file` shows nothing.
+- With no `--via`: on a terminal, ttt draws the picture with `chafa` when it is installed. In a pipe it shows nothing, so `ttt image "..." | xargs ...` still gets the path alone.
+- `--out -` writes the PNG to stdout. Nothing is shown and no path is printed: `ttt image "a red apple" --out - | chafa -`. ttt refuses to write it to a terminal.
+
+A run on a real unit, 2026-12-23:
+
+```text
+$ ttt image "a red apple on a wooden table" --via chafa --out apple.png
+loading Tongyi-MAI/Z-Image-Turbo on the device…
+generating 512x512 with Tongyi-MAI/Z-Image-Turbo (about 30s)…
+apple.png
+[the picture is drawn here, in block characters]
+```
+
+A viewer that you name and that is not installed is an error (exit 3) before the device is asked, because a picture takes about 30 s and can unload your chat model. A viewer that fails after the picture is written is a warning; the path is still printed.
+
 ## Speech and music
 
 These need their own models. The runs in this section, and the reranker runs above, were made later on 2026-12-10, with `ttt` at commit `c761321`, after four models were installed. Captures elsewhere in this manual are older and show them as not installed.
@@ -872,6 +982,278 @@ wrote default.wav
 The model fitted beside the chat model, so it stayed loaded; `ttt unload` frees it. When it does not fit, the device unloads other models, and `ttt` names them. The music model stays loaded; pass `-R` to unload it and load the others again after the render (not captured here: tested on a fake device only).
 
 When the NPU is too full for the model that `embed`, `asr`, `say` or `rerank` needs, the device unloads others to make room. `ttt` prints the result and names what the device unloaded. The new model stays loaded, so a second call loads nothing. Pass `-R` to unload it and load the others again (tested on a fake device only).
+
+## Flags that many commands share
+
+The flags in this part have the same meaning on every command that takes them. Each section says which commands those are.
+
+### Agents: a system prompt in a file
+
+An agent is one markdown file. Its text is the system prompt. Its first lines, between two `---` lines, can name a model and a template:
+
+```
+---
+description: One-word answers.
+model: fast
+---
+Answer in one word.
+```
+
+`-A` (or `--agent`) uses it on the eight chat commands: `ask`, `prompt`, `dialog`, `options`, `judge`, `decide`, `code` and `review`. The transcript below is from the test device of the test suite, not from a real unit.
+
+```
+$ ttt ask --agent-list
+terse	One-word answers.
+$ ttt ask -A terse "what colour is the sky"
+Blue.
+```
+
+- A name, such as `-A terse`, is `agents/terse.md` in the ttt config directory. A value with a `/` is a file, as for `-T`.
+- The agent's text goes first in the system message. A command with a prompt of its own (`review`, `judge`, `decide`, `options`) keeps that prompt after it.
+- The model order is `--model`, then the agent's `model:`, then `--smart`, then the command's usual model. `--model-list` prints the installed chat models, first the one that the command would use.
+- `-T` on the command line wins over the agent's `template:`.
+- A key that ttt does not read (such as `tools:` in a Claude Code agent file) gives a warning, and the file still works.
+- `mcp:` gives the model tools, as `-M` does: see "Tools" below. `max_steps:` sets the step limit for them.
+- Two agents ship with ttt, `code` and `librarian`. They work on `ttt ask` only: `ttt ask -A code` is `ttt ask --code`, and `ttt ask -A librarian` is `ttt ask --librarian`. Their line `builtin:` names ttt's own tools, so they take no `-M`. To change the prompt, put your own `agents/code.md` in the ttt config directory and keep the line `builtin: code`. In it, `{path}` is the folder. An agent of your own also goes with them: with `ttt ask -A terse --code`, the model gets the text of `terse` first, then the code prompt.
+- With `TTT_VIA_WOOLLAMA=1`, the router picks the model. So `-A`, `--model` and `--model-list` are refused on `code`, `review`, `judge` and `decide`.
+
+`ttt do` still works, and it will move to a plugin. `ttt help` no longer lists it.
+
+### Tools: `-M` and an MCP file
+
+`-M` (or `--mcp`) gives the model tools on the eight chat commands. The tools come from an MCP file: a JSON file with an `mcpServers` map, in the form that other MCP clients read. Each server is a program that ttt starts.
+
+```
+{"mcpServers": {"notes": {"command": "python3", "args": ["/home/me/tools/notes_server.py"]}}}
+```
+
+The transcript below is from the test device of the test suite, not from a real unit.
+
+```
+$ ttt ask -M ./notes.json "what did I write about the garden?"
+You wrote that the beans go in after the last frost.
+$ ttt -v ask -M ./notes.json "what did I write about the garden?"
+ttt: tools: search read
+ttt: tool search 0.2 s
+You wrote that the beans go in after the last frost.
+```
+
+- A name, such as `-M notes`, is `mcp/notes.json` in the ttt config directory. A value with a `/` is a file. You can give `-M` more than once, and an agent's `mcp:` files count too. Each server needs a name of its own.
+- **An MCP file starts programs, and an agent file can name an MCP file.** Use them only from a place that you trust. ttt does not ask before it starts a server.
+- **A server does not get the device key.** It gets `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM` and `USER`, the names of the `tools.pass` setting, and the `env` map of its own entry. A name that matches `TIINY_*`, `WOOLLAMA*`, `TTT_*` or `TL_*` never goes, nor a name of the `tools.deny` setting. `tools.pass` and `tools.deny` take a name or a glob, and every line counts: `ttt config set tools.pass "NOTES_DIR MY_*"`.
+- With tools, the answer is printed when it is complete, not as it arrives. `-v` prints one line for each tool call, with the name and the time, and never the arguments or the result.
+- The model is asked at most 12 times. `--max-steps N` changes that, then `TTT_MAX_STEPS`, then the agent's `max_steps:`, then the `tools.max_steps` setting. With no answer at the limit, ttt prints one line and the exit code is 1. `ttt ask --code` has the same limit and the same exit code; before this version it was exit 0.
+- The model gets at most 8000 characters of one tool result (`TTT_TOOL_CHARS`, then `tools.chars`), and a last line says how much was cut. A picture in a result becomes the line `[image omitted]`.
+- A tool call has 120 seconds (`TTT_TOOL_TIMEOUT`, then `tools.timeout`). A call that is late, or a server that stops, gives the model the text `tool error: …`, and the run goes on. The start of the servers has the same limit, and 10 seconds at least: with a server that does not come up, ttt prints one line and the exit code is 1. When the run ends, ttt also ends the programs that a server started and left (on Linux only). That also holds after ctrl-c on a terminal, with two limits: a second ctrl-c in the next two seconds can leave a program, and so can a SIGINT that goes to the ttt process alone and not to its group.
+- `ttt config set` refuses 0 for `tools.max_steps`, `tools.chars` and `tools.timeout`. For `tools.pass` and `tools.deny` it refuses a comma: put a blank between the names, or give one on each line.
+- `-M` needs the `fastmcp` package. ttt looks for a Python that has it: the one that `TTT_CODE_PY` names, the one behind `squackit`, then its own. With none, the exit code is 3.
+- With `TTT_VIA_WOOLLAMA=1`, `-M` and `--max-steps` are refused on `code`, `review`, `judge` and `decide`.
+- `--max-steps` with no tools is exit 2. `ttt ask --code` and `ttt ask --librarian` have their own tools and take no `-M`.
+
+### Many inputs: `--text`, `--file`, `--batch`
+
+The commands that take a text take more than one. `--text` and `--file` can be given again, and `--batch FILE` gives one input for each line of a file.
+
+| Input | What it is |
+|---|---|
+| `--text TEXT`, given again for more | one input each |
+| `--file FILE`, given again for more | the whole file is one input |
+| `--batch FILE` | each line of the file that is not empty is an input |
+| `TEXT`, or `-` for a pipe | one input, as before |
+
+They add up in this order: `--text`, `--file`, `--batch`, then the argument. `-` (the pipe) can be named one time.
+
+What you get depends on the command:
+
+| Commands | With more than one input |
+|---|---|
+| `ask`, `prompt`, `code`, `review`, `options` | one result for each input, with a line `---` between them |
+| `image`, `say`, `music` | one file for each input, and stdout gets the paths |
+| `dialog`, `options --pick`, `prompt --dialog` | the inputs are one text, with a blank line between them |
+| `embed`, `rerank` | `--file` is one item for each line, as before; `--batch FILE` is the same as `--file` |
+| `classify` | see [Quick answers from a decision model](#quick-answers-from-a-decision-model) |
+
+The transcripts below are from the test device of the test suite, not from a real unit.
+
+```
+$ ttt ask --text "Capital of France?" --text "Capital of Italy?"
+Paris.
+---
+Rome.
+$ ttt ask --batch questions.txt --json
+{"n": 1, "label": "Capital of France?", "text": "Capital of France?", "result": "Paris."}
+{"n": 2, "label": "Capital of Italy?", "text": "Capital of Italy?", "result": "Rome."}
+$ ttt ask --batch questions.txt --yaml
+n: 1
+label: "Capital of France?"
+text: |2-
+  Capital of France?
+result: |2-
+  Paris.
+---
+n: 2
+label: "Capital of Italy?"
+text: |2-
+  Capital of Italy?
+result: |2-
+  It is Rome.
+  It was the capital before, too.
+$ ttt image --text "a fox" --text "a hen" --out farm.png
+farm-1.png
+farm-2.png
+```
+
+- **An answer can hold a line `---` of its own.** Then the plain output cannot be parted again. `--json` and `--yaml` give records that can: one JSON object on a line, or one YAML document for each input. A record has `n`, `label` (the first 40 characters of the input), `text` and `result`.
+- `--batch-format` says how to read the batch: `lines` (the default), `jsonl` or `yaml`. `jsonl` and `yaml` also read the records of `--json` and `--yaml`, and the input is then the `result` of each record. So one run can feed the next: `ttt ask --batch q.txt --json | ttt prompt -T shorten --batch - --batch-format jsonl`.
+- A record that has an `error` and no `result` is left out of a batch, with a warning.
+- `-T` is applied to each input. The `text` of a record is the input, not the filled template.
+- If the device refuses one input (it is too long, for example), its result is `ERROR`, a tab and its label, or a record with `error`. The cause goes to stderr with the number of the input, the other inputs still run, and the exit code is 1.
+- If the device itself fails, the run stops there. The results before it are printed, and stderr names the input.
+- `image`, `say` and `music`: `--out NAME.EXT` gives `NAME-1.EXT`, `NAME-2.EXT`, and so on. `--out -` takes one input only.
+- With `-R`, the models go back one time, after the last input.
+- The results are printed when each input is complete, not as the answer arrives. One input with no `--batch` is as before.
+- `review` is the one command where each argument is an input: `ttt review a.py b.py` gives two reviews.
+- `options --json` with one input prints its list, as before. With more than one, each record's `result` is the list.
+
+### What can I choose?
+
+A flag that takes one of a set has a list flag beside it. A list flag prints the choices, one per line, and stops. It runs nothing and loads nothing.
+
+| Flag | List flag | Commands | Needs the device |
+|---|---|---|---|
+| `--voice` | `--voice-list` | `say` | no |
+| `--engine` | `--engine-list` | `ocr` | no |
+| `--model` | `--model-list` | `say`, `image`, `embed`, `ocr`, `asr`, `music`, `rerank`, `classify`, and the eight chat commands | yes |
+| `--agent` | `--agent-list` | the eight chat commands | no |
+
+```text
+$ ttt ocr --engine-list
+tiiny
+rapidocr
+```
+
+- `--model-list` prints the models for that command that are installed on the unit, best first. In a terminal, each line also says "loaded" or "installed". Any other installed model id is accepted too.
+- `--voice-list` prints the voices of `Supertone/supertonic-3`, the default speech model. Another speech model has its own voices; the device refuses a voice that the loaded model does not have.
+- On a command without that choice, a list flag is an error (exit 2).
+- `--model` also works on the eight chat commands: `ask`, `prompt`, `dialog`, `options`, `judge`, `decide`, `code` and `review`. There it names the chat model that answers. If that model is installed and not loaded, ttt loads it and says so; the device unloads other models when there is no room. `-R` does not load them again after one of these commands: ttt prints the `ttt load` line for each model that went. Their `--model-list` prints the chat models that are installed, first the one that the command would use.
+
+### Flags before the command
+
+`-m` is the short form of `--model`. `-m`, `--model`, `--model-list`, `-T`, `--template` and `--smart` may stand before the command or behind it: `ttt -m fast prompt "hi"` is `ttt prompt -m fast "hi"`.
+
+- A flag before `config`, `state` or `changes` is an error (exit 2), and so are `-T` and `--smart` before `classify`. Before `tiiny` each is an error too: the words behind `tiiny` go to the vendor CLI.
+- Behind `status`, `top` and `models`, the words go to the vendor CLI as you typed them.
+- A flag that takes a value takes the next word, whatever it is. `ttt -m prompt prompt hi` asks for a model named `prompt`.
+
+### Quiet and verbose
+
+`ttt` writes three kinds of line to stderr.
+
+- A **notice** is progress or a confirmation for a command that still succeeds: "loading … on the device…", "… stays loaded", "wrote FILE". `-q` (`--quiet`) hides notices.
+- A **warning** says that the result can differ from the request, for example `--smart` with no reasoning model loaded. `-q` does not hide it.
+- An **error** always prints. `-q` never changes an exit status.
+
+`-v` (`--verbose`) adds lines that begin with `ttt:`. They name the unit and where its key came from, the model, and each request with its status and time. They never show the key.
+
+```text
+$ ttt -v prompt "hi"
+ttt: device pocket at pocket.tiiny, key from TIINY_AUTH_KEY
+ttt: GET /v1/models 200 12 ms
+ttt: model Qwen/Qwen3-8B (the loaded chat model)
+ttt: POST /v1/chat/completions 200 48 ms
+```
+
+This example shows the shape of the lines; it is not a capture from a device.
+
+- Both flags go before or after the command. `TTT_QUIET=1` and `TTT_VERBOSE=1` do the same from the environment or the ttt config file. `TTT_QUIET=0 ttt …` turns a config line off for one run.
+- `--` ends all flags: `ttt say -- -v` speaks the text "-v", and `ttt say -- --play` speaks "--play".
+- After `status`, `top` and `models`, and after `tiiny`, the two flags go to the vendor CLI, which has its own `--verbose`. Put them before the command name to give them to `ttt`.
+
+### Settings: the config file
+
+`ttt` reads one file of settings at each start: `config` in the ttt config directory (`$XDG_CONFIG_HOME/ttt`, or `.config/ttt` in your home). `TTT_CONFIG` names another file. A line is `KEY = VALUE`. No part of a line is ever run as a command.
+
+```text
+$ ttt config set volume 40
+volume = 40  (…/ttt/config)
+$ ttt config set model fast
+model = fast  (…/ttt/config)
+$ ttt -C kitchen config set volume 20
+device.kitchen.volume = 20  (…/ttt/config)
+$ ttt config list
+model         fast                     file (line 2)
+volume        40                       file (line 1)
+$ ttt -C kitchen config list
+model         fast                     file (line 2)
+volume        20                       device kitchen (line 3)
+$ ttt config get volume
+40
+```
+
+This transcript is from a test home with one named device and no real device behind it.
+
+- `ttt config keys` prints every setting. `ttt config list` prints the settings that are set, each with its source: `environment`, `file (line N)` or `device NAME (line N)`.
+- `ttt config get KEY` prints one value. With no value it prints nothing, and the exit code is 1.
+- `ttt config set KEY VALUE` and `ttt config unset KEY` change the file. Every other line keeps its bytes. With `-C NAME` or `--device NAME` on the command line, they change the setting of that device only.
+- You can also edit the file by hand. `#` starts a comment line. Quotes around a value are removed.
+
+**The order of values.** A flag wins over the environment. The environment wins over a key for the device in use (`device.NAME.KEY`). That key wins over the general key. The general key wins over the built-in default. The device in use is the one that `-C NAME`, `--device NAME`, `TTT_DEVICE` or the `device` setting names. With `-C FILE`, no device key applies.
+
+**The model setting.** `model` names the chat model for `ask`, `prompt`, `dialog`, `options`, `code`, `review`, `judge` and `decide`. `--model`, the `model:` line of an agent and `--smart` each win over it. It has no effect on other commands, and none with `TTT_VIA_WOOLLAMA=1`.
+
+| Key | Environment name | What it sets |
+|---|---|---|
+| `device` | `TTT_DEVICE` | The device to use when no -C or --device is given. Not for one device. |
+| `model` | `TTT_DEFAULT_MODEL` | The chat model for the chat commands: an id, an alias or a role. Default: the loaded model, else the command's role. |
+| `quiet` | `TTT_QUIET` | 1 hides progress lines, as -q does. Default 0. |
+| `verbose` | `TTT_VERBOSE` | 1 shows each request, as -v does. Default 0. |
+| `restore` | `TTT_RESTORE` | 1 puts back the models that the device unloaded, as -R does. Default 0. |
+| `volume` | `TTT_VOLUME` | The volume for --play, 0 to 100. Default 100. |
+| `voice` | `TTT_VOICE` | The voice for ttt say. Default: the model's own. |
+| `say.lang` | `TTT_SAY_LANG` | The language for ttt say. |
+| `opener` | `TTT_OPENER` | The program that opens a picture or a page. |
+| `timeout` | `TTT_TIMEOUT` | Seconds to wait for an answer. |
+| `load.timeout` | `TTT_LOAD_TIMEOUT` | Seconds to wait for a model to load. |
+| `ocr.engine` | `TTT_OCR_ENGINE` | tiiny (a vision model on the device) or rapidocr (this computer). Default tiiny. |
+| `ocr.model` | `TTT_OCR_MODEL` | The vision model for ttt ocr. |
+| `image.model` | `TTT_IMAGE_MODEL` | The model for ttt image. |
+| `embed.model` | `TTT_EMBED_MODEL` | The model for ttt embed. |
+| `tts.model` | `TTT_TTS_MODEL` | The model for ttt say. |
+| `asr.model` | `TTT_ASR_MODEL` | The model for ttt asr and ttt listen. |
+| `rerank.model` | `TTT_RERANK_MODEL` | The model for ttt rerank. |
+| `music.model` | `TTT_MUSIC_MODEL` | The model for ttt music. |
+| `changes.dir` | `TTT_CHANGES_DIR` | The folder for the log of model changes. Default: no log. |
+
+**Older lines.** A line with an environment name in upper case, such as `TTT_VOLUME=40`, is exported as it stands, as before. `TTT_VOLUME` and `volume` are one key.
+
+**What the file can do.** The file is trusted like a shell start file: a person who can write it can change what `ttt` and its child programs do. A line with an upper-case environment name is exported to them. `ttt` does not read these names from the file, and gives a warning: `PATH`, `BASH_ENV`, `ENV`, `IFS`, `PYTHONPATH`, `PYTHONSTARTUP` and each name that starts with `LD_`. That list is not complete. Keep the file writable only by you. `ttt config set` makes a new file readable only by you (mode 0600), and keeps the mode of a file that exists. `ttt config add --force` always writes the unit file with mode 0600, because it holds a key. Two `ttt config set` at one time do not lose a line: each waits for the other. The one exception is a config folder that you can write but not read (mode 0300); there `ttt` takes no lock. With two writes at one time, lines can be lost, and `ttt` does not say so. Around a key and a value, `ttt` removes these characters only: space, tab, vertical tab, form feed and carriage return. Another kind of space stays a part of the name or the value. Before this version, in a UTF-8 locale, `ttt` also removed some Unicode spaces, such as U+2028 and U+3000. A line that starts with one of those now gives the warning `NAME is not a setting` or `the name before = is not a setting name`, with its line number, and a value keeps the character. `ttt config list` shows the values in use.
+
+Three kinds of line have no effect, and each gives a warning with the line number:
+
+- a name from the list above;
+- a name that is no setting and is not all in upper case, such as `volme = 40` or `http_proxy=x` (to set a lower-case name such as `http_proxy`, use your shell: `export http_proxy=http://proxy:3128`);
+- a line with no `=`, or with a name that has other characters, such as `x[0]=1`.
+
+A key on two lines: the later line wins, with a warning that names both lines. Before this version, the first line won.
+
+A device name with a dot whose last part starts a setting, such as `kitchen.image`, cannot have device keys. `ttt` says so.
+
+### Tab completion
+
+```text
+$ source <(ttt completion bash)
+```
+
+Put that line in your `.bashrc` to have it in every shell. Tab then completes:
+
+- the commands, and the flags of the command on the line;
+- unit names after `-C` and `--device` (and files after `-C`);
+- roles and your own aliases after `--model`, voices after `--voice`, engines after `--engine`;
+- files where a command or a flag takes a file.
+
+Completion reads local files only. It does not ask the device or the vendor CLI, so a Tab press does not wait. For that reason `--model` completes role names and aliases, not the model ids on the unit; `--model-list` prints those.
+
+There is a script for bash only.
 
 ## The device
 
@@ -1093,374 +1475,6 @@ $ ttt -C mytiiny logs -n 8
 ````
 
 *exit 0 · 2.7 s*
-
-### Tab completion
-
-```text
-$ source <(ttt completion bash)
-```
-
-Put that line in your `.bashrc` to have it in every shell. Tab then completes:
-
-- the commands, and the flags of the command on the line;
-- unit names after `-C` and `--device` (and files after `-C`);
-- roles and your own aliases after `--model`, voices after `--voice`, engines after `--engine`;
-- files where a command or a flag takes a file.
-
-Completion reads local files only. It does not ask the device or the vendor CLI, so a Tab press does not wait. For that reason `--model` completes role names and aliases, not the model ids on the unit; `--model-list` prints those.
-
-There is a script for bash only.
-
-### Dialog: how the answer is shown
-
-`ttt dialog` is `ttt prompt` for a person. Two flags say how the answer looks and where it goes.
-
-`--as plain` (the default) shows the answer as the model wrote it. `--as rich` lays it out: headings, lists, tables and code blocks. The layout comes from `duckeye` when it is installed, else from the Python `rich` module. With neither, you get the answer as written, and one notice says why.
-
-`--via` says where the answer is shown:
-
-| `--via` | The answer is shown | Needs |
-|---|---|---|
-| `zenity` | in zenity's text window; a rich answer is laid-out text in a monospace font | zenity and a display |
-| `terminal` | on the terminal, in colour when it is rich | nothing |
-| `browser` | as one HTML page | `xdg-open`, or the program that `TTT_OPENER` names |
-| `tk` | in a tkinter window | the `python3-tk` package and a display |
-
-With no `--via`, ttt takes the first that works: zenity, then tkinter, then the terminal. The two windows need a display. That default never fails. A `--via` that you name and that cannot work is an error (exit 3), and ttt says what is missing before it asks the device anything.
-
-- Stdout gets the answer as the model wrote it, so `ttt dialog "..." --as rich | tee notes.md` keeps the plain text. One exception: with `--as rich --via terminal` and stdout on a terminal, you see the layout once, not the raw text and then the layout.
-- zenity 4 has no HTML widget, so a zenity window cannot show real rich text. For that, use `--via browser`.
-- The HTML page is a file that only you can read, in `$XDG_RUNTIME_DIR/ttt/`. It runs no script.
-- When you give no text and stdin is a terminal, ttt asks for it in the same place: a zenity entry, a tkinter entry, or a prompt on the terminal.
-
-A run on a real unit, 2026-12-23 (the bold and colour do not show here):
-
-```text
-$ ttt dialog --as rich --via terminal "three tips for sharpening a knife, as a short list"
-  • Maintain the Angle: Keep a consistent 15–20 degree angle between the blade
-    and the sharpening stone throughout each stroke.
-  • Use Light Pressure: Let the weight of the tool or your hand do the work;
-    excessive force can damage the edge or scratch the stone unevenly.
-  • Finish with Hones: After using stones, run the blade through a leather strop
-    or honing rod to align the microscopic teeth and remove any remaining burrs.
-```
-
-More forms:
-
-```text
-$ ttt dialog --as rich "summarise this" < notes.md      # a zenity window, laid out
-$ ttt dialog --via browser --as rich "explain rsync --link-dest, with a table"
-```
-
-### Options: let the model lay out the choices
-
-`ttt options` turns a question into a short list of choices. Each has a label, and one line that says what it costs or gives.
-
-A run on a real unit, 2026-12-23. The file `pantry.md` says "I have lentils, rice, and one chicken that expires tomorrow."
-
-```text
-$ ttt options "what should we make for dinner" -T ./pantry.md
-1  Chicken & Rice Bowl   Uses chicken and rice for a classic comfort meal.
-2  Hearty Lentil Stew    Combines lentils and chopped chicken in a savory broth.
-3  Stuffed Bell Peppers  Fills peppers with rice, lentils, and diced chicken.
-4  Chicken Fried Rice    Stirs diced chicken into leftover or instant rice.
-```
-
-- The model gives 2 to 5 choices. `-n N` asks for exactly N, from 2 to 9.
-- `-T FILE` gives the model text to read with the question. The question goes where the file says `{{input}}`, or after it.
-- On a terminal the list is in columns. A pipe gets one line for each choice: number, label and line, with tabs between them. `--json` prints a list of objects with `label` and `detail`.
-- ttt asks the model for JSON and checks the answer. It asks once more after a bad answer. A second bad answer is an error that shows what came back.
-
-`--pick` shows the choices and asks for one. The output is the label that you pick, and nothing else, so the pick works in the middle of a pipe:
-
-```text
-$ ttt options "what should we make for dinner" --pick | ttt prompt --template ./recipe.md
-```
-
-- With no `--via`, the pick takes the first that works: a zenity list, a tkinter list, a numbered prompt on the terminal. The prompt reads and writes the terminal itself, not stdin or stdout.
-- `--other` also takes an answer that you type.
-- `--pick --json` prints the picked object. A typed answer is `{"label": TEXT, "detail": "", "other": true}`.
-- Cancel is exit 1. With no display and no terminal, `--pick` is exit 2, before the model is asked.
-- `--via browser` does not work here: a page cannot return a choice.
-
-`ttt dialog --choices` is the same pick with no model, for a script that has its own list:
-
-```text
-$ ttt dialog --choices Tea --choices Coffee "Which one?"
-Coffee
-```
-
-### Agents: a system prompt in a file
-
-An agent is one markdown file. Its text is the system prompt. Its first lines, between two `---` lines, can name a model and a template:
-
-```
----
-description: One-word answers.
-model: fast
----
-Answer in one word.
-```
-
-`-A` (or `--agent`) uses it on the eight chat commands: `ask`, `prompt`, `dialog`, `options`, `judge`, `decide`, `code` and `review`. The transcript below is from the test device of the test suite, not from a real unit.
-
-```
-$ ttt ask --agent-list
-terse	One-word answers.
-$ ttt ask -A terse "what colour is the sky"
-Blue.
-```
-
-- A name, such as `-A terse`, is `agents/terse.md` in the ttt config directory. A value with a `/` is a file, as for `-T`.
-- The agent's text goes first in the system message. A command with a prompt of its own (`review`, `judge`, `decide`, `options`) keeps that prompt after it.
-- The model order is `--model`, then the agent's `model:`, then `--smart`, then the command's usual model. `--model-list` prints the installed chat models, first the one that the command would use.
-- `-T` on the command line wins over the agent's `template:`.
-- A key that ttt does not read (such as `tools:` in a Claude Code agent file) gives a warning, and the file still works.
-- `mcp:` gives the model tools, as `-M` does: see "Tools" below. `max_steps:` sets the step limit for them.
-- Two agents ship with ttt, `code` and `librarian`. They work on `ttt ask` only: `ttt ask -A code` is `ttt ask --code`, and `ttt ask -A librarian` is `ttt ask --librarian`. Their line `builtin:` names ttt's own tools, so they take no `-M`. To change the prompt, put your own `agents/code.md` in the ttt config directory and keep the line `builtin: code`. In it, `{path}` is the folder. An agent of your own also goes with them: with `ttt ask -A terse --code`, the model gets the text of `terse` first, then the code prompt.
-- With `TTT_VIA_WOOLLAMA=1`, the router picks the model. So `-A`, `--model` and `--model-list` are refused on `code`, `review`, `judge` and `decide`.
-
-`ttt do` still works, and it will move to a plugin. `ttt help` no longer lists it.
-
-### Tools: `-M` and an MCP file
-
-`-M` (or `--mcp`) gives the model tools on the eight chat commands. The tools come from an MCP file: a JSON file with an `mcpServers` map, in the form that other MCP clients read. Each server is a program that ttt starts.
-
-```
-{"mcpServers": {"notes": {"command": "python3", "args": ["/home/me/tools/notes_server.py"]}}}
-```
-
-The transcript below is from the test device of the test suite, not from a real unit.
-
-```
-$ ttt ask -M ./notes.json "what did I write about the garden?"
-You wrote that the beans go in after the last frost.
-$ ttt -v ask -M ./notes.json "what did I write about the garden?"
-ttt: tools: search read
-ttt: tool search 0.2 s
-You wrote that the beans go in after the last frost.
-```
-
-- A name, such as `-M notes`, is `mcp/notes.json` in the ttt config directory. A value with a `/` is a file. You can give `-M` more than once, and an agent's `mcp:` files count too. Each server needs a name of its own.
-- **An MCP file starts programs, and an agent file can name an MCP file.** Use them only from a place that you trust. ttt does not ask before it starts a server.
-- **A server does not get the device key.** It gets `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM` and `USER`, the names of the `tools.pass` setting, and the `env` map of its own entry. A name that matches `TIINY_*`, `WOOLLAMA*`, `TTT_*` or `TL_*` never goes, nor a name of the `tools.deny` setting. `tools.pass` and `tools.deny` take a name or a glob, and every line counts: `ttt config set tools.pass "NOTES_DIR MY_*"`.
-- With tools, the answer is printed when it is complete, not as it arrives. `-v` prints one line for each tool call, with the name and the time, and never the arguments or the result.
-- The model is asked at most 12 times. `--max-steps N` changes that, then `TTT_MAX_STEPS`, then the agent's `max_steps:`, then the `tools.max_steps` setting. With no answer at the limit, ttt prints one line and the exit code is 1. `ttt ask --code` has the same limit and the same exit code; before this version it was exit 0.
-- The model gets at most 8000 characters of one tool result (`TTT_TOOL_CHARS`, then `tools.chars`), and a last line says how much was cut. A picture in a result becomes the line `[image omitted]`.
-- A tool call has 120 seconds (`TTT_TOOL_TIMEOUT`, then `tools.timeout`). A call that is late, or a server that stops, gives the model the text `tool error: …`, and the run goes on. The start of the servers has the same limit, and 10 seconds at least: with a server that does not come up, ttt prints one line and the exit code is 1. When the run ends, ttt also ends the programs that a server started and left (on Linux only). That also holds after ctrl-c on a terminal, with two limits: a second ctrl-c in the next two seconds can leave a program, and so can a SIGINT that goes to the ttt process alone and not to its group.
-- `ttt config set` refuses 0 for `tools.max_steps`, `tools.chars` and `tools.timeout`. For `tools.pass` and `tools.deny` it refuses a comma: put a blank between the names, or give one on each line.
-- `-M` needs the `fastmcp` package. ttt looks for a Python that has it: the one that `TTT_CODE_PY` names, the one behind `squackit`, then its own. With none, the exit code is 3.
-- With `TTT_VIA_WOOLLAMA=1`, `-M` and `--max-steps` are refused on `code`, `review`, `judge` and `decide`.
-- `--max-steps` with no tools is exit 2. `ttt ask --code` and `ttt ask --librarian` have their own tools and take no `-M`.
-
-### Many inputs: `--text`, `--file`, `--batch`
-
-The commands that take a text take more than one. `--text` and `--file` can be given again, and `--batch FILE` gives one input for each line of a file.
-
-| Input | What it is |
-|---|---|
-| `--text TEXT`, given again for more | one input each |
-| `--file FILE`, given again for more | the whole file is one input |
-| `--batch FILE` | each line of the file that is not empty is an input |
-| `TEXT`, or `-` for a pipe | one input, as before |
-
-They add up in this order: `--text`, `--file`, `--batch`, then the argument. `-` (the pipe) can be named one time.
-
-What you get depends on the command:
-
-| Commands | With more than one input |
-|---|---|
-| `ask`, `prompt`, `code`, `review`, `options` | one result for each input, with a line `---` between them |
-| `image`, `say`, `music` | one file for each input, and stdout gets the paths |
-| `dialog`, `options --pick`, `prompt --dialog` | the inputs are one text, with a blank line between them |
-| `embed`, `rerank` | `--file` is one item for each line, as before; `--batch FILE` is the same as `--file` |
-| `classify` | see [Quick answers from a decision model](#quick-answers-from-a-decision-model) |
-
-The transcripts below are from the test device of the test suite, not from a real unit.
-
-```
-$ ttt ask --text "Capital of France?" --text "Capital of Italy?"
-Paris.
----
-Rome.
-$ ttt ask --batch questions.txt --json
-{"n": 1, "label": "Capital of France?", "text": "Capital of France?", "result": "Paris."}
-{"n": 2, "label": "Capital of Italy?", "text": "Capital of Italy?", "result": "Rome."}
-$ ttt ask --batch questions.txt --yaml
-n: 1
-label: "Capital of France?"
-text: |2-
-  Capital of France?
-result: |2-
-  Paris.
----
-n: 2
-label: "Capital of Italy?"
-text: |2-
-  Capital of Italy?
-result: |2-
-  It is Rome.
-  It was the capital before, too.
-$ ttt image --text "a fox" --text "a hen" --out farm.png
-farm-1.png
-farm-2.png
-```
-
-- **An answer can hold a line `---` of its own.** Then the plain output cannot be parted again. `--json` and `--yaml` give records that can: one JSON object on a line, or one YAML document for each input. A record has `n`, `label` (the first 40 characters of the input), `text` and `result`.
-- `--batch-format` says how to read the batch: `lines` (the default), `jsonl` or `yaml`. `jsonl` and `yaml` also read the records of `--json` and `--yaml`, and the input is then the `result` of each record. So one run can feed the next: `ttt ask --batch q.txt --json | ttt prompt -T shorten --batch - --batch-format jsonl`.
-- A record that has an `error` and no `result` is left out of a batch, with a warning.
-- `-T` is applied to each input. The `text` of a record is the input, not the filled template.
-- If the device refuses one input (it is too long, for example), its result is `ERROR`, a tab and its label, or a record with `error`. The cause goes to stderr with the number of the input, the other inputs still run, and the exit code is 1.
-- If the device itself fails, the run stops there. The results before it are printed, and stderr names the input.
-- `image`, `say` and `music`: `--out NAME.EXT` gives `NAME-1.EXT`, `NAME-2.EXT`, and so on. `--out -` takes one input only.
-- With `-R`, the models go back one time, after the last input.
-- The results are printed when each input is complete, not as the answer arrives. One input with no `--batch` is as before.
-- `review` is the one command where each argument is an input: `ttt review a.py b.py` gives two reviews.
-- `options --json` with one input prints its list, as before. With more than one, each record's `result` is the list.
-
-### Image: see the picture
-
-`ttt image` writes a PNG and prints its path. Three flags let you see it.
-
-- `--via chafa`, `--via jp2a`, `--via sixel` draw the picture in the terminal, on stderr. `sixel` uses `chafa -f sixels`, or `img2sixel` when there is no chafa; your terminal must support sixel.
-- `--open` (or `--via open`) opens the picture with the desktop's program for PNG files: `xdg-open`, or the program that `TTT_OPENER` names. It goes with another `--via`.
-- `--via file` shows nothing.
-- With no `--via`: on a terminal, ttt draws the picture with `chafa` when it is installed. In a pipe it shows nothing, so `ttt image "..." | xargs ...` still gets the path alone.
-- `--out -` writes the PNG to stdout. Nothing is shown and no path is printed: `ttt image "a red apple" --out - | chafa -`. ttt refuses to write it to a terminal.
-
-A run on a real unit, 2026-12-23:
-
-```text
-$ ttt image "a red apple on a wooden table" --via chafa --out apple.png
-loading Tongyi-MAI/Z-Image-Turbo on the device…
-generating 512x512 with Tongyi-MAI/Z-Image-Turbo (about 30s)…
-apple.png
-[the picture is drawn here, in block characters]
-```
-
-A viewer that you name and that is not installed is an error (exit 3) before the device is asked, because a picture takes about 30 s and can unload your chat model. A viewer that fails after the picture is written is a warning; the path is still printed.
-
-### What can I choose?
-
-A flag that takes one of a set has a list flag beside it. A list flag prints the choices, one per line, and stops. It runs nothing and loads nothing.
-
-| Flag | List flag | Commands | Needs the device |
-|---|---|---|---|
-| `--voice` | `--voice-list` | `say` | no |
-| `--engine` | `--engine-list` | `ocr` | no |
-| `--model` | `--model-list` | `say`, `image`, `embed`, `ocr`, `asr`, `music`, `rerank`, `classify` | yes |
-
-```text
-$ ttt ocr --engine-list
-tiiny
-rapidocr
-```
-
-- `--model-list` prints the models for that command that are installed on the unit, best first. In a terminal, each line also says "loaded" or "installed". Any other installed model id is accepted too.
-- `--voice-list` prints the voices of `Supertone/supertonic-3`, the default speech model. Another speech model has its own voices; the device refuses a voice that the loaded model does not have.
-- On a command without that choice, a list flag is an error (exit 2).
-- `--model` also works on `ask`, `prompt`, `dialog` and `options`. There it names the chat model that answers. If that model is installed and not loaded, ttt loads it and says so; the device unloads other models when there is no room. `-R` does not load them again after one of these four commands: ttt prints the `ttt load` line for each model that went. These four commands have no `--model-list`: `ttt models` prints the ids.
-
-### Settings: the config file
-
-`ttt` reads one file of settings at each start: `config` in the ttt config directory (`$XDG_CONFIG_HOME/ttt`, or `.config/ttt` in your home). `TTT_CONFIG` names another file. A line is `KEY = VALUE`. No part of a line is ever run as a command.
-
-```text
-$ ttt config set volume 40
-volume = 40  (…/ttt/config)
-$ ttt config set model fast
-model = fast  (…/ttt/config)
-$ ttt -C kitchen config set volume 20
-device.kitchen.volume = 20  (…/ttt/config)
-$ ttt config list
-model         fast                     file (line 2)
-volume        40                       file (line 1)
-$ ttt -C kitchen config list
-model         fast                     file (line 2)
-volume        20                       device kitchen (line 3)
-$ ttt config get volume
-40
-```
-
-This transcript is from a test home with one named device and no real device behind it.
-
-- `ttt config keys` prints every setting. `ttt config list` prints the settings that are set, each with its source: `environment`, `file (line N)` or `device NAME (line N)`.
-- `ttt config get KEY` prints one value. With no value it prints nothing, and the exit code is 1.
-- `ttt config set KEY VALUE` and `ttt config unset KEY` change the file. Every other line keeps its bytes. With `-C NAME` or `--device NAME` on the command line, they change the setting of that device only.
-- You can also edit the file by hand. `#` starts a comment line. Quotes around a value are removed.
-
-**The order of values.** A flag wins over the environment. The environment wins over a key for the device in use (`device.NAME.KEY`). That key wins over the general key. The general key wins over the built-in default. The device in use is the one that `-C NAME`, `--device NAME`, `TTT_DEVICE` or the `device` setting names. With `-C FILE`, no device key applies.
-
-**The model setting.** `model` names the chat model for `ask`, `prompt`, `dialog`, `options`, `code`, `review`, `judge` and `decide`. `--model`, the `model:` line of an agent and `--smart` each win over it. It has no effect on other commands, and none with `TTT_VIA_WOOLLAMA=1`.
-
-| Key | Environment name | What it sets |
-|---|---|---|
-| `device` | `TTT_DEVICE` | The device to use when no -C or --device is given. Not for one device. |
-| `model` | `TTT_DEFAULT_MODEL` | The chat model for the chat commands: an id, an alias or a role. Default: the loaded model, else the command's role. |
-| `quiet` | `TTT_QUIET` | 1 hides progress lines, as -q does. Default 0. |
-| `verbose` | `TTT_VERBOSE` | 1 shows each request, as -v does. Default 0. |
-| `restore` | `TTT_RESTORE` | 1 puts back the models that the device unloaded, as -R does. Default 0. |
-| `volume` | `TTT_VOLUME` | The volume for --play, 0 to 100. Default 100. |
-| `voice` | `TTT_VOICE` | The voice for ttt say. Default: the model's own. |
-| `say.lang` | `TTT_SAY_LANG` | The language for ttt say. |
-| `opener` | `TTT_OPENER` | The program that opens a picture or a page. |
-| `timeout` | `TTT_TIMEOUT` | Seconds to wait for an answer. |
-| `load.timeout` | `TTT_LOAD_TIMEOUT` | Seconds to wait for a model to load. |
-| `ocr.engine` | `TTT_OCR_ENGINE` | tiiny (a vision model on the device) or rapidocr (this computer). Default tiiny. |
-| `ocr.model` | `TTT_OCR_MODEL` | The vision model for ttt ocr. |
-| `image.model` | `TTT_IMAGE_MODEL` | The model for ttt image. |
-| `embed.model` | `TTT_EMBED_MODEL` | The model for ttt embed. |
-| `tts.model` | `TTT_TTS_MODEL` | The model for ttt say. |
-| `asr.model` | `TTT_ASR_MODEL` | The model for ttt asr and ttt listen. |
-| `rerank.model` | `TTT_RERANK_MODEL` | The model for ttt rerank. |
-| `music.model` | `TTT_MUSIC_MODEL` | The model for ttt music. |
-| `changes.dir` | `TTT_CHANGES_DIR` | The folder for the log of model changes. Default: no log. |
-
-**Older lines.** A line with an environment name in upper case, such as `TTT_VOLUME=40`, is exported as it stands, as before. `TTT_VOLUME` and `volume` are one key.
-
-**What the file can do.** The file is trusted like a shell start file: a person who can write it can change what `ttt` and its child programs do. A line with an upper-case environment name is exported to them. `ttt` does not read these names from the file, and gives a warning: `PATH`, `BASH_ENV`, `ENV`, `IFS`, `PYTHONPATH`, `PYTHONSTARTUP` and each name that starts with `LD_`. That list is not complete. Keep the file writable only by you. `ttt config set` makes a new file readable only by you (mode 0600), and keeps the mode of a file that exists. `ttt config add --force` always writes the unit file with mode 0600, because it holds a key. Two `ttt config set` at one time do not lose a line: each waits for the other. The one exception is a config folder that you can write but not read (mode 0300); there `ttt` takes no lock. With two writes at one time, lines can be lost, and `ttt` does not say so. Around a key and a value, `ttt` removes these characters only: space, tab, vertical tab, form feed and carriage return. Another kind of space stays a part of the name or the value. Before this version, in a UTF-8 locale, `ttt` also removed some Unicode spaces, such as U+2028 and U+3000. A line that starts with one of those now gives the warning `NAME is not a setting` or `the name before = is not a setting name`, with its line number, and a value keeps the character. `ttt config list` shows the values in use.
-
-Three kinds of line have no effect, and each gives a warning with the line number:
-
-- a name from the list above;
-- a name that is no setting and is not all in upper case, such as `volme = 40` or `http_proxy=x` (to set a lower-case name such as `http_proxy`, use your shell: `export http_proxy=http://proxy:3128`);
-- a line with no `=`, or with a name that has other characters, such as `x[0]=1`.
-
-A key on two lines: the later line wins, with a warning that names both lines. Before this version, the first line won.
-
-A device name with a dot whose last part starts a setting, such as `kitchen.image`, cannot have device keys. `ttt` says so.
-
-### Flags before the command
-
-`-m` is the short form of `--model`. `-m`, `--model`, `--model-list`, `-T`, `--template` and `--smart` may stand before the command or behind it: `ttt -m fast prompt "hi"` is `ttt prompt -m fast "hi"`.
-
-- A flag before `config`, `state` or `changes` is an error (exit 2), and so are `-T` and `--smart` before `classify`. Before `tiiny` each is an error too: the words behind `tiiny` go to the vendor CLI.
-- Behind `status`, `top` and `models`, the words go to the vendor CLI as you typed them.
-- A flag that takes a value takes the next word, whatever it is. `ttt -m prompt prompt hi` asks for a model named `prompt`.
-
-### Quiet and verbose
-
-`ttt` writes three kinds of line to stderr.
-
-- A **notice** is progress or a confirmation for a command that still succeeds: "loading … on the device…", "… stays loaded", "wrote FILE". `-q` (`--quiet`) hides notices.
-- A **warning** says that the result can differ from the request, for example `--smart` with no reasoning model loaded. `-q` does not hide it.
-- An **error** always prints. `-q` never changes an exit status.
-
-`-v` (`--verbose`) adds lines that begin with `ttt:`. They name the unit and where its key came from, the model, and each request with its status and time. They never show the key.
-
-```text
-$ ttt -v prompt "hi"
-ttt: device pocket at pocket.tiiny, key from TIINY_AUTH_KEY
-ttt: GET /v1/models 200 12 ms
-ttt: model Qwen/Qwen3-8B (the loaded chat model)
-ttt: POST /v1/chat/completions 200 48 ms
-```
-
-This example shows the shape of the lines; it is not a capture from a device.
-
-- Both flags go before or after the command. `TTT_QUIET=1` and `TTT_VERBOSE=1` do the same from the environment or the ttt config file. `TTT_QUIET=0 ttt …` turns a config line off for one run.
-- `--` ends all flags: `ttt say -- -v` speaks the text "-v", and `ttt say -- --play` speaks "--play".
-- After `status`, `top` and `models`, and after `tiiny`, the two flags go to the vendor CLI, which has its own `--verbose`. Put them before the command name to give them to `ttt`.
 
 ### Which models stay loaded
 

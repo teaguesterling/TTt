@@ -25,57 +25,91 @@ no bridge host.
 `doctor` before `status`: it walks name → port 80 → `/data` → management API →
 NPU and tells you which hop broke, where `status` only reports the end state.
 
-**Which unit.** `-C <name>` uses `~/.local/tiiny/<name>.json`; `--device` or
-`TTT_DEVICE` name a unit too. With none of them, `ttt` uses the vendor default
-config. `TIINY_AUTH_KEY` overrides the key, and `TIINY_IP` or `TIINY_HOST`
+**Which unit.** `ttt config add <name>` gives the unit you are logged in to a
+name, and `ttt config default <name>` makes it the one to use. `-C <name>`,
+`--device` or `TTT_DEVICE` name a unit for one command or one shell. With none
+of them, `ttt` uses the vendor default config. `TIINY_AUTH_KEY` overrides the key, and `TIINY_IP` or `TIINY_HOST`
 override the default unit's address. The details are in
 [Utilities](docs/utilities.md#conventions-shared-by-every-tool).
 
 `ttt` is the companion CLI: ask questions about a codebase, run one-shot
-prompts, generate images, embed text, OCR a screenshot, swap the loaded model,
-and check what the device is doing.
+prompts with your own templates, agents and tools, generate images, embed text,
+OCR a screenshot, swap the loaded model, and check what the device is doing.
 
 ```
 ttt ask    "<question>"                 ask the device anything (the default)
 ttt ask    --code [DIR] "<question>"    agentic code intelligence over DIR
 ttt ask    --librarian "<question>"     answer from a tiibrarian corpus (loose)
-ttt do     "<intent>" [--path DIR]      read-only file task (lackpy + your device)
+ttt prompt ["<text>"] [-T NAME|FILE]    text in, text out: reads stdin, writes stdout
+ttt dialog ["<text>"] [--as rich]       the same for a person: a window, or the terminal
+ttt options "<question>" [--pick]       the model lays out 2 to 5 choices; pick one
 ttt code   "<prompt>"                   write code
-ttt review <file>                       first-pass code review
+ttt review <file> …                     first-pass code review
 ttt judge  <rubric> <candidate>         grade a candidate against a rubric
 ttt decide "<q>" --option A --option B  pick one option, with scores
-ttt classify "<q>" "<text>"             yes/no, choice or score (d3 models)
+ttt classify "<q>" "<text>" …           yes/no, choice or score (d3 models)
+ttt rerank "<query>" <candidate> …      order candidates by relevance
+ttt duckeye "<request>" [--dry-run]     device writes a duckeye command, run as argv
+ttt image  "<prompt>" [--out F]         image generation
+ttt ocr    <image>                      image → text
+ttt embed  "<text>" … | --file F        local embeddings
+ttt say    "<text>" [--voice F1] [--play]   text → speech
+ttt asr    <audio>                      speech → text (~6x real time)
+ttt listen [--seconds N]                microphone → text
+ttt music  "<description>" [--full]     text → music (a WAV, on the device)
+ttt config [add NAME | default NAME]    name your devices, pick the default
+ttt config [list | set KEY VALUE]       settings in one file, also for one device
+ttt load   <role|ID>  /  ttt unload     load or unload a model, by id or role
+ttt state  [save | load]                print, save or go back to the set of loaded models
+ttt models | top | status               what is loaded, the NPU budget, device health
 ttt fits   <model>                      would it load without unloading another?
 ttt disk | usage | apps                 space, tokens this week, device apps
 ttt changes                             who changed a model, and why (off by default)
-ttt image  "<prompt>" [--out F]         image generation
-ttt embed  "<text>" | --file F          local embeddings
-ttt ocr    <image>                      image → text
-ttt asr    <audio>                      speech → text (~6x real time)
-ttt say    "<text>" [--voice F1] [--play]   text → speech
-ttt listen [--seconds N]                microphone → text
-ttt music  "<description>" [--full]     text → music (a WAV, on the device)
-ttt rerank "<query>" <candidate> …      order candidates by relevance
-ttt prompt ["<text>"] [--template F]    ask the device; reads stdin, writes stdout
-ttt dialog ["<text>"]                   the same, in a zenity entry + answer window
-ttt duckeye "<request>" [--dry-run]     device writes a duckeye command, run as argv
-ttt load   <alias|ID>  /  ttt unload    aliases from ~/.config/ttt/models
-ttt config [list | set KEY VALUE]       settings in one file, also for one device
-ttt models                              what's loaded right now
-ttt top                                 NPU budget + what's resident
-ttt status                              device health, including the lock state
 ttt doctor                              check the whole path in one go
 ttt logs   ["<text>"] [--errors]        the device's own service log
 ttt api    <PATH> [--post JSON]         anything the wrappers don't cover
+ttt tiiny  <args>                       the vendor CLI, on the device that ttt selected
 ttt unlock                              unlock /data after a reboot
+ttt completion bash                     Tab completion
+ttt do     "<intent>" [--path DIR]      read-only file task (lackpy); see below
 ```
+
+`ttt --help` prints this list in 40 columns, and `ttt <command> --help` has the
+details. `ttt do` will move to a plugin, so the help no longer lists it.
+
+**Flags that many commands share.** They are the same word everywhere, and
+`-m`, `-T` and `--smart` can stand before the command or behind it.
+
+| Flag | What it does | Where |
+|---|---|---|
+| `-C NAME` | Use the device with this name. | every command |
+| `-m ID`, `--smart` | Use this model, by id or role (`fast`, `smart`, `coder`, …). `--model-list` prints the choices. | commands that use a model |
+| `-T NAME\|FILE` | Put the text in a template, at `{{input}}`. | text commands |
+| `-A NAME\|FILE` | Use an agent: a markdown file whose text is the system prompt. | the eight chat commands |
+| `-M NAME\|FILE` | Give the model tools from an MCP file. | the eight chat commands |
+| `--text`, `--file`, `--batch FILE` | Give more than one input. | text commands |
+| `--json`, `--yaml` | One record for each input. | where there is one result for each input |
+| `-R` | Afterwards, load again the models that the device unloaded. | commands that load a model |
+| `-q`, `-v` | Hide the progress lines, or show each request. | every command |
+
+A name (`-T recipe`, `-A terse`, `-M notes`) is a file in the ttt config
+directory: `templates/recipe.md`, `agents/terse.md`, `mcp/notes.json`. A value
+with a `/` is a file. The manual has a section for each:
+[templates](docs/manual.md#asking-and-writing),
+[agents](docs/manual.md#agents-a-system-prompt-in-a-file),
+[tools](docs/manual.md#tools--m-and-an-mcp-file),
+[many inputs](docs/manual.md#many-inputs---text---file---batch) and
+[settings](docs/manual.md#settings-the-config-file).
 
 `code`, `review` and `judge` talk to the device like everything else. With
 `TTT_VIA_WOOLLAMA=1` they go through a local woollama router instead
 ([docs/woollama.md](docs/woollama.md)).
 
-`load` and `unload` run the vendor `tiiny` CLI, so it must be installed. Aliases (`fast`, `smart`, `coder`, `tts`, …)
+`load` and `unload` run the vendor `tiiny` CLI, so it must be installed. Roles (`fast`, `smart`, `coder`, `tts`, …)
 are yours to redefine — see [`deploy/ttt.models.example`](deploy/ttt.models.example).
+Settings such as the default voice or OCR engine go in one file, also for one
+device: `ttt config keys` lists them, and
+[`deploy/ttt.config.example`](deploy/ttt.config.example) is a start.
 
 **These are plumbing.** One payload rule everywhere: a bare argument is the
 payload (text for text commands, a path for file ones), `-` is stdin, and
@@ -83,8 +117,18 @@ payload (text for text commands, a path for file ones), `-` is stdin, and
 is read anyway. Results go to stdout, progress to stderr:
 
 ```bash
-ttt listen | ttt prompt --template ./card.md | duckeye -Q -    # speech → selector → code
+ttt listen | ttt prompt -T ./card.md | duckeye -Q -    # speech → selector → code
 (echo "summarise this:"; cat notes.md) | ttt prompt | ttt say --play
+ttt options "what should we make for dinner" --pick | ttt prompt -T recipe
+```
+
+Give `--text` or `--file` again, or `--batch FILE` with one input on each line,
+and a command works through them all. `--json` gives records that the next
+command can read:
+
+```bash
+ttt ask --batch questions.txt --json | ttt prompt -T shorten --batch - --batch-format jsonl
+ttt image --batch subjects.txt -T scene --out farm.png          # farm-1.png, farm-2.png, …
 ```
 
 [`examples/voice-code-query.sh`](examples/voice-code-query.sh) is the whole
@@ -96,7 +140,8 @@ pipes.
 
 | | |
 |---|---|
-| [**The manual**](docs/manual.md) | Every command by task, with real output. **Start here.** |
+| [**A first session**](docs/tutorial.md) | Eleven short steps, from `doctor` to your own templates and agents. **Start here.** |
+| [**The manual**](docs/manual.md) | Every command by task, with real output. |
 | [**Running the desktop app on Linux**](docs/linux-desktop.md) | TiinyOS ships Windows-only. Native Electron for the app, patched Wine for the PC Service. |
 | [**Fronting the device with woollama**](docs/woollama.md) | A queue, on-demand model loading and one stable endpoint in front of a single-session device. |
 | [From scratch](docs/from-scratch.md) | Bare machine → working stack, in order. |
