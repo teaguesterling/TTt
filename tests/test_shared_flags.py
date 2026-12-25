@@ -748,7 +748,7 @@ def inputs():
               r[0] == 0 and r2[0] == 0 and asks(u2) == [text, "B"], (r, r2, asks(u2)))
     # Only a newline parts lines: U+2028, U+2029, U+0085 and a form feed are part of a text.
     odd = ["a\u2028b", "c\u2029d\x85e"]
-    u = Unit(reply=odd)
+    u = Unit(reply=list(odd))   # the test device takes the items out of its list
     r = u.ttt("ask", "--text", "a", "--text", "b", "--json")
     u2 = Unit(reply=["X", "Y"])
     r2 = u2.ttt("ask", "--batch", "-", "--batch-format", "jsonl", stdin=r[1])
