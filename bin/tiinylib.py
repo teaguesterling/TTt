@@ -191,14 +191,19 @@ def _net():
     return OPENER
 
 
-def names():
-    """bin/tiiny-names.py as a module (its file name has a dash)."""
+def helper(file):
+    """A helper beside this file as a module (the file names have a dash)."""
     import importlib.util
     spec = importlib.util.spec_from_file_location(
-        "tiiny_names", os.path.join(os.path.dirname(os.path.abspath(__file__)), "tiiny-names.py"))
+        file[:-3].replace("-", "_"), os.path.join(os.path.dirname(os.path.abspath(__file__)), file))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+def names():
+    """bin/tiiny-names.py as a module."""
+    return helper("tiiny-names.py")
 
 
 def with_agent(messages):
@@ -1104,6 +1109,13 @@ def run(who, fn):
         return fn()
     except DeviceError as e:
         sys.stdout.flush()
+        path = os.environ.get("TTT_STATUS_FILE")
+        if path:
+            # One input of many (bin/ttt, the input set): the parent names the input
+            # in the message, and the HTTP status tells it to go on or to stop.
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("%s\n%s" % (e.status or "", e))
+            sys.exit(1)
         sys.exit("ttt %s: %s" % (who, e))
     except KeyboardInterrupt:
         sys.exit(130)

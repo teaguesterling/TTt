@@ -336,6 +336,19 @@ payload_text() {                        # payload_text "<usage line>" -> text on
   fi
   echo "usage: $usage" >&2; exit 1
 }
+# embed and rerank: --file is one item for each line. A second --file adds its
+# lines after those of the first, and --batch FILE is the same as --file FILE.
+# Several files become one, named in FILE_ARG.
+line_files() {
+  local all=(${FILE_ARGS[@]+"${FILE_ARGS[@]}"}) f
+  [ -z "$BATCH_ARG" ] || all+=("$BATCH_ARG")
+  [ ${#all[@]} -gt 0 ] || return 0
+  FILE_ARG="${all[0]}"
+  [ ${#all[@]} -gt 1 ] || return 0
+  for f in "${all[@]}"; do [ -f "$f" ] || { echo "ttt $cmd: not a file: $f" >&2; exit 1; }; done
+  FILE_ARG="$(mktemp -t ttt-lines-XXXXXX)"
+  for f in "${all[@]}"; do cat "$f"; echo; done > "$FILE_ARG"
+}
 payload_file() {                        # payload_file "<usage line>" -> a path on stdout
   local usage="$1" src="" tmp
   if   [ -n "${FILE_ARG:-}" ]; then src="$FILE_ARG"
@@ -576,7 +589,7 @@ esac
 # The chat model and the agent are ttt's to set, like the role: a value from
 # the environment is dropped. The order for the model is --model, then the
 # agent's model:, then --smart, then the role.
-unset TTT_CHAT_MODEL TTT_SYSTEM_FILE
+unset TTT_CHAT_MODEL TTT_SYSTEM_FILE TTT_STATUS_FILE
 unset TTT_TOOLS_RUN TTT_TOOLS_PY TTT_MCP_FILES TTT_STEPS_FLAG TTT_AGENT_STEPS TTT_TOOLS_WHO
 AGENT_FILE=""; AGENT_MODEL=""; AGENT_TEMPLATE=""; AGENT_STEPS=""; AGENT_BUILTIN=""; AGENT_MCP=()
 CHAT_CMD=0
@@ -693,6 +706,7 @@ fi
 PATH_ARG="$PWD"; SMART=0; TRANSPARENT=0; OUT_ARG=""; PX_ARG=""; FILE_ARG=""; ALL=0; ENGINE_ARG=""; MODEL_ARG=""; STAMPS=0; ARGS=(); LIST_ARG=""
 ERRORS=0; N_ARG=""; POST_ARG=""; SESSION_ARG=""; VOICE_ARG=""; LANG_ARG=""; PLAY=0; VOLUME_ARG=""; SECS_ARG=""; DIALOG=0; TEXT_ARG=""; TEMPLATE_ARG=""; FULL=0; DRYRUN=0; ANSWER=0; ALLOWWHERE=0
 CHOICES=(); PICK_OTHER=0; PICK=0
+TEXT_ARGS=(); FILE_ARGS=(); BATCH_ARG=""; BATCH_FORMAT=""; YAML=0
 AS_ARG=""; VIA_ARG=""; OPEN=0; LIBRARIAN=0; TOPK_ARG=""; RAW=0; CHARS_ARG=""; CORPUS_ARG=""; CODE=0; PATH_SET=0; JSON=0; ALIASES=0
 while [ $# -gt 0 ]; do
   # status, top and models hand their words to the vendor CLI. The flags that
@@ -701,7 +715,8 @@ while [ $# -gt 0 ]; do
   case "$cmd:$1" in
     status:-T|top:-T|models:-T|status:--template*|top:--template*|models:--template*|\
     status:--choices*|top:--choices*|models:--choices*|\
-    status:--other|top:--other|models:--other|status:--pick|top:--pick|models:--pick)
+    status:--other|top:--other|models:--other|status:--pick|top:--pick|models:--pick|\
+    status:--batch*|top:--batch*|models:--batch*|status:--yaml|top:--yaml|models:--yaml)
       ARGS+=("$1"); shift; continue;;
   esac
   case "$1" in
@@ -720,9 +735,14 @@ while [ $# -gt 0 ]; do
     --answer) ANSWER=1; shift;;
     --allow-where) ALLOWWHERE=1; shift;;
     --full) FULL=1; shift;;
-    --text) TEXT_ARG="$2"; shift 2;;
-    --text=*) TEXT_ARG="${1#*=}"; shift;;
-    --file=*) FILE_ARG="${1#*=}"; shift;;
+    --text) TEXT_ARG="$2"; TEXT_ARGS+=("$2"); shift 2;;
+    --text=*) TEXT_ARG="${1#*=}"; TEXT_ARGS+=("${1#*=}"); shift;;
+    --file=*) FILE_ARG="${1#*=}"; FILE_ARGS+=("${1#*=}"); shift;;
+    --batch|--batch-format) [ -n "${2:-}" ] || { echo "ttt $cmd: $1 needs a value" >&2; exit 2; }
+      if [ "$1" = --batch ]; then BATCH_ARG="$2"; else BATCH_FORMAT="$2"; fi; shift 2;;
+    --batch=*) BATCH_ARG="${1#*=}"; shift;;
+    --batch-format=*) BATCH_FORMAT="${1#*=}"; shift;;
+    --yaml) YAML=1; shift;;
     --template|-T) TEMPLATE_ARG="$2"; shift 2;;
     --template=*) TEMPLATE_ARG="${1#*=}"; shift;;
     --voice) VOICE_ARG="$2"; shift 2;;
@@ -747,7 +767,7 @@ while [ $# -gt 0 ]; do
     --transparent) TRANSPARENT=1; shift;;
     --out) OUT_ARG="$2"; shift 2;;
     --px) PX_ARG="$2"; shift 2;;
-    --file) FILE_ARG="$2"; shift 2;;
+    --file) FILE_ARG="$2"; FILE_ARGS+=("$2"); shift 2;;
     --all|--available) ALL=1; shift;;
     --timestamps) STAMPS=1; shift;;
     --engine) ENGINE_ARG="$2"; shift 2;;
@@ -974,6 +994,9 @@ if [ "$SMART" = 1 ] && [ -n "$KEY" ]; then
   esac
 fi
 
+# One run of the command, for the input that TEXT_ARG, FILE_ARG and ARGS name.
+# With many inputs it runs once for each, in a subshell (see the end of the file).
+run_cmd() {
 case "$cmd" in
   ask)
     ASK_Q="$(payload_text 'ttt ask "<question>" | FILE | -   [--code [DIR]] [--librarian] [--smart]')"
@@ -1326,6 +1349,7 @@ PYEOF
     ;;
 
   embed)
+    line_files
     { [ ${#ARGS[@]} -gt 0 ] || [ -n "$FILE_ARG" ]; } || { echo "usage: ttt embed \"<text>\" [\"<t2>\" …]  |  ttt embed --file FILE" >&2; exit 1; }
     [ -n "$FILE_ARG" ] && [ ! -f "$FILE_ARG" ] && { echo "no such file: $FILE_ARG" >&2; exit 1; }
     EMB_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_EMBED_MODEL:-embed}}")" || exit 1
@@ -1789,6 +1813,7 @@ PYEOF
     # With a reranker installed: the device's /v1/rerank. Without one: a prompt
     # against the resident chat model, good enough for ordering a handful of
     # candidates; don't use that as a scoring function. stderr says which ran.
+    line_files
     if [ ${#ARGS[@]} -lt 1 ] || { [ ${#ARGS[@]} -lt 2 ] && [ -z "$FILE_ARG" ]; }; then
       echo "usage: ttt rerank \"<query>\" <candidate> [<candidate> …]" >&2
       echo "       ttt rerank \"<query>\" --file candidates.txt      (one per line)" >&2
@@ -2216,3 +2241,156 @@ PYEOF
 
   *) printf 'unknown command: %s\ntry: ttt --help\n' "$cmd" >&2; exit 2;;
 esac
+}
+
+# --- the input set ------------------------------------------------------------
+# --text and --file repeat, and --batch FILE gives one input for each line (or,
+# by --batch-format, for each jsonl line or yaml document). `each`: one result
+# for each input. `join`: the inputs are one text, with a blank line between
+# them. embed and rerank read their lines in their own arms.
+MULTI=""
+case "$cmd" in
+  ask|code|review|image|say|music) MULTI=each;;
+  prompt) if [ "$DIALOG" = 1 ]; then MULTI=join; else MULTI=each; fi;;
+  options) if [ "$PICK" = 1 ]; then MULTI=join; else MULTI=each; fi;;
+  dialog|do) MULTI=join;;
+esac
+case "$BATCH_FORMAT" in ""|lines|jsonl|yaml) ;;
+  *) echo "ttt $cmd: --batch-format takes lines, jsonl or yaml, not '$BATCH_FORMAT'" >&2; exit 2;; esac
+[ -z "$BATCH_FORMAT" ] || [ -n "$BATCH_ARG" ] || { echo "ttt $cmd: --batch-format needs --batch" >&2; exit 2; }
+RECORD=""
+if [ "$YAML" = 1 ]; then
+  [ "$MULTI" = each ] || { echo "ttt $cmd: --yaml is for a command that gives one result for each input" >&2; exit 2; }
+  [ "$JSON" = 0 ] || { echo "ttt $cmd: give --json or --yaml, not both" >&2; exit 2; }
+  RECORD=yaml
+elif [ "$JSON" = 1 ] && [ "$MULTI" = each ]; then RECORD=json
+fi
+if [ -z "$MULTI" ]; then
+  case "$cmd" in embed|rerank) [ -z "$BATCH_FORMAT" ] || { echo "ttt $cmd: --batch-format is not for ttt $cmd: its --batch is one item for each line" >&2; exit 2; };;
+    *) [ -z "$BATCH_ARG" ] || { echo "ttt $cmd: --batch is for a command that takes a text" >&2; exit 2; };;
+  esac
+  run_cmd; exit $?
+fi
+# The words that are inputs: every one for review (its files), the first for the rest.
+if [ "$cmd" = review ]; then WORDS=(${ARGS[@]+"${ARGS[@]}"}); else WORDS=(${ARGS[@]+"${ARGS[@]:0:1}"}); fi
+# One input, as before: no helper starts. `options --json` with one input is its bare list.
+if [ -z "$BATCH_ARG" ] && [ $(( ${#TEXT_ARGS[@]} + ${#FILE_ARGS[@]} + ${#WORDS[@]} )) -le 1 ]; then
+  if [ -z "$RECORD" ] || { [ "$cmd" = options ] && [ "$RECORD" = json ]; }; then run_cmd; exit $?; fi
+fi
+
+ITEMS_DIR="$(mktemp -d -t ttt-items-XXXXXX)"
+trap 'rm -rf "$ITEMS_DIR"' EXIT
+_i=(--who "$cmd" --dir "$ITEMS_DIR")
+for _w in ${TEXT_ARGS[@]+"${TEXT_ARGS[@]}"}; do _i+=("--text=$_w"); done
+for _w in ${FILE_ARGS[@]+"${FILE_ARGS[@]}"}; do _i+=("--file=$_w"); done
+[ -z "$BATCH_ARG" ] || _i+=("--batch=$BATCH_ARG")
+[ -z "$BATCH_FORMAT" ] || _i+=("--batch-format=$BATCH_FORMAT")
+[ "$MULTI" != join ] || _i+=(--join)
+[ "$cmd" != review ] || _i+=(--files)
+N_ITEMS="$("$PY" "$HERE/tiiny-items.py" "${_i[@]}" -- ${WORDS[@]+"${WORDS[@]}"})" || exit $?
+[ "$N_ITEMS" -gt 1 ] || [ "$cmd" != options ] || [ "$RECORD" != json ] || RECORD=""
+case "$cmd:$OUT_ARG" in image:-|say:-|music:-)
+  [ "$N_ITEMS" -le 1 ] || { echo "ttt $cmd: --out - takes one input; $N_ITEMS inputs each need a file" >&2; exit 2; };;
+esac
+
+# item_run N: the command for input N, in a subshell. An `exit` or an `exec`
+# in the command ends only that subshell.
+item_run() {
+  ( set -e
+    TEXT_ARG="$(cat "$ITEMS_DIR/$1.text")"; FILE_ARG=""; ARGS=(); TEXT_ARGS=(); FILE_ARGS=()
+    if [ "$cmd" = review ]; then   # a review reads a file: the input's own, or its text
+      TEXT_ARG=""; FILE_ARG="$ITEMS_DIR/$1.text"
+      [ ! -f "$ITEMS_DIR/$1.file" ] || FILE_ARG="$(cat "$ITEMS_DIR/$1.file")"
+    fi
+    OUT_ARG="${ITEM_OUT:-$OUT_ARG}"
+    if [ -n "$RECORD" ]; then JSON=0; [ "$cmd" != options ] || JSON=1; fi
+    [ "$KEEP_WHY" = 0 ] || export TTT_STATUS_FILE="$ITEMS_DIR/$1.status"
+    [ -z "$RESTORE_SET" ] || export TTT_RESTORE=0
+    run_cmd )
+}
+# KEEP_WHY: the reason of a failure goes to a file for the loop below, not to stderr.
+RESTORE_SET=""; ITEM_OUT=""; KEEP_WHY=1
+# One input and no record: the command runs as it always did, on this terminal.
+if [ "$N_ITEMS" = 1 ] && [ -z "$RECORD" ]; then
+  KEEP_WHY=0
+  set +e; item_run 1; _rc=$?; set -e
+  exit "$_rc"
+fi
+
+# -R: the models go back once, after the last input. The set that is loaded now
+# is kept; each input runs with no restore of its own.
+if [ "$N_ITEMS" -gt 1 ] && [ "${TTT_RESTORE:-0}" != 0 ]; then
+  RESTORE_SET="$(WHO="$cmd" tl - <<'PYEOF'
+import os, tiinylib as t
+t.run(os.environ["WHO"], lambda: t.restore_wanted() and print("\n".join(["+"] + t.resolve().running())))
+PYEOF
+)" || exit $?
+fi
+give_back() {
+  [ -n "$RESTORE_SET" ] || return 0
+  WHO="$cmd" SET="$RESTORE_SET" tl - <<'PYEOF' || return 1
+import os, tiinylib as t
+def go():
+    d = t.resolve()
+    want = os.environ["SET"].split("\n")[1:]
+    if sorted(d.running()) != sorted(want):
+        stopped, started = d.load_state(want)
+        for m in stopped: t.note(t.printable("unloaded %s (this run loaded it)" % m))
+        for m in started: t.note(t.printable("loaded %s again" % m))
+t.run(os.environ["WHO"], go)
+PYEOF
+}
+
+MEDIA=0; case "$cmd" in image|say|music) MEDIA=1;; esac
+STAMP="$(date +%H%M%S)"
+_failed=0; _shown=0
+for ((_n = 1; _n <= N_ITEMS; _n++)); do
+  _label="$(cat "$ITEMS_DIR/$_n.label")"
+  ITEM_OUT=""
+  if [ "$MEDIA" = 1 ] && [ "$N_ITEMS" -gt 1 ]; then   # NAME.EXT gives NAME-1.EXT, NAME-2.EXT, …
+    if [ -n "$OUT_ARG" ]; then
+      _base="${OUT_ARG##*/}"
+      case "$_base" in ?*.*) ITEM_OUT="${OUT_ARG%.*}-$_n.${OUT_ARG##*.}";; *) ITEM_OUT="$OUT_ARG-$_n";; esac
+    elif [ "$cmd" = image ]; then ITEM_OUT="./ttt-image-$STAMP-$_n.png"
+    fi
+  fi
+  set +e; item_run "$_n" > "$ITEMS_DIR/$_n.out"; _rc=$?; set -e
+  if [ "$_rc" != 0 ]; then
+    _status=""; _why="it ended with exit $_rc"
+    if [ -s "$ITEMS_DIR/$_n.status" ]; then
+      { IFS= read -r _status; _why="$(cat)"; } < "$ITEMS_DIR/$_n.status"
+    fi
+    case "$_status" in
+      400|413|422)   # the device refused this one input: say so and go on, as classify does
+        _failed=1
+        echo "ttt $cmd: input $_n ($_label): $_why; the run goes on" >&2
+        if [ -n "$RECORD" ]; then
+          [ "$RECORD" != yaml ] || [ "$_shown" = 0 ] || echo "---"
+          "$PY" "$HERE/tiiny-items.py" record --format "$RECORD" --n "$_n" --label="$_label" \
+            --text-file "$ITEMS_DIR/$_n.text" --error="$_why"
+        else
+          [ "$MEDIA" = 1 ] || [ "$_shown" = 0 ] || echo "---"
+          printf 'ERROR\t%s\n' "$_label"
+        fi
+        _shown=1; continue;;
+    esac
+    echo "ttt $cmd: input $_n ($_label): $_why; the run stops here" >&2
+    give_back || true
+    exit "$_rc"
+  fi
+  # image prints its path; say and music with --out print none, so it is given here.
+  if [ "$MEDIA" = 1 ] && [ ! -s "$ITEMS_DIR/$_n.out" ]; then printf '%s\n' "${ITEM_OUT:-$OUT_ARG}" > "$ITEMS_DIR/$_n.out"; fi
+  if [ -n "$RECORD" ]; then
+    [ "$RECORD" != yaml ] || [ "$_shown" = 0 ] || echo "---"
+    _list=(); [ "$cmd" != options ] || _list=(--list)
+    "$PY" "$HERE/tiiny-items.py" record --format "$RECORD" --n "$_n" --label="$_label" \
+      --text-file "$ITEMS_DIR/$_n.text" --result-file "$ITEMS_DIR/$_n.out" ${_list[@]+"${_list[@]}"}
+  else
+    [ "$MEDIA" = 1 ] || [ "$_shown" = 0 ] || echo "---"
+    cat "$ITEMS_DIR/$_n.out"
+    [ -z "$(tail -c1 "$ITEMS_DIR/$_n.out")" ] || echo
+  fi
+  _shown=1
+done
+give_back || exit 1
+exit "$_failed"

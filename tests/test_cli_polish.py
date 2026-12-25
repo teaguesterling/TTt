@@ -327,6 +327,10 @@ def many():
     check("--batch of one line still gives the list form", r[0] == 0 and r[1] == "yes\tsecond file\n", r)
     r = h.ttt("classify", "Is it?", "--batch", "-", env=e, stdin="p\nq\n")
     check("--batch - reads the lines from stdin", r[0] == 0 and r[1] == "yes\tp\nyes\tq\n", r)
+    n = len(dev.requests)
+    r = h.ttt("classify", "Is it?", "--batch", h.write("odd.txt", "one\u2028still one\ntwo\n"), env=e)
+    check("--batch: a line with U+2028 in it is one item (only a newline parts lines)",
+          r[0] == 0 and states(dev, n) == ["one\u2028still one", "two"], (r, states(dev, n)))
     jl = h.write("b.jsonl", '"a string"\n\n{"text": "an object", "id": 7}\n')
     r = h.ttt("classify", "Is it?", "--batch", jl, "--batch-format", "jsonl", env=e)
     check("jsonl: a string line and an object with `text` are one item each",

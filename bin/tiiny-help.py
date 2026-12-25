@@ -42,6 +42,26 @@ MAXSTEPS = ("--max-steps N",
             "agent's max_steps:, then the tools.max_steps setting, then 12). With no "
             "answer after N, the exit code is 1.")
 STDIN = "TEXT can be an argument, - for stdin, --text TEXT, or --file FILE."
+# The input set. EACH: one result for each input. JOINED: the inputs are one text.
+EACH = (" With more than one input, there is one result for each, in the order --text, "
+        "--file, --batch, TEXT; a line --- parts the results.")
+JOINED = " With more than one input, they are one text, with a blank line between them."
+MEDIA = (" With more than one input, there is one file for each, and stdout gets the paths: "
+         "--out NAME.EXT gives NAME-1.EXT, NAME-2.EXT.")
+IN_TEXT = ("--text TEXT", "One input. Give it again for more.")
+IN_FILE = ("--file FILE", "The whole file is one input. Give it again for more. FILE can be - for stdin.")
+IN_BATCH = ("--batch FILE", "Each line of FILE that is not empty is an input. FILE can be - for stdin.")
+IN_FORMAT = ("--batch-format NAME",
+             "lines (default), jsonl (each line a JSON string, or an object with a text "
+             "field) or yaml (a line that is --- parts the inputs; an input can be many "
+             "lines). jsonl and yaml also read the records of --json and --yaml: the "
+             "input is then the result of the record.")
+RECORDS = ("--json", "One JSON object on a line for each input: n, label, text and result. "
+                     "An input that the device refused has error, and no result.")
+YAML = ("--yaml", "As --json, but one YAML document for each input, with a line --- "
+                  "between them. The texts stay readable.")
+ONE_REFUSED = (" When the device refuses one input (too long, for example), its result is "
+               "ERROR, a tab and its label; the run goes on, and the exit code is 1.")
 RESTORE = ("-R, --restore", "Afterwards, unload this model and load again what the device "
                             "unloaded for it. TTT_RESTORE=1 does this every time.")
 STAYS = (" The model it loads stays loaded. If the device unloads other models to fit it, "
@@ -117,7 +137,8 @@ HELP = {
                     ("--via zenity|terminal|tk", "With --pick: where to ask. With no --via, the "
                      "first that works: zenity, tkinter, the terminal."),
                     ("--json", "The list as JSON objects with label and detail. With --pick, "
-                     "the picked object."),
+                     "the picked object. With more than one input: one JSON object on a "
+                     "line for each (n, label, text, result), and the result is the list."),
                     CHATMODEL, SMART]),
     "code": (["ttt code TEXT"], "Ask the device to write code. " + STDIN + CODER, [SMART]),
     "review": (["ttt review FILE"],
@@ -176,7 +197,9 @@ HELP = {
                "Order the candidates by relevance to QUERY. Uses the device's reranker if "
                "one is installed, else a prompt to the chat model; stderr says which."
                + STAYS + FAST, [
-                   ("--file FILE", "Read the candidates from FILE, one per line."),
+                   ("--file FILE", "Read the candidates from FILE, one per line. Give it "
+                                   "again for more."),
+                   ("--batch FILE", "The same as --file."),
                    MODEL, RESTORE]),
     "duckeye": (["ttt duckeye REQUEST"],
                 "The device writes a duckeye command for your request, and ttt runs it "
@@ -217,7 +240,8 @@ HELP = {
         MODEL, OUT]),
     "embed": (["ttt embed TEXT..."],
               "Text to an embedding vector. With several texts, one JSON line each." + STAYS, [
-                  ("--file FILE", "Embed each line of FILE."), MODEL, RESTORE]),
+                  ("--file FILE", "Embed each line of FILE. Give it again for more."),
+                  ("--batch FILE", "The same as --file."), MODEL, RESTORE]),
     "say": (["ttt say TEXT"], "Text to speech on the device. Reads stdin when there is no "
                               "argument." + STAYS, [
         ("--voice NAME", "Voice (default F1). --voice-list prints the voices of the "
@@ -334,6 +358,22 @@ for _c in ("ask", "code", "review", "judge", "decide", "say", "music", "image"):
     HELP[_c][2].insert(0, TEMPLATE)
 for _c in ("embed", "rerank"):
     HELP[_c][2].insert(0, TEMPLATE_EACH)
+# The input set: the same flags, and the same words, on each command that takes a text.
+for _c, _how in (("ask", EACH), ("prompt", EACH), ("code", EACH), ("review", EACH), ("options", EACH),
+                 ("image", MEDIA), ("say", MEDIA), ("music", MEDIA), ("dialog", JOINED), ("do", JOINED)):
+    _u, _t, _f = HELP[_c]
+    if _how is EACH:
+        _how += ONE_REFUSED
+    if _c == "prompt":
+        _how += " With --dialog they are one text, as in ttt dialog."
+    if _c == "options":
+        _how += " With --pick they are one text, with a blank line between them."
+    _f += [IN_TEXT, IN_FILE, IN_BATCH, IN_FORMAT]
+    if _how is not JOINED and _c not in ("dialog", "do"):
+        if not any(f == "--json" for f, _ in _f):
+            _f.append(RECORDS)
+        _f.append(YAML)
+    HELP[_c] = (_u, _t + _how, _f)
 for _c in ("ask", "prompt", "dialog", "options", "judge", "decide", "code", "review"):
     if CHATMODEL not in HELP[_c][2]:
         HELP[_c][2].append(CHATMODEL)
