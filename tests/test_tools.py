@@ -689,6 +689,25 @@ def mcp():
         case("a %s to the group of ttt, as a closed terminal sends SIGHUP: nothing is left" % name
              if signum == 1 else "a %s to the group of ttt: nothing is left" % name, ended_by(signum, True))
 
+    def nohup():
+        import signal
+        u = unit([call("wait", seconds=4), "done"])
+        p = subprocess.Popen([td.TTT, "ask", "-M", "./echo.json", "x"], env=u.env, cwd=u.cwd,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             start_new_session=True,
+                             preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN))
+        end = time.time() + 40
+        while time.time() < end and not (os.path.exists(u.pids) and len(open(u.pids).read().split()) >= 2):
+            time.sleep(0.2)
+        os.killpg(p.pid, 1)
+        try:
+            out = p.communicate(timeout=40)[0]
+        except subprocess.TimeoutExpired:
+            p.kill()
+            out = b""
+        return p.returncode == 0 and out == b"done\n" and gone(u) == [], (p.returncode, out, u.left())
+    case("with SIGHUP set to ignore (nohup), a SIGHUP in the middle of a tool call does not end the run", nohup)
+
     def ctrl_c_twice():
         def send(p):
             os.killpg(p.pid, 2)
