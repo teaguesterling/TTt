@@ -649,6 +649,7 @@ def mcp():
             p.wait(timeout=20)
         except subprocess.TimeoutExpired:
             p.kill()
+        interrupted.err = p.stderr.read().decode("utf-8", "replace")
         left = gone(u)
         if left:                    # the test's own cleanup: what the run left behind
             for pid in left:
@@ -663,6 +664,14 @@ def mcp():
         return len(started) >= 3 and left == [] and code == 130, (started, left, code)
     case("a SIGINT to the ttt process alone, in the middle of a tool call: exit 130 and nothing is left",
          sigint_alone)
+
+    def says_it_waits():
+        started, left, code = interrupted(lambda p: os.kill(p.pid, 2))
+        lines = [ln for ln in interrupted.err.splitlines() if "clean-up" in ln]
+        return (len(started) >= 3 and len(lines) == 1 and lines[0].startswith("ttt ask:")
+                and "8 s" in lines[0]), (lines, interrupted.err[-300:])
+    case("ctrl-c with tools: one line on stderr says that ttt waits for the clean-up, 8 s at most",
+         says_it_waits)
 
     def ctrl_c_twice():
         def send(p):
