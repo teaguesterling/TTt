@@ -84,7 +84,7 @@ ttt config add mytiiny
 ttt config default mytiiny
 ```
 
-`ttt config add` saves a copy of the vendor config, key included, as `~/.local/tiiny/NAME.json`, readable only by you. `ttt config` lists the names with their addresses, and marks the default with `*`. `ttt config default NAME` writes `TTT_DEVICE=NAME` in the ttt config file, so `TTT_DEVICE` in your shell, `--device` and `-C` still win over it. `ttt config default --none` goes back to the unit `tiiny` is logged in to. `ttt config remove NAME` deletes that copy. `ttt config add NAME --from FILE` names the unit of another vendor config file, not the one `tiiny` is logged in to now, and `--force` replaces a name that exists. None of these contacts a unit, so run `ttt -C NAME doctor` after `add`.
+`ttt config add` saves a copy of the vendor config, key included, as `~/.local/tiiny/NAME.json`, readable only by you. `ttt config` lists the names with their addresses, and marks the default with `*`. `ttt config default NAME` writes `TTT_DEVICE=NAME` in the ttt config file, so `TTT_DEVICE` in your shell, `--device` and `-C` still win over it. `ttt config default --none` goes back to the unit `tiiny` is logged in to. `ttt config remove NAME` deletes that copy. `ttt config add NAME --from FILE` names the unit of another vendor config file, not the one `tiiny` is logged in to now, and `--force` replaces a name that an earlier `config add` made. A name that is in `devices.toml` is not replaced: change it in that file. None of these contacts a unit, so run `ttt -C NAME doctor` after `add`.
 
 With a default set, `TIINY_IP` and `TIINY_HOST` are ignored, as they are with `-C`. If a unit's address changes, run `ttt -C NAME tiiny scan` and `connect` again.
 
@@ -1462,7 +1462,7 @@ NPU-RAM      [███████████████████         
 
 *exit 0 · 2.9 s*
 
-`logs` reads the unit's own service log (times are UTC). It reads the log session that runs now; `--session ID` reads an older one.
+`logs` reads the unit's own service log (times are UTC). It reads the log session that runs now, or the first session in the unit's list when none runs; `--session ID` reads another one.
 
 ````text
 $ ttt -C mytiiny logs -n 8
