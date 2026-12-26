@@ -1035,18 +1035,57 @@ def tools_answer(messages, max_tokens, think=False):
         if os.environ.get(name):
             argv += [flag, os.environ[name]]
     sys.stdout.flush()
-    # Not subprocess.run: on ctrl-c it kills the runner at once. The runner got the
-    # same ctrl-c, and it needs some seconds to end what its tool servers left.
-    with subprocess.Popen(argv, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          env=dict(os.environ, FASTMCP_ENV_FILE="/dev/null")) as runner:
+    # Not subprocess.run: on ctrl-c it kills the runner at once, and the runner needs
+    # some seconds to end what its tool servers left.
+    import signal
+
+    class Ended(Exception):
+        """SIGINT, SIGTERM or SIGHUP came: the runner cleans up, then ttt ends as
+        that signal ends it."""
+
+    stops = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+    def ended(signum, frame):
+        for s in stops:             # one more signal must not cut the clean-up short
+            signal.signal(s, signal.SIG_IGN)
+        raise Ended(signum)
+    before = {s: signal.getsignal(s) for s in stops}
+    for s in stops:
+        # Not one that nohup, a background job or the caller set to ignore.
+        if before[s] in (signal.SIG_DFL, signal.default_int_handler):
+            signal.signal(s, ended)
+    runner, end_by = None, None
+    try:
         try:
+            runner = subprocess.Popen(argv, text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      env=dict(os.environ, FASTMCP_ENV_FILE="/dev/null"))
             out = runner.communicate(json.dumps(messages))[0]
-        except KeyboardInterrupt:
-            try:
-                runner.wait(timeout=8)
-            except subprocess.TimeoutExpired:
-                runner.kill()
-            raise
+        except Ended as e:
+            end_by = e.args[0]
+            if runner is not None:
+                note("ttt %s: stopped; waiting for the clean-up of the tool servers, 8 s at most"
+                     % os.environ.get("TTT_TOOLS_WHO", "chat"))
+                try:
+                    # SIGUSR1, which the runner always handles: the signal may have come
+                    # to this process alone, and the runner may have SIGINT set to ignore.
+                    runner.send_signal(signal.SIGUSR1)
+                    runner.wait(timeout=8)
+                except subprocess.TimeoutExpired:
+                    runner.kill()
+                    runner.wait()
+                for pipe in (runner.stdin, runner.stdout):
+                    try:
+                        pipe.close()
+                    except OSError:
+                        pass
+    finally:
+        for s in stops:
+            signal.signal(s, before[s] if before[s] is not None else signal.SIG_DFL)
+    if end_by == signal.SIGINT:
+        raise KeyboardInterrupt
+    if end_by is not None:
+        signal.signal(end_by, signal.SIG_DFL)
+        os.kill(os.getpid(), end_by)
     done = subprocess.CompletedProcess(argv, runner.returncode, out)
     if done.returncode:
         sys.exit(done.returncode)

@@ -633,6 +633,128 @@ def mcp():
         return len(started) >= 3 and gone(u) == [], (started, u.left(), p.returncode)
     case("ctrl-c in the middle of a tool call, with a child which ignores SIGINT and SIGTERM: nothing is left", ctrl_c)
 
+    def interrupted(send, ignored=()):
+        """ttt in the middle of a tool call, with a stubborn child; `send(p)` interrupts
+        it -> (what had started, what is left, the exit code). ttt starts with the
+        signals of `ignored` set to ignore, as a background job of a script has SIGINT."""
+        import signal
+
+        def ignore():
+            for signum in ignored:
+                signal.signal(signum, signal.SIG_IGN)
+        u = unit([call("stubborn"), call("wait", seconds=60), "never"])
+        # stderr to a file, not a pipe: a program that the run leaves keeps a pipe open,
+        # and a read of it would not end.
+        errfile = os.path.join(u.cwd, "stderr.txt")
+        with open(errfile, "wb") as err:
+            p = subprocess.Popen([td.TTT, "ask", "-M", "./echo.json", "x"], env=u.env, cwd=u.cwd,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
+                                 start_new_session=True, preexec_fn=ignore)
+        end = time.time() + 40
+        while time.time() < end and not (os.path.exists(u.pids) and len(open(u.pids).read().split()) >= 3):
+            time.sleep(0.2)
+        started = open(u.pids).read().split() if os.path.exists(u.pids) else []
+        send(p)
+        try:
+            p.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            p.kill()
+        interrupted.err = open(errfile, encoding="utf-8", errors="replace").read()
+        left = gone(u)
+        if left:                    # the test's own cleanup: what the run left behind
+            for pid in left:
+                try:
+                    os.kill(int(pid), 9)
+                except (OSError, ValueError):
+                    pass
+        return started, left, p.returncode
+
+    def sigint_alone():
+        started, left, code = interrupted(lambda p: os.kill(p.pid, 2))
+        return len(started) >= 3 and left == [] and code == 130, (started, left, code)
+    case("a SIGINT to the ttt process alone, in the middle of a tool call: exit 130 and nothing is left",
+         sigint_alone)
+
+    def says_it_waits():
+        started, left, code = interrupted(lambda p: os.kill(p.pid, 2))
+        lines = [ln for ln in interrupted.err.splitlines() if "clean-up" in ln]
+        return (len(started) >= 3 and len(lines) == 1 and lines[0].startswith("ttt ask:")
+                and "8 s" in lines[0]), (lines, interrupted.err[-300:])
+    case("ctrl-c with tools: one line on stderr says that ttt waits for the clean-up, 8 s at most",
+         says_it_waits)
+
+    def ended_by(signum, group):
+        def run():
+            send = (lambda p: os.killpg(p.pid, signum)) if group else (lambda p: os.kill(p.pid, signum))
+            started, left, code = interrupted(send)
+            return len(started) >= 3 and left == [] and code in (-signum, 128 + signum), (started, left, code)
+        return run
+    for name, signum in (("SIGTERM", 15), ("SIGHUP", 1)):
+        case("a %s to the ttt process alone, in the middle of a tool call: ttt ends by it and nothing is left"
+             % name, ended_by(signum, False))
+        case("a %s to the group of ttt, as a closed terminal sends SIGHUP: nothing is left" % name
+             if signum == 1 else "a %s to the group of ttt: nothing is left" % name, ended_by(signum, True))
+
+    def background(signum):
+        def run():
+            started, left, code = interrupted(lambda p: os.kill(p.pid, signum), ignored=(2,))
+            return len(started) >= 3 and left == [] and code in (-signum, 128 + signum), (started, left, code)
+        return run
+    for name, signum in (("SIGTERM", 15), ("SIGHUP", 1)):
+        case("with SIGINT set to ignore (a background job), a %s to the ttt process alone: nothing is left"
+             % name, background(signum))
+
+    def early():
+        """The signal comes while the runner is being started: no traceback, and ttt
+        ends by the signal."""
+        code = ("import os, signal, subprocess, sys\n"
+                "sys.path.insert(0, %r)\n"
+                "real = subprocess.Popen\n"
+                "class Popen(real):\n"
+                "    def __init__(self, *a, **k):\n"
+                "        super().__init__(*a, **k)\n"
+                "        os.kill(os.getpid(), signal.SIGTERM)\n"
+                "subprocess.Popen = Popen\n"
+                "import tiinylib\n"
+                "tiinylib.tools_answer([{'role': 'user', 'content': 'x'}], 10)\n"
+                % os.path.dirname(td.TTT))
+        u = unit(["never"])
+        r = subprocess.run([sys.executable, "-c", code], env=dict(u.env, TTT_TOOLS_PY=sys.executable),
+                           cwd=u.cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        return r.returncode == -15 and "Traceback" not in r.stderr, (r.returncode, r.stderr[-300:])
+    case("a SIGTERM while the tool runner is being started: ttt ends by it, with no traceback", early)
+
+    def nohup():
+        import signal
+        u = unit([call("wait", seconds=4), "done"])
+        p = subprocess.Popen([td.TTT, "ask", "-M", "./echo.json", "x"], env=u.env, cwd=u.cwd,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             start_new_session=True,
+                             preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN))
+        end = time.time() + 40
+        while time.time() < end and not (os.path.exists(u.pids) and len(open(u.pids).read().split()) >= 2):
+            time.sleep(0.2)
+        os.killpg(p.pid, 1)
+        try:
+            out = p.communicate(timeout=40)[0]
+        except subprocess.TimeoutExpired:
+            p.kill()
+            out = b""
+        return p.returncode == 0 and out == b"done\n" and gone(u) == [], (p.returncode, out, u.left())
+    case("with SIGHUP set to ignore (nohup), a SIGHUP in the middle of a tool call does not end the run", nohup)
+
+    def ctrl_c_twice():
+        def send(p):
+            os.killpg(p.pid, 2)
+            time.sleep(0.5)
+            try:
+                os.killpg(p.pid, 2)
+            except OSError:
+                pass
+        started, left, code = interrupted(send)
+        return len(started) >= 3 and left == [], (started, left, code)
+    case("ctrl-c two times within a second, in the middle of a tool call: nothing is left", ctrl_c_twice)
+
     def limit():
         u = unit([call("echo", text="again")])
         r = u.ttt("ask", "-M", "./echo.json", "x", TTT_MAX_STEPS="2")
