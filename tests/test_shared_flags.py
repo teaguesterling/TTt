@@ -837,6 +837,18 @@ def inputs():
         for name in os.listdir(tmp):
             os.remove(os.path.join(tmp, name))
 
+    # Also when the command stops before it reads the file that ttt made.
+    r = u.ttt("rerank", "--file", "a.txt", "--file", "b.txt", TMPDIR=tmp)
+    check("rerank --file a --file b with no query: the usage text, and no file is left in TMPDIR",
+          r[0] == 1 and "usage" in r[2] and os.listdir(tmp) == [], (r[0], r[2][-200:], os.listdir(tmp)))
+    for name in os.listdir(tmp):
+        os.remove(os.path.join(tmp, name))
+    r = u.ttt("embed", "--file", "a.txt", "--file", "b.txt", TMPDIR=tmp, TTT_EMBED_MODEL="no-such-alias-")
+    check("embed --file a --file b with a model that is not there: exit 1, and no file is left in TMPDIR",
+          r[0] == 1 and os.listdir(tmp) == [], (r[0], r[2][-200:], os.listdir(tmp)))
+    for name in os.listdir(tmp):
+        os.remove(os.path.join(tmp, name))
+
     # LINES_TMP in the environment names no file for ttt to remove.
     u = Unit()
     put(os.path.join(u.cwd, "l.txt"), "l1\nl2\n")
