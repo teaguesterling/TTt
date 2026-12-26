@@ -719,10 +719,20 @@ def mcp():
                 "tiinylib.tools_answer([{'role': 'user', 'content': 'x'}], 10)\n"
                 % os.path.dirname(td.TTT))
         u = unit(["never"])
-        r = subprocess.run([sys.executable, "-c", code], env=dict(u.env, TTT_TOOLS_PY=sys.executable),
+        r = subprocess.run([sys.executable, "-c", code], env=dict(u.env, TTT_TOOLS_PY=u.py),
                            cwd=u.cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
         return r.returncode == -15 and "Traceback" not in r.stderr, (r.returncode, r.stderr[-300:])
     case("a SIGTERM while the tool runner is being started: ttt ends by it, with no traceback", early)
+
+    def no_request():
+        """The runner whose ttt ended before it sent the request: stdin is empty."""
+        u = unit(["never"])
+        r = subprocess.run([u.py, os.path.join(os.path.dirname(td.TTT), "tiiny-chat.py"), "--who", "ask"],
+                           env=u.env, cwd=u.cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           timeout=60)
+        return r.returncode == 1 and r.stdout == "" and r.stderr == "", (r.returncode, r.stderr[-200:])
+    case("the tool runner with an empty stdin (its ttt has ended): exit 1 and no output, no traceback",
+         no_request)
 
     def nohup():
         import signal
