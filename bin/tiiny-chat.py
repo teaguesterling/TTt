@@ -164,7 +164,10 @@ def main():
     ap.add_argument("--max-tokens", type=int, default=1200)
     ap.add_argument("--think", choices=("on", "off", "default"), default="off")
     a = ap.parse_args()
-    messages = json.load(sys.stdin)
+    request = sys.stdin.read()
+    if not request.strip():     # ttt ended before it sent the request: there is nobody to answer
+        sys.exit(1)
+    messages = json.loads(request)
     adopt_orphans()
 
     def stop(signum, frame):        # SIGTERM and SIGHUP end the run as ctrl-c does

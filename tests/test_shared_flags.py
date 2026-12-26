@@ -823,6 +823,41 @@ def inputs():
     check("rerank --file l.txt: one candidate for each line, as today",
           r[0] == 0 and len(got) == 1 and got[0]["documents"] == ["l1", "l2"], (r[0], r[2][-300:], got))
 
+    # No file of ttt stays in the temporary folder after such a run.
+    u = Unit()
+    put(os.path.join(u.cwd, "a.txt"), "a1\na2\n")
+    put(os.path.join(u.cwd, "b.txt"), "b1\n")
+    tmp = os.path.join(u.h.root, "tmp")
+    os.makedirs(tmp)
+    for argv in (("embed", "--file", "a.txt", "--file", "b.txt"), ("embed", "x", "y"),
+                 ("rerank", "which", "--file", "a.txt", "--file", "b.txt")):
+        r = u.ttt(*argv, TMPDIR=tmp)
+        check("%s: exit 0, and no file is left in TMPDIR" % " ".join(argv),
+              r[0] == 0 and os.listdir(tmp) == [], (r[0], r[2][-200:], os.listdir(tmp)))
+        for name in os.listdir(tmp):
+            os.remove(os.path.join(tmp, name))
+
+    # Also when the command stops before it reads the file that ttt made.
+    r = u.ttt("rerank", "--file", "a.txt", "--file", "b.txt", TMPDIR=tmp)
+    check("rerank --file a --file b with no query: the usage text, and no file is left in TMPDIR",
+          r[0] == 1 and "usage" in r[2] and os.listdir(tmp) == [], (r[0], r[2][-200:], os.listdir(tmp)))
+    for name in os.listdir(tmp):
+        os.remove(os.path.join(tmp, name))
+    r = u.ttt("embed", "--file", "a.txt", "--file", "b.txt", TMPDIR=tmp, TTT_EMBED_MODEL="no-such-alias-")
+    check("embed --file a --file b with a model that is not there: exit 1, and no file is left in TMPDIR",
+          r[0] == 1 and os.listdir(tmp) == [], (r[0], r[2][-200:], os.listdir(tmp)))
+    for name in os.listdir(tmp):
+        os.remove(os.path.join(tmp, name))
+
+    # LINES_TMP in the environment names no file for ttt to remove.
+    u = Unit()
+    put(os.path.join(u.cwd, "l.txt"), "l1\nl2\n")
+    keep = put(os.path.join(u.cwd, "keep.txt"), "mine\n")
+    for argv in (("rerank", "which", "--file", "l.txt"), ("embed", "--file", "l.txt")):
+        r = u.ttt(*argv, LINES_TMP=keep, INFILE_TMP=keep)
+        check("%s with LINES_TMP=FILE in the environment: FILE stays" % " ".join(argv),
+              r[0] == 0 and os.path.exists(keep), (r[0], r[2][-200:], os.path.exists(keep)))
+
     # A failed input.
     five = ["--text", "one", "--text", "two", "--text", "three", "--text", "four", "--text", "five"]
     u = Unit(reply=["R1", "R2", "R3", "R4", "R5"])
