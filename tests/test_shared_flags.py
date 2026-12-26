@@ -823,6 +823,20 @@ def inputs():
     check("rerank --file l.txt: one candidate for each line, as today",
           r[0] == 0 and len(got) == 1 and got[0]["documents"] == ["l1", "l2"], (r[0], r[2][-300:], got))
 
+    # No file of ttt stays in the temporary folder after such a run.
+    u = Unit()
+    put(os.path.join(u.cwd, "a.txt"), "a1\na2\n")
+    put(os.path.join(u.cwd, "b.txt"), "b1\n")
+    tmp = os.path.join(u.h.root, "tmp")
+    os.makedirs(tmp)
+    for argv in (("embed", "--file", "a.txt", "--file", "b.txt"), ("embed", "x", "y"),
+                 ("rerank", "which", "--file", "a.txt", "--file", "b.txt")):
+        r = u.ttt(*argv, TMPDIR=tmp)
+        check("%s: exit 0, and no file is left in TMPDIR" % " ".join(argv),
+              r[0] == 0 and os.listdir(tmp) == [], (r[0], r[2][-200:], os.listdir(tmp)))
+        for name in os.listdir(tmp):
+            os.remove(os.path.join(tmp, name))
+
     # A failed input.
     five = ["--text", "one", "--text", "two", "--text", "three", "--text", "four", "--text", "five"]
     u = Unit(reply=["R1", "R2", "R3", "R4", "R5"])
