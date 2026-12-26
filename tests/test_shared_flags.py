@@ -837,6 +837,15 @@ def inputs():
         for name in os.listdir(tmp):
             os.remove(os.path.join(tmp, name))
 
+    # LINES_TMP in the environment names no file for ttt to remove.
+    u = Unit()
+    put(os.path.join(u.cwd, "l.txt"), "l1\nl2\n")
+    keep = put(os.path.join(u.cwd, "keep.txt"), "mine\n")
+    for argv in (("rerank", "which", "--file", "l.txt"), ("embed", "--file", "l.txt")):
+        r = u.ttt(*argv, LINES_TMP=keep, INFILE_TMP=keep)
+        check("%s with LINES_TMP=FILE in the environment: FILE stays" % " ".join(argv),
+              r[0] == 0 and os.path.exists(keep), (r[0], r[2][-200:], os.path.exists(keep)))
+
     # A failed input.
     five = ["--text", "one", "--text", "two", "--text", "three", "--text", "four", "--text", "five"]
     u = Unit(reply=["R1", "R2", "R3", "R4", "R5"])
