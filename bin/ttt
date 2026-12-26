@@ -341,12 +341,14 @@ payload_text() {                        # payload_text "<usage line>" -> text on
 # Several files become one, named in FILE_ARG.
 line_files() {
   local all=(${FILE_ARGS[@]+"${FILE_ARGS[@]}"}) f
+  LINES_TMP=""                          # never a value from the environment: it names a file to remove
   [ -z "$BATCH_ARG" ] || all+=("$BATCH_ARG")
   [ ${#all[@]} -gt 0 ] || return 0
   FILE_ARG="${all[0]}"
   [ ${#all[@]} -gt 1 ] || return 0
   for f in "${all[@]}"; do [ -f "$f" ] || { echo "ttt $cmd: not a file: $f" >&2; exit 1; }; done
   FILE_ARG="$(mktemp -t ttt-lines-XXXXXX)"
+  LINES_TMP="$FILE_ARG"                 # the command removes it when it has read it
   for f in "${all[@]}"; do cat "$f"; echo; done > "$FILE_ARG"
 }
 payload_file() {                        # payload_file "<usage line>" -> a path on stdout
@@ -1356,14 +1358,17 @@ PYEOF
     EMB_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_EMBED_MODEL:-embed}}")" || exit 1
     # batch inputs: --file (one text per line) OR each positional arg = one input.
     # a single positional arg stays single-string mode (its output is one vector).
-    INFILE=""
+    INFILE=""; INFILE_TMP="${LINES_TMP:-}"
     if [ -n "$FILE_ARG" ]; then INFILE="$FILE_ARG"
-    elif [ ${#ARGS[@]} -gt 1 ]; then INFILE="$(mktemp)"; printf '%s\n' "${ARGS[@]}" > "$INFILE"; fi
-    INFILE="$INFILE" SINGLE="${ARGS[0]:-}" EMB_MODEL="$EMB_MODEL" tlx - <<'PYEOF'
+    elif [ ${#ARGS[@]} -gt 1 ]; then INFILE="$(mktemp -t ttt-lines-XXXXXX)"; INFILE_TMP="$INFILE"; printf '%s\n' "${ARGS[@]}" > "$INFILE"; fi
+    INFILE="$INFILE" INFILE_TMP="$INFILE_TMP" SINGLE="${ARGS[0]:-}" EMB_MODEL="$EMB_MODEL" tlx - <<'PYEOF'
 import json,os,sys, tiinylib as t
 infile=os.environ["INFILE"]
 if infile:
-    payload=[t.fill_template(ln.rstrip("\n")) for ln in open(infile,encoding="utf-8") if ln.strip()]
+    with open(infile,encoding="utf-8") as f:
+        payload=[t.fill_template(ln.rstrip("\n")) for ln in f if ln.strip()]
+    if os.environ.get("INFILE_TMP") == infile:      # a file that ttt made, not the user's
+        os.remove(infile)
 else:
     payload=t.fill_template(os.environ["SINGLE"])   # single string
 body={"model":os.environ["EMB_MODEL"],"input":payload}
@@ -1824,6 +1829,7 @@ PYEOF
     if [ -n "$FILE_ARG" ]; then
       [ -f "$FILE_ARG" ] || { echo "ttt rerank: not a file: $FILE_ARG" >&2; exit 1; }
       mapfile -t CANDS < "$FILE_ARG"
+      [ -z "${LINES_TMP:-}" ] || rm -f "$LINES_TMP"    # a file that ttt made, not the user's
     else
       CANDS=("${ARGS[@]:1}")
     fi
