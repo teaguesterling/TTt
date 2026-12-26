@@ -348,7 +348,8 @@ line_files() {
   [ ${#all[@]} -gt 1 ] || return 0
   for f in "${all[@]}"; do [ -f "$f" ] || { echo "ttt $cmd: not a file: $f" >&2; exit 1; }; done
   FILE_ARG="$(mktemp -t ttt-lines-XXXXXX)"
-  LINES_TMP="$FILE_ARG"                 # the command removes it when it has read it
+  LINES_TMP="$FILE_ARG"                 # the command removes it when it has read it,
+  trap 'rm -f "$LINES_TMP"' EXIT        # and this does when ttt stops before that
   for f in "${all[@]}"; do cat "$f"; echo; done > "$FILE_ARG"
 }
 payload_file() {                        # payload_file "<usage line>" -> a path on stdout
