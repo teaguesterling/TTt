@@ -72,7 +72,7 @@ def store():
           (settings, messages))
     check("a message line gets the time it was written", all(m.get("at") for m in messages), messages)
     check("one turn is one user message and its answer", t.turns() == 1, t.turns())
-    t.append(th.set_line({"agent": "other", "model": "m2"}), dict(USER, content="three"), dict(REPLY, content="four"))
+    t.append(th.set_line({"agent": "other", "model": "m2"}, turn=True), dict(USER, content="three"), dict(REPLY, content="four"))
     check("the last set line gives the settings", t.read()[1] == {"agent": "other", "model": "m2"}, t.read()[1])
     removed = t.rewind(1)
     head, settings, messages = t.read()
@@ -81,6 +81,8 @@ def store():
           (removed, settings, messages))
     check("rewind past the start removes what there is and says how many",
           t.rewind(9) == 1 and t.read()[2] == [] and t.read()[0].get("name") == "work-1", t.read())
+    check("a rewind keeps the settings that a call without a message set", t.read()[1] == {"agent": "terse"},
+          t.read()[1])
     t.append(th.set_line({"agent": "terse"}), USER, REPLY)
     t.clear()
     check("clear removes the messages and keeps the header and the last settings",
