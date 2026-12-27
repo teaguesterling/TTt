@@ -775,7 +775,53 @@ def safety():
           said is not None and "XDG_RUNTIME_DIR" in said, said)
 
 
-GROUPS = {g.__name__: g for g in (store, scope, select, thread, settings, verbs, safety)}
+def complete():
+    c = Chat()
+
+    def offered(*words):
+        r = c.ttt("__complete", *words)
+        return (r[0], sorted(r[1].split("\n")[:-1]) if r[1] else [])
+
+    r = offered("chat", "-t", "")
+    check("a Tab with no store offers no thread, makes no directory, and never fails",
+          r == (0, []) and not os.path.exists(os.path.join(c.run, "ttt")), (r, os.listdir(c.run)))
+    r = offered("chat", "")
+    verbs = ["clear", "delete", "edit", "list", "new", "rename", "rewind", "save", "unset"]
+    check("after chat, a Tab offers the sub-verbs (not fg and bg, which do nothing yet)", r == (0, verbs), r)
+    c.ttt("chat", "-t", "3", "x")
+    c.ttt("chat", "-t", "+side", "y")
+    c.ttt("chat", "-t", "+", "z", TTT_CHAT_SCOPE="other")
+    r = offered("chat", "-t", "")
+    check("after -t, a Tab offers the numbers and the full names of this terminal's threads, + and -",
+          r == (0, sorted(["3", "test-3", "side", "+", "-"])), r)
+    r = offered("chat", "--thread", "s")
+    check("the same after --thread", r[0] == 0 and "side" in r[1], r)
+    for verb in ("save", "delete", "clear", "edit", "rename"):
+        r = offered("chat", verb, "")
+        check("after chat %s, a Tab offers the threads" % verb, r == (0, sorted(["3", "test-3", "side"])), r)
+    r = offered("chat", "unset", "")
+    check("after chat unset, a Tab offers the settings",
+          r == (0, sorted(["agent", "model", "smart", "mcp", "max-steps", "config", "device", "all"])), r)
+    r = offered("chat", "-")
+    check("the flags of chat are offered: -t, --thread and the chat flags",
+          r[0] == 0 and all(w in r[1] for w in ("-t", "--thread", "-A", "--agent", "-M", "--model", "-T")), r)
+    before = sorted(os.listdir(os.path.join(c.root, "threads")))
+    os.remove(os.path.join(c.root, "scopes", "other.json"))
+    offered("chat", "-t", "")
+    check("a Tab does not run the wipe", sorted(os.listdir(os.path.join(c.root, "threads"))) == before, before)
+    r = c.ttt("chat", "--help")
+    check("ttt chat --help names -t and each sub-verb",
+          r[0] == 0 and "-t" in r[1] and all(v in r[1] for v in verbs) and "Traceback" not in r[1] + r[2], r)
+    r = c.ttt("help", "chat")
+    check("ttt help chat is the same page", r[0] == 0 and "rewind" in r[1], r)
+    r = c.ttt("--help")
+    lines = [ln for ln in r[1].split("\n") if ln.strip().startswith("chat ")]
+    check("the one-screen index lists chat, in 40 columns", len(lines) == 1 and len(lines[0]) <= 40, lines)
+    r = offered("")
+    check("chat is offered as a command", "chat" in r[1], r)
+
+
+GROUPS = {g.__name__: g for g in (store, scope, select, thread, settings, verbs, safety, complete)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
