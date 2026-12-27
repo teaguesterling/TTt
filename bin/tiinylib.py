@@ -1116,15 +1116,19 @@ def tools_answer(messages, max_tokens, think=False):
     return done.stdout[:-1] if done.stdout.endswith("\n") else done.stdout
 
 
-def stream_reply(messages, max_tokens, route="", smart=False):
+def stream_reply(messages, max_tokens, route="", smart=False, into=None):
     """For `ttt code/review/judge`: print the reply as it arrives -> finish_reason.
 
     `route` names a woollama route; without one the device is called directly with
     its resident chat model, thinking off unless --smart. With tools nothing is
-    streamed: the answer is printed when the model has it.
+    streamed: the answer is printed when the model has it. `into`: a list that
+    gets the text of the answer, for a caller that keeps it.
     """
     if tools_on() and not route:
-        print(tools_answer(messages, max_tokens, None if smart else False))
+        answer = tools_answer(messages, max_tokens, None if smart else False)
+        print(answer)
+        if into is not None:
+            into.append(answer)
         return "stop"
     device = router() if route else resolve()
     model = route or device.require_chat_model()
@@ -1143,6 +1147,8 @@ def stream_reply(messages, max_tokens, route="", smart=False):
             print()  # keep the error off the end of the partial reply
         raise
     print()
+    if into is not None:
+        into.append("".join(got))
     return finish
 
 

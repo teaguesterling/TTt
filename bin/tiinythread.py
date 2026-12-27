@@ -435,3 +435,8 @@ def listing(root, scope, every=False):
             rows.append({"name": current.path, "scope": scope["name"], "path": current.path,
                          "turns": current.turns(), "current": True})
     return rows
+
+
+def current(root, scope):
+    """The current thread of the scope, or None."""
+    return _thread(root, _state(root, scope)["current"])

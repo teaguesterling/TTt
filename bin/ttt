@@ -587,7 +587,7 @@ unset TTT_CHAT_ROLE
 case "$cmd" in
   code|review) [ "${TTT_VIA_WOOLLAMA:-}" = 1 ] || export TTT_CHAT_ROLE=coder;;
   judge|decide) [ "${TTT_VIA_WOOLLAMA:-}" = 1 ] || export TTT_CHAT_ROLE=fast;;
-  ask|prompt|dialog|options|duckeye|rerank) export TTT_CHAT_ROLE=fast;;
+  ask|prompt|dialog|options|duckeye|rerank|chat) export TTT_CHAT_ROLE=fast;;
 esac
 
 # The chat model and the agent are ttt's to set, like the role: a value from
@@ -597,7 +597,7 @@ unset TTT_CHAT_MODEL TTT_SYSTEM_FILE TTT_STATUS_FILE
 unset TTT_TOOLS_RUN TTT_TOOLS_PY TTT_MCP_FILES TTT_STEPS_FLAG TTT_AGENT_STEPS TTT_TOOLS_WHO
 AGENT_FILE=""; AGENT_MODEL=""; AGENT_TEMPLATE=""; AGENT_STEPS=""; AGENT_BUILTIN=""; AGENT_MCP=()
 CHAT_CMD=0
-case "$cmd" in ask|prompt|dialog|options|judge|decide|code|review) CHAT_CMD=1;; esac
+case "$cmd" in ask|prompt|dialog|options|judge|decide|code|review|chat) CHAT_CMD=1;; esac
 if [ -n "$AGENT_ARG" ] || [ "$AGENT_LIST" = 1 ]; then
   [ "$CHAT_CMD" = 1 ] || { echo "ttt $cmd: --agent (-A) is for the chat commands" >&2; exit 2; }
 fi
@@ -712,7 +712,16 @@ ERRORS=0; N_ARG=""; POST_ARG=""; SESSION_ARG=""; VOICE_ARG=""; LANG_ARG=""; PLAY
 CHOICES=(); PICK_OTHER=0; PICK=0
 TEXT_ARGS=(); FILE_ARGS=(); BATCH_ARG=""; BATCH_FORMAT=""; YAML=0
 AS_ARG=""; VIA_ARG=""; OPEN=0; LIBRARIAN=0; TOPK_ARG=""; RAW=0; CHARS_ARG=""; CORPUS_ARG=""; CODE=0; PATH_SET=0; JSON=0; ALIASES=0
+THREAD_ARG=""; THREAD_SET=0
 while [ $# -gt 0 ]; do
+  # -t names the thread of ttt chat: a number, +, +NAME, -, a name or a path.
+  case "$cmd:$1" in
+    chat:-t|chat:--thread)
+      [ $# -ge 2 ] || { echo "ttt chat: $1 needs a value: a number, +, +NAME, -, a thread name or a path" >&2; exit 2; }
+      THREAD_ARG="$2"; THREAD_SET=1; shift 2; continue;;
+    chat:--thread=*) THREAD_ARG="${1#*=}"; THREAD_SET=1; shift; continue;;
+    chat:-t?*) THREAD_ARG="${1#-t}"; THREAD_SET=1; shift; continue;;
+  esac
   # status, top and models hand their words to the vendor CLI. The flags that
   # came with `ttt options` are not ours there: the word stays, and its value
   # follows as the next word.
@@ -795,6 +804,42 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# ttt chat starts twice. This first start finds the thread and puts its stored
+# settings, as flags, in front of what this call gave; then ttt starts again
+# with them, so the flag parser above reads a stored agent or device as it reads
+# one from the command line. The second start (it has this process ID in
+# TTT_CHAT_PLANNED) sends the messages. The first start asks the device nothing.
+if [ "$cmd" = chat ] && [ "${TTT_CHAT_PLANNED:-}" != "$$" ]; then
+  unset TTT_CHAT_FILE TTT_CHAT_SET TTT_CHAT_PLANNED
+  CHAT_STDIN=""; CHAT_HAS=0
+  if [ ${#ARGS[@]} -gt 0 ] || [ ${#TEXT_ARGS[@]} -gt 0 ] || [ ${#FILE_ARGS[@]} -gt 0 ] || [ -n "$BATCH_ARG" ]; then
+    CHAT_HAS=1
+  elif [ ! -t 0 ]; then
+    # An empty stdin is "no message", as for the other commands.
+    CHAT_STDIN="$(cat)"; [ -z "${CHAT_STDIN//[[:space:]]/}" ] || CHAT_HAS=2
+  fi
+  _gc=""; _gd=""
+  case "${_picked:-}" in -C) _gc="${TTT_SELECT_CONFIG:-}";; --device) _gd="${TTT_DEVICE:-}";; esac
+  _out="$(TTT_CHAT_T="$THREAD_ARG" TTT_CHAT_T_SET="$THREAD_SET" TTT_CHAT_HAS="$CHAT_HAS" \
+          G_AGENT="$AGENT_ARG" G_MODEL="$MODEL_ARG" G_SMART="$SMART" G_STEPS="$STEPS_ARG" G_CONFIG="$_gc" G_DEVICE="$_gd" \
+          G_MCP="$(printf '%s\n' ${MCP_ARGS[@]+"${MCP_ARGS[@]}"})" \
+          "$PY" "$HERE/tiiny-thread.py" plan)" || exit $?
+  mapfile -t _plan <<<"$_out"
+  [ "${_plan[0]:-}" = run ] || { [ -z "$_out" ] || printf '%s\n' "$_out"; exit 0; }
+  export TTT_CHAT_PLANNED="$$" TTT_CHAT_FILE="${_plan[1]}" TTT_CHAT_SET="${_plan[2]}"
+  _again=(chat); for _w in "${_plan[@]:3}"; do _again+=("$_w"); done
+  [ -z "$TEMPLATE_ARG" ] || _again+=(-T "$TEMPLATE_ARG")
+  for _w in ${TEXT_ARGS[@]+"${TEXT_ARGS[@]}"}; do _again+=("--text=$_w"); done
+  for _w in ${FILE_ARGS[@]+"${FILE_ARGS[@]}"}; do _again+=("--file=$_w"); done
+  [ -z "$BATCH_ARG" ] || _again+=("--batch=$BATCH_ARG")
+  [ -z "$BATCH_FORMAT" ] || _again+=("--batch-format=$BATCH_FORMAT")
+  _again+=(-- ${ARGS[@]+"${ARGS[@]}"})
+  if [ "$CHAT_HAS" = 2 ]; then exec "$0" "${_again[@]}" <<<"$CHAT_STDIN"; fi
+  exec "$0" "${_again[@]}"
+fi
+# All the words of a chat call are one message.
+if [ "$cmd" = chat ] && [ ${#ARGS[@]} -gt 1 ]; then ARGS=("${ARGS[*]}"); fi
+
 # The flags that say how a result is shown belong to the commands that show one.
 # On another command they were once taken silently, so say it.
 case "$cmd" in
@@ -808,7 +853,7 @@ esac
 [ "$OPEN" = 0 ] || [ "$cmd" = image ] || { echo "ttt $cmd: --open is for ttt image" >&2; exit 2; }
 # A template that a command does not use was once dropped without a word.
 case "$cmd" in
-  prompt|dialog|options|ask|code|review|judge|say|music|image|embed|rerank|status|top|models) ;;
+  prompt|dialog|options|ask|code|review|judge|say|music|image|embed|rerank|status|top|models|chat) ;;
   *) [ -z "$TEMPLATE_ARG" ] \
        || { echo "ttt $cmd: --template (-T) is for a command that takes a text" >&2; exit 2; };;
 esac
@@ -980,7 +1025,7 @@ play() {
 # Resolve the device for the commands that talk to it. (ocr decides by engine.)
 case "$cmd" in
   code|review|judge) [ "${TTT_VIA_WOOLLAMA:-}" = 1 ] || need_device;;
-  ask|image|embed|asr|say|music|rerank|duckeye|prompt|dialog|options|unlock|logs|doctor|api)
+  ask|image|embed|asr|say|music|rerank|duckeye|prompt|dialog|options|unlock|logs|doctor|api|chat)
     need_device;;
 esac
 
@@ -1966,6 +2011,15 @@ PYEOF
     LIST="$(printf '%s' "$QTEXT" | tl "$HERE/tiiny-options.py" --stdin ${OARGS[@]+"${OARGS[@]}"} --json)" || exit $?
     printf '%s' "$LIST" | pick_one "$QTEXT"
     ;;
+  chat)
+    # The second start of ttt chat (see "ttt chat starts twice" above): the
+    # thread is in TTT_CHAT_FILE, and its settings came in as flags.
+    QTEXT="$(payload_text 'ttt chat [-t THREAD] "<text>" | --file FILE | -   [-A AGENT] [-M MCP] [--model NAME]')"
+    if [ -z "$QTEXT" ]; then echo "ttt chat: nothing to say" >&2; exit 1; fi
+    FULL="$(fill_template "$QTEXT")"
+    MAXTOK=4096; [ "$SMART" = 1 ] && MAXTOK=16384
+    SMART="$SMART" MAXTOK="$MAXTOK" tlx "$HERE/tiiny-thread.py" send <<<"$FULL"
+    ;;
   prompt|dialog)
     # Plumbing first: text in, text out, chatter on stderr, so this composes.
     #
@@ -2261,7 +2315,7 @@ case "$cmd" in
   ask|code|review|image|say|music) MULTI=each;;
   prompt) if [ "$DIALOG" = 1 ]; then MULTI=join; else MULTI=each; fi;;
   options) if [ "$PICK" = 1 ]; then MULTI=join; else MULTI=each; fi;;
-  dialog|do) MULTI=join;;
+  dialog|do|chat) MULTI=join;;
 esac
 case "$BATCH_FORMAT" in ""|lines|jsonl|yaml) ;;
   *) echo "ttt $cmd: --batch-format takes lines, jsonl or yaml, not '$BATCH_FORMAT'" >&2; exit 2;; esac
