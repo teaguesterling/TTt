@@ -265,7 +265,163 @@ def select():
           sorted(names, key=lambda n: int(n.split("-")[1])) == ["work-%d" % n for n in range(1, 21)], sorted(names))
 
 
-GROUPS = {g.__name__: g for g in (store, scope, select)}
+class Chat:
+    """A test device, a home, and a run-time directory of its own for the threads."""
+
+    def __init__(self, reply="fine", scope="test", **templates):
+        from test_shared_flags import Unit
+        self.u = Unit(reply=reply, **templates)
+        self.dev, self.cwd = self.u.dev, self.u.cwd
+        self.run = os.path.join(self.u.h.root, "run")
+        os.mkdir(self.run, 0o700)
+        self.u.env.pop("TMUX", None)
+        self.u.env.update(XDG_RUNTIME_DIR=self.run, TTT_CHAT_SCOPE=scope,
+                          XDG_STATE_HOME=os.path.join(self.u.h.root, "state"))
+        self.root = os.path.join(self.run, "ttt", "chat")
+
+    def ttt(self, *argv, stdin="", **env):
+        return self.u.ttt(*argv, stdin=stdin, **env)
+
+    def file(self, name="test-1"):
+        return os.path.join(self.root, "threads", name + ".jsonl")
+
+    def lines(self, name="test-1"):
+        with open(self.file(name)) as f:
+            return [json.loads(x) for x in f.read().split("\n") if x]
+
+    def sent(self):
+        """The messages of every chat request, without a system message's text."""
+        import test_options as to
+        return [[(m["role"], m["content"]) for m in c["body"]["messages"]] for c in to.chats(self.dev)]
+
+
+def thread():
+    import fcntl
+    import signal
+    import subprocess
+    import time
+    c = Chat()
+    r1 = c.ttt("chat", "what is a list?")
+    r2 = c.ttt("chat", "and a tuple?")
+    check("the answer of a chat call is on stdout", (r1[0], r1[1]) == (0, "fine\n") and r2[0] == 0, (r1, r2))
+    sent = c.sent()
+    check("the second call sends the first turn again, then the new message",
+          len(sent) == 2 and sent[0] == [("user", "what is a list?")]
+          and sent[1] == [("user", "what is a list?"), ("assistant", "fine"), ("user", "and a tuple?")], sent)
+    lines = c.lines()
+    check("the thread file holds the header and the two turns",
+          lines[0].get("ttt_chat") == 1 and lines[0].get("scope") == "test"
+          and [(x["role"], x["content"]) for x in lines if "role" in x]
+          == [("user", "what is a list?"), ("assistant", "fine"), ("user", "and a tuple?"), ("assistant", "fine")]
+          and all(x.get("finish") == "stop" for x in lines if x.get("role") == "assistant"), lines)
+    check("the thread file and the store are for the owner only",
+          mode(c.file()) == 0o600 and mode(c.root) == 0o700, (oct(mode(c.file())), oct(mode(c.root))))
+    check("the first call says on stderr which thread it made", "test-1" in r1[2] and "test-1" not in r2[2], (r1[2], r2[2]))
+    r = c.ttt("chat", "one", "two", "three")
+    check("all the words of the command line are the message", r[0] == 0 and c.sent()[-1][-1] == ("user", "one two three"),
+          (r, c.sent()[-1][-1:]))
+    r = c.ttt("chat", "--", "clear", "the", "cache")
+    check("after --, the words are the message, whatever they are",
+          r[0] == 0 and c.sent()[-1][-1] == ("user", "clear the cache"), (r, c.sent()[-1][-1:]))
+    r = c.ttt("chat", stdin="from a pipe\n")
+    check("a message can come from stdin", r[0] == 0 and c.sent()[-1][-1][1].strip() == "from a pipe", (r, c.sent()[-1][-1:]))
+    with open(os.path.join(c.cwd, "a.txt"), "w") as f:
+        f.write("first file")
+    with open(os.path.join(c.cwd, "b.txt"), "w") as f:
+        f.write("second file")
+    n = len(c.sent())
+    r = c.ttt("chat", "--file", "a.txt", "--file", "b.txt")
+    check("two --file values make one message, not two turns",
+          r[0] == 0 and len(c.sent()) == n + 1 and "first file" in c.sent()[-1][-1][1]
+          and "second file" in c.sent()[-1][-1][1], (r, c.sent()[-1][-1:]))
+    r = c.ttt("-q", "chat", "--text", "quiet one")
+    check("a flag before the command, and --text, work as on the other commands",
+          r[0] == 0 and c.sent()[-1][-1] == ("user", "quiet one"), r)
+    r = c.ttt("chat", "-t", "+side", "a new topic")
+    check("-t +side starts a thread: one message sent, and both thread names on stderr",
+          r[0] == 0 and c.sent()[-1] == [("user", "a new topic")] and "side" in r[2] and "test-1" in r[2], r)
+    r = c.ttt("chat", "-q", "-t+", "x")
+    check("-q hides the line about a new thread; -t+ needs no space",
+          r[0] == 0 and r[2] == "" and os.path.exists(c.file("test-2")), r)
+    r = c.ttt("chat", "-t", "-", "back")
+    check("-t - goes back to the thread before", r[0] == 0 and c.sent()[-1] == [("user", "a new topic"), ("assistant", "fine"),
+                                                                             ("user", "back")], (r, c.sent()[-1]))
+    r = c.ttt("chat", "--thread", "1", "again")
+    check("--thread is the long form of -t", r[0] == 0 and c.sent()[-1][0] == ("user", "what is a list?"), r)
+    n = len(c.dev.requests)
+    r = c.ttt("chat", "-t", "nosuch", "x")
+    check("a thread name that does not exist stops the call before the device is asked anything",
+          r[0] == 2 and "-t +nosuch" in r[2] and len(c.dev.requests) == n and "Traceback" not in r[2], r)
+    r = c.ttt("chat", "-t")
+    check("-t with no value is a usage error", r[0] == 2 and "Traceback" not in r[2], r)
+
+    c = Chat()
+    c.ttt("chat", "one")
+    before = open(c.file()).read()
+    c.dev.errors = {"/chat/completions": ""}
+    r = c.ttt("chat", "two")
+    check("a call that the device fails leaves the thread as it was, and says so",
+          r[0] != 0 and open(c.file()).read() == before and "unchanged" in r[2] and "Traceback" not in r[2], r)
+    c.dev.errors = {}
+    n = len(c.sent())
+    with open(c.file(), "rb") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        r = c.ttt("chat", "three")
+    check("a call on a thread that another call holds stops at once and sends nothing",
+          r[0] == 1 and "in use" in r[2] and len(c.sent()) == n and open(c.file()).read() == before, r)
+    with open(c.file(), "a") as f:
+        f.write("garbage\n")
+    r = c.ttt("chat", "four")
+    check("a thread file with a broken line: one line on stderr, nothing sent, no traceback",
+          r[0] == 1 and len(c.sent()) == n and "line 4" in r[2] and "Traceback" not in r[2]
+          and len(r[2].strip().split("\n")) == 1, r)
+
+    c = Chat()
+    r = [c.ttt("prompt", "x"), c.ttt("prompt", "y")]
+    check("ttt prompt has no memory, as before", [len(m) for m in c.sent()] == [1, 1] and not os.path.exists(c.root),
+          (r, c.sent()))
+
+    c = Chat()
+    c.ttt("chat", "one")
+    before = open(c.file()).read()
+    c.dev.slow = ("chat/completions", 30)
+    n = len(c.sent())
+    with open(os.path.join(c.cwd, "stderr.txt"), "wb") as err:
+        p = subprocess.Popen([td.TTT, "chat", "slow one"], env=c.u.env, cwd=c.cwd, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=err, start_new_session=True)
+    end = time.time() + 30
+    while time.time() < end and len(c.sent()) == n:
+        time.sleep(0.1)
+    arrived = len(c.sent()) == n + 1
+    os.killpg(p.pid, signal.SIGINT)
+    try:
+        rc = p.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        rc = "did not end"
+    c.dev.slow = None
+    check("ctrl-c during an answer: exit code 130, and the thread is as it was",
+          arrived and rc == 130 and open(c.file()).read() == before, (arrived, rc))
+    r = c.ttt("chat", "after the stop")
+    check("after a ctrl-c the thread is free for the next call",
+          r[0] == 0 and c.sent()[-1] == [("user", "one"), ("assistant", "fine"), ("user", "after the stop")], r)
+
+    c = Chat()
+    c.ttt("chat", "one")
+    c.dev.slow = ("chat/completions", 3)
+    n = len(c.sent())
+    p = subprocess.Popen([td.TTT, "chat", "two"], env=c.u.env, cwd=c.cwd, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    end = time.time() + 30
+    while time.time() < end and len(c.sent()) == n:
+        time.sleep(0.1)
+    os.unlink(c.file())
+    rc = p.wait(timeout=30)
+    check("a thread that is deleted during a call is not made again by the answer",
+          not os.path.exists(c.file()), rc)
+
+
+GROUPS = {g.__name__: g for g in (store, scope, select, thread)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
