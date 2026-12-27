@@ -47,8 +47,9 @@ def merge(stored, new, cwd):
     def full(value):
         return os.path.normpath(os.path.join(cwd, value)) if "/" in value else value
     new = dict(new)
-    if "agent" in new:
-        new["agent"] = full(new["agent"])
+    for key in ("agent", "config"):
+        if key in new:
+            new[key] = full(new[key])
     if "mcp" in new:
         new["mcp"] = [full(m) for m in new["mcp"]]
     out = dict(stored)
@@ -208,41 +209,39 @@ def edit(root, scope, words):
     if len(words) > 1:
         raise words_error("edit", "one thread at most", words)
     thread = named(root, scope, words[0] if words else None)
-    editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"
-    folder = os.path.join(root, "edits")
-    os.makedirs(folder, mode=0o700, exist_ok=True)
-    copy = os.path.join(folder, "%s.%d.jsonl" % (os.path.splitext(os.path.basename(thread.path))[0], os.getpid()))
-    fd = os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "wb") as f, open(thread.path, "rb") as src:
-        shutil.copyfileobj(src, f)
-    try:
-        rc = subprocess.call(shlex.split(editor) + [copy])
-    except (OSError, ValueError) as e:
-        os.unlink(copy)
-        raise th.ChatError("cannot start the editor '%s': %s" % (t.printable(editor), e)) from None
-    if rc != 0:
-        os.unlink(copy)
-        raise th.ChatError("the editor ended with exit code %d; the thread is unchanged" % rc)
-    try:
-        th.Thread(copy, is_file=True).read()
-    except th.ChatError as e:
-        raise th.ChatError("the edit is not a valid thread (%s). The thread is unchanged. Your edit is in %s"
-                           % (str(e).replace(copy + ": ", ""), copy)) from None
+    # The lock holds from the copy to the replace: a call that stores a turn in
+    # between would lose it, so that call is refused while the editor is open.
     with thread.locked():
+        editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"
+        folder = os.path.join(root, "edits")
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        copy = os.path.join(folder, "%s.%d.jsonl" % (os.path.splitext(os.path.basename(thread.path))[0], os.getpid()))
+        fd = os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "wb") as f, open(thread.path, "rb") as src:
+            shutil.copyfileobj(src, f)
+        try:
+            rc = subprocess.call(shlex.split(editor) + [copy])
+        except (OSError, ValueError) as e:
+            os.unlink(copy)
+            raise th.ChatError("cannot start the editor '%s': %s" % (t.printable(editor), e)) from None
+        if rc != 0:
+            os.unlink(copy)
+            raise th.ChatError("the editor ended with exit code %d; the thread is unchanged" % rc)
+        try:
+            th.Thread(copy, is_file=True).read()
+        except th.ChatError as e:
+            raise th.ChatError("the edit is not a valid thread (%s). The thread is unchanged. Your edit is in %s"
+                               % (str(e).replace(copy + ": ", ""), copy)) from None
         try:
             os.replace(copy, thread.path)
         except OSError:         # a transcript file on another filesystem than the store
-            tmp = "%s.%d.tmp" % (thread.path, os.getpid())
             try:
-                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                with os.fdopen(fd, "wb") as f, open(copy, "rb") as src:
-                    shutil.copyfileobj(src, f)
-                os.replace(tmp, thread.path)
+                with open(copy, "rb") as src:
+                    th.replace_file(thread.path, lambda f: shutil.copyfileobj(src, f))
             except OSError as e:
                 raise th.ChatError("cannot write %s: %s. The thread is unchanged. Your edit is in %s"
                                    % (thread.path, e.strerror, copy)) from None
             os.unlink(copy)
-
 
 def later(root, scope, words):
     raise th.ChatError("background runs (fg, bg) are not in this version of ttt chat", 2)
@@ -332,6 +331,9 @@ def send():
                     t.note("ttt chat: if the thread is too long for the model, ttt chat rewind N "
                            "or ttt chat clear makes it shorter")
                 raise
+            if not "".join(got).strip():
+                # An empty assistant message in the thread would go to the device in each later call.
+                raise th.ChatError("the device gave an empty answer; the thread %s is unchanged" % shown(thread))
             lines = [th.set_line(settings, turn=True)] if settings != stored else []
             lines += [{"role": "user", "content": text},
                       {"role": "assistant", "content": "".join(got), "finish": finish}]

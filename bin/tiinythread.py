@@ -85,14 +85,29 @@ def _set_ok(settings):
     return True
 
 
+MAX_BYTES = 64 * 1024 * 1024       # a thread file above this is not read
+
+
+def replace_file(path, fill):
+    """Replace the file in one step, for the owner only. `fill(f)` writes the
+    new text to a binary file. The temporary file has a random name and is new,
+    so a link that somebody put in the folder is not followed."""
+    import tempfile
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=os.path.basename(path) + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            fill(f)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
 def _write(path, lines):
-    """Replace the file by these lines, in one step, for the owner only."""
-    tmp = "%s.%d.tmp" % (path, os.getpid())
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        for line in lines:
-            f.write(json.dumps(line, ensure_ascii=False) + "\n")
-    os.replace(tmp, path)
+    """Replace the file by these lines."""
+    replace_file(path, lambda f: f.write("".join(
+        json.dumps(line, ensure_ascii=False) + "\n" for line in lines).encode("utf-8")))
 
 
 class Thread:
@@ -117,6 +132,8 @@ class Thread:
         """Every line of the file as an object; the first one is the header."""
         try:
             with open(self.path, encoding="utf-8") as f:
+                if MAX_BYTES and os.fstat(f.fileno()).st_size > MAX_BYTES:
+                    raise ChatError("the thread file %s is too large (more than %d bytes)" % (self.path, MAX_BYTES))
                 raw = f.read().split("\n")
         except (OSError, UnicodeDecodeError) as e:
             raise ChatError("cannot read the thread file %s: %s" % (self.path, getattr(e, "strerror", None) or e)) from None
@@ -127,6 +144,8 @@ class Thread:
             try:
                 line = json.loads(text)
             except ValueError:
+                if out and n == len(raw):
+                    break       # a write that stopped left part of a line; the next write removes it
                 line = None
             ok = isinstance(line, dict) and (
                 (isinstance(line.get("set"), dict) and _set_ok(line["set"]))
@@ -154,13 +173,26 @@ class Thread:
 
     def append(self, *lines):
         stamp = now()
+        text = "".join(json.dumps(dict(line) if "at" in line else dict(line, at=stamp), ensure_ascii=False) + "\n"
+                       for line in lines).encode("utf-8")
         try:
-            fd = os.open(self.path, os.O_WRONLY | os.O_APPEND)       # no O_CREAT: a deleted thread stays deleted
+            fd = os.open(self.path, os.O_RDWR)       # no O_CREAT: a deleted thread stays deleted
         except OSError as e:
             raise ChatError("cannot write the thread file %s: %s" % (self.path, e.strerror)) from None
-        with os.fdopen(fd, "a", encoding="utf-8") as f:
-            f.write("".join(json.dumps(dict(line) if "at" in line else dict(line, at=stamp), ensure_ascii=False) + "\n"
-                            for line in lines))
+        with os.fdopen(fd, "rb+") as f:
+            size = f.seek(0, 2)
+            back = min(size, 1 << 20)
+            f.seek(size - back)
+            tail = f.read(back)
+            if tail and not tail.endswith(b"\n"):      # the last write stopped, or a person left no line end
+                last = tail[tail.rfind(b"\n") + 1:]
+                try:
+                    json.loads(last.decode("utf-8"))
+                    text = b"\n" + text
+                except ValueError:
+                    f.truncate(size - len(last))
+            f.seek(0, 2)
+            f.write(text)
 
     def rewind(self, n):
         """Remove the last `n` turns, and the set lines those turns wrote -> turns removed."""
@@ -242,8 +274,11 @@ def scope_now(env, tmux=_tmux_name, started=_start_time):
             name = re.sub(r"[^A-Za-z0-9_]", "_", session)
             if not name[0].isalpha() or not name[0].isascii():
                 name = "s" + name
-            return {"name": name, "kind": "tmux", "tmux": session, "socket": env["TMUX"].split(",")[0],
-                    "pid": None, "start": None}
+            socket = env["TMUX"].split(",")[0]
+            if os.path.basename(socket) != "default":       # another tmux server can have the same session name
+                import hashlib
+                name += "_" + hashlib.sha1(socket.encode("utf-8", "replace")).hexdigest()[:6]
+            return {"name": name, "kind": "tmux", "tmux": session, "socket": socket, "pid": None, "start": None}
     for letter, pid in (("t", os.getsid(0)), ("p", os.getppid())):
         start = started(pid) if pid > 1 else None
         if start is not None:
@@ -337,12 +372,7 @@ def _state(root, scope):
 
 
 def _save_state(root, state):
-    path = scope_path(root, state["scope"]["name"])
-    tmp = "%s.%d.tmp" % (path, os.getpid())
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump(state, f)
-    os.replace(tmp, path)
+    replace_file(scope_path(root, state["scope"]["name"]), lambda f: f.write(json.dumps(state).encode("utf-8")))
 
 
 def _thread(root, ref):
