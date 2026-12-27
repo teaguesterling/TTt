@@ -413,7 +413,9 @@ $ ttt chat unset agent           # agent, model, smart, mcp, max-steps, config, 
 - ttt does not shorten a thread. When a thread is too long for the model, the device refuses the request. Use `ttt chat rewind N` or `ttt chat clear`.
 - Of a turn with tools, the thread keeps your text and the final answer. It does not keep the results of the tools.
 - When you give the tmux session a new name, its threads keep the old full names.
-- Two calls on one thread at the same time: the second stops at once.
+- Two calls on one thread at the same time: the second stops at once. This is also so while `ttt chat edit` has the thread open.
+- An empty answer from the device is an error. ttt does not store that turn.
+- ttt does not read a thread file of more than 64 MiB.
 - `ttt chat fg` and `ttt chat bg` are kept for a later version. They do nothing now.
 
 ## Files and code
