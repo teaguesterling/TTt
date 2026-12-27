@@ -817,6 +817,11 @@ def complete():
     check("the one-screen index lists chat, in 40 columns", len(lines) == 1 and len(lines[0]) <= 40, lines)
     r = offered("")
     check("chat is offered as a command", "chat" in r[1], r)
+    c = Chat()
+    from fakedevice import CHAT
+    r, r2 = c.ttt("chat", "--model-list"), c.ttt("chat", "--agent-list")
+    check("the list flags work on chat as on the other chat commands: they print, and make no thread",
+          r[0] == 0 and CHAT in r[1] and r2[0] == 0 and c.sent() == [] and not os.path.exists(c.root), (r, r2))
 
 
 GROUPS = {g.__name__: g for g in (store, scope, select, thread, settings, verbs, safety, complete)}
