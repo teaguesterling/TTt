@@ -596,6 +596,11 @@ esac
 unset TTT_CHAT_MODEL TTT_SYSTEM_FILE TTT_STATUS_FILE
 unset TTT_TOOLS_RUN TTT_TOOLS_PY TTT_MCP_FILES TTT_STEPS_FLAG TTT_AGENT_STEPS TTT_TOOLS_WHO
 AGENT_FILE=""; AGENT_MODEL=""; AGENT_TEMPLATE=""; AGENT_STEPS=""; AGENT_BUILTIN=""; AGENT_MCP=()
+# In the second start of ttt chat, a setting that fails came from the thread.
+chat_hint() {
+  [ "$cmd" != chat ] || [ "${TTT_CHAT_PLANNED:-}" != "$$" ] \
+    || echo "ttt chat: the thread has this in its settings; ttt chat unset $1 clears it" >&2
+}
 CHAT_CMD=0
 case "$cmd" in ask|prompt|dialog|options|judge|decide|code|review|chat) CHAT_CMD=1;; esac
 if [ -n "$AGENT_ARG" ] || [ "$AGENT_LIST" = 1 ]; then
@@ -622,7 +627,7 @@ if [ "${TTT_VIA_WOOLLAMA:-}" = 1 ]; then
 fi
 if [ "$AGENT_LIST" = 1 ]; then exec "$PY" "$HERE/tiiny-names.py" agent-list; fi
 if [ -n "$AGENT_ARG" ]; then
-  _out="$("$PY" "$HERE/tiiny-names.py" agent "$AGENT_ARG")" || exit 2
+  _out="$("$PY" "$HERE/tiiny-names.py" agent "$AGENT_ARG")" || { chat_hint agent; exit 2; }
   mapfile -t _agent <<<"$_out"
   AGENT_FILE="${_agent[0]}"; AGENT_MODEL="${_agent[1]:-}"; AGENT_TEMPLATE="${_agent[2]:-}"
   AGENT_STEPS="${_agent[3]:-}"; AGENT_BUILTIN="${_agent[4]:-}"; AGENT_MCP=("${_agent[@]:5}")
@@ -652,9 +657,9 @@ fi
 MCP_FILES=(${AGENT_MCP[@]+"${AGENT_MCP[@]}"})
 for _m in ${MCP_ARGS[@]+"${MCP_ARGS[@]}"}; do
   case "$_m" in
-    */*) [ -f "$_m" ] || { echo "ttt $cmd: no such MCP file: $_m" >&2; exit 2; }
+    */*) [ -f "$_m" ] || { echo "ttt $cmd: no such MCP file: $_m" >&2; chat_hint mcp; exit 2; }
          MCP_FILES+=("$_m");;
-    *) _f="$("$PY" "$HERE/tiiny-names.py" find mcp "$_m")" || exit 2
+    *) _f="$("$PY" "$HERE/tiiny-names.py" find mcp "$_m")" || { chat_hint mcp; exit 2; }
        MCP_FILES+=("$_f");;
   esac
 done
@@ -712,7 +717,7 @@ ERRORS=0; N_ARG=""; POST_ARG=""; SESSION_ARG=""; VOICE_ARG=""; LANG_ARG=""; PLAY
 CHOICES=(); PICK_OTHER=0; PICK=0
 TEXT_ARGS=(); FILE_ARGS=(); BATCH_ARG=""; BATCH_FORMAT=""; YAML=0
 AS_ARG=""; VIA_ARG=""; OPEN=0; LIBRARIAN=0; TOPK_ARG=""; RAW=0; CHARS_ARG=""; CORPUS_ARG=""; CODE=0; PATH_SET=0; JSON=0; ALIASES=0
-THREAD_ARG=""; THREAD_SET=0
+THREAD_ARG=""; THREAD_SET=0; DASH_FIRST=0
 while [ $# -gt 0 ]; do
   # -t names the thread of ttt chat: a number, +, +NAME, -, a name or a path.
   case "$cmd:$1" in
@@ -799,7 +804,8 @@ while [ $# -gt 0 ]; do
     --voice-list) LIST_ARG=voice; shift;;
     --model-list) LIST_ARG=model; shift;;
     --engine-list) LIST_ARG=engine; shift;;
-    --) shift; ARGS+=("$@"); break;;      # the rest is text, also a word like --play
+    --) shift; [ ${#ARGS[@]} -gt 0 ] || DASH_FIRST=1
+        ARGS+=("$@"); break;;      # the rest is text, also a word like --play
     *) ARGS+=("$1"); shift;;
   esac
 done
@@ -811,6 +817,12 @@ done
 # TTT_CHAT_PLANNED) sends the messages. The first start asks the device nothing.
 if [ "$cmd" = chat ] && [ "${TTT_CHAT_PLANNED:-}" != "$$" ]; then
   unset TTT_CHAT_FILE TTT_CHAT_SET TTT_CHAT_PLANNED
+  # A sub-verb is the first word after chat, with no -- before it and no --text or --file.
+  if [ "$DASH_FIRST" = 0 ] && [ ${#TEXT_ARGS[@]} -eq 0 ] && [ ${#FILE_ARGS[@]} -eq 0 ]; then
+    case "${ARGS[0]:-}" in unset)
+      TTT_CHAT_T="$THREAD_ARG" TTT_CHAT_T_SET="$THREAD_SET" exec "$PY" "$HERE/tiiny-thread.py" verb "${ARGS[@]}";;
+    esac
+  fi
   CHAT_STDIN=""; CHAT_HAS=0
   if [ ${#ARGS[@]} -gt 0 ] || [ ${#TEXT_ARGS[@]} -gt 0 ] || [ ${#FILE_ARGS[@]} -gt 0 ] || [ -n "$BATCH_ARG" ]; then
     CHAT_HAS=1

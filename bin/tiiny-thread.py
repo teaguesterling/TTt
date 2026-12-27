@@ -40,10 +40,64 @@ def given():
     return out
 
 
-def merge(stored, new):
+def merge(stored, new, cwd):
+    """The stored settings with those of this call over them. A file value (one
+    with a /) becomes an absolute path, so it holds from another folder. -C and
+    --device both pick the unit, so a new one takes the other away."""
+    def full(value):
+        return os.path.normpath(os.path.join(cwd, value)) if "/" in value else value
+    new = dict(new)
+    if "agent" in new:
+        new["agent"] = full(new["agent"])
+    if "mcp" in new:
+        new["mcp"] = [full(m) for m in new["mcp"]]
     out = dict(stored)
+    if "config" in new:
+        out.pop("device", None)
+    elif "device" in new:
+        out.pop("config", None)
     out.update(new)
-    return out
+    return th.set_line(out)["set"]
+
+
+UNSET = {"agent": "agent", "model": "model", "smart": "smart", "mcp": "mcp", "max-steps": "max_steps",
+         "config": "config", "device": "device"}
+
+
+def status(thread):
+    _, settings, messages = thread.read()
+    turns = sum(1 for m in messages if m["role"] == "user")
+    out = ["thread: %s" % shown(thread), "file: %s" % thread.path]
+    for key in th.KEYS:
+        if settings.get(key):
+            value = settings[key]
+            out.append("%s: %s" % (key.replace("_", "-"), " ".join(value) if isinstance(value, list)
+                                   else "yes" if value is True else value))
+    out.append("length: %d turn%s" % (turns, "" if turns == 1 else "s"))
+    return "\n".join(out)
+
+
+def chosen():
+    """The -t value of this call, or None."""
+    return os.environ.get("TTT_CHAT_T", "") if os.environ.get("TTT_CHAT_T_SET") == "1" else None
+
+
+def unset(root, scope, words):
+    if not words or any(w not in UNSET and w != "all" for w in words):
+        raise th.ChatError("unset takes one or more of: %s, all" % ", ".join(UNSET), 2)
+    thread, _ = th.select(root, scope, chosen(), use=False, create=False)
+    with thread.locked():
+        _, stored, _ = thread.read()
+        left = {} if "all" in words else {k: v for k, v in stored.items() if k not in [UNSET[w] for w in words]}
+        if left != stored:
+            thread.append(th.set_line(left))
+
+
+def verb(argv):
+    root = th.store()
+    th.wipe(root)
+    scope = th.scope_now(os.environ)
+    {"unset": unset}[argv[0]](root, scope, argv[1:])
 
 
 def flags(settings):
@@ -68,13 +122,23 @@ def plan():
     th.wipe(root)
     scope = th.scope_now(os.environ)
     before = th.current(root, scope)
-    value = os.environ.get("TTT_CHAT_T", "") if os.environ.get("TTT_CHAT_T_SET") == "1" else None
-    thread, made = th.select(root, scope, value)
+    new, has_text = given(), os.environ.get("TTT_CHAT_HAS", "1") != "0"
+    if not has_text and not new and chosen() is None and before is None:
+        print("this terminal has no thread yet; ttt chat \"your text\" starts one")
+        return
+    thread, made = th.select(root, scope, chosen())
     if made:
         t.note("ttt chat: new thread %s%s" % (shown(thread), " (before: %s)" % shown(before) if before else ""))
     _, stored, _ = thread.read()
-    settings = th.set_line(merge(stored, given()))["set"]
-    print("\n".join(["run", thread.path, json.dumps(settings)] + flags(settings)))
+    settings = merge(stored, new, os.getcwd())
+    if has_text:
+        print("\n".join(["run", thread.path, json.dumps(settings)] + flags(settings)))
+    elif new:                   # a call with settings and no message: store them, send nothing
+        if settings != stored:
+            with thread.locked():
+                thread.append(th.set_line(settings))
+    else:
+        print(status(thread))
 
 
 def send():
@@ -111,6 +175,8 @@ def send():
 
 def main(argv):
     try:
+        if argv[0] == "verb":
+            return verb(argv[1:])
         {"plan": plan, "send": send}[argv[0]]()
     except th.ChatError as e:
         print("ttt chat: %s" % e, file=sys.stderr)
