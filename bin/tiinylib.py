@@ -251,6 +251,30 @@ class DeviceError(RuntimeError):
         self.kind, self.status = kind, status
 
 
+def runtime_dir(stable=False):
+    """ttt's own directory for files of one session: only the owner reads it.
+    `stable`: the same directory on every call, or an error; without it, the
+    last resort is a new directory for this call."""
+    import stat
+    import tempfile
+    base = os.environ.get("XDG_RUNTIME_DIR")
+    places = [os.path.join(base, "ttt")] if base and os.path.isdir(base) else []
+    places.append(os.path.join(tempfile.gettempdir(), "ttt-%d" % os.getuid()))
+    for path in places:             # one folder for every page, so old pages can be found
+        try:
+            os.makedirs(path, mode=0o700, exist_ok=True)
+            st = os.lstat(path)
+            if stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid():
+                os.chmod(path, 0o700)
+                return path
+        except OSError:
+            continue
+    if stable:
+        raise DeviceError("no directory of your own to keep files in: XDG_RUNTIME_DIR is not usable, and "
+                          "neither is %s" % places[-1], "config")
+    return tempfile.mkdtemp(prefix="ttt-")
+
+
 def _expand(path):
     return os.path.expanduser(path)
 

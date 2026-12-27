@@ -186,21 +186,7 @@ def to_html(text, plain=False):
         return PAGE % ("<pre>%s</pre>" % html.escape(text)), "pre"
 
 
-def runtime_dir():
-    """ttt's own directory for files of one session: only the owner reads it."""
-    base = os.environ.get("XDG_RUNTIME_DIR")
-    places = [os.path.join(base, "ttt")] if base and os.path.isdir(base) else []
-    places.append(os.path.join(tempfile.gettempdir(), "ttt-%d" % os.getuid()))
-    for path in places:             # one folder for every page, so old pages can be found
-        try:
-            os.makedirs(path, mode=0o700, exist_ok=True)
-            st = os.lstat(path)
-            if stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid():
-                os.chmod(path, 0o700)
-                return path
-        except OSError:
-            continue
-    return tempfile.mkdtemp(prefix="ttt-")
+runtime_dir = tiinylib.runtime_dir
 
 
 def sweep(folder, days=1):
