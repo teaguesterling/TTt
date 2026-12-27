@@ -282,9 +282,9 @@ def select():
 class Chat:
     """A test device, a home, and a run-time directory of its own for the threads."""
 
-    def __init__(self, reply="fine", scope="test", **templates):
+    def __init__(self, reply="fine", scope="test", unit=None, **templates):
         from test_shared_flags import Unit
-        self.u = Unit(reply=reply, **templates)
+        self.u = unit or Unit(reply=reply, **templates)
         self.dev, self.cwd = self.u.dev, self.u.cwd
         self.run = os.path.join(self.u.h.root, "run")
         os.mkdir(self.run, 0o700)
@@ -296,6 +296,29 @@ class Chat:
     def ttt(self, *argv, stdin="", **env):
         return self.u.ttt(*argv, stdin=stdin, **env)
 
+    def elsewhere(self, *argv):
+        """The same call from another folder."""
+        import test_options as to
+        other = os.path.join(self.u.h.root, "elsewhere")
+        os.makedirs(other, exist_ok=True)
+        return to.no_tty([td.TTT, *argv], self.u.env, cwd=other)
+
+    def system(self, n=-1):
+        """The text of the system message of chat request n ('' when it has none)."""
+        import test_options as to
+        return " ".join(m["content"] for m in to.chats(self.dev)[n]["body"]["messages"] if m["role"] == "system")
+
+    def model(self, n=-1):
+        import test_options as to
+        return to.chats(self.dev)[n]["body"].get("model")
+
+    def set(self, name="test-1"):
+        """The settings of the thread, from its last set line."""
+        got = {}
+        for line in self.lines(name):
+            got = line["set"] if "set" in line else got
+        return got
+
     def file(self, name="test-1"):
         return os.path.join(self.root, "threads", name + ".jsonl")
 
@@ -304,9 +327,10 @@ class Chat:
             return [json.loads(x) for x in f.read().split("\n") if x]
 
     def sent(self):
-        """The messages of every chat request, without a system message's text."""
+        """The messages of every chat request, without the system message."""
         import test_options as to
-        return [[(m["role"], m["content"]) for m in c["body"]["messages"]] for c in to.chats(self.dev)]
+        return [[(m["role"], m["content"]) for m in c["body"]["messages"] if m["role"] != "system"]
+                for c in to.chats(self.dev)]
 
 
 def thread():
@@ -435,7 +459,121 @@ def thread():
           not os.path.exists(c.file()), rc)
 
 
-GROUPS = {g.__name__: g for g in (store, scope, select, thread)}
+def settings():
+    import test_tools as tt
+    from fakedevice import CHAT2
+    import tiinythread as th
+    c = Chat()
+    c.u.agent("terse", "Be terse.\n")
+    c.u.agent("other", "Be long.\n")
+    c.ttt("chat", "zero")
+    m0 = c.model()
+    r1, r2 = c.ttt("chat", "-A", "terse", "a"), c.ttt("chat", "b")
+    check("an agent stays: the call after -A terse has the agent's text too",
+          r1[0] == 0 and r2[0] == 0 and "Be terse." in c.system(-2) and "Be terse." in c.system(-1), (r1, r2, c.system()))
+    sets = [x for x in c.lines() if "set" in x]
+    check("the thread stores the setting once, with the turn that changed it",
+          len(sets) == 1 and sets[0]["set"] == {"agent": "terse"} and sets[0].get("turn") is True, sets)
+    check("the system message is not stored in the thread", all(x.get("role") != "system" for x in c.lines()))
+    r1, r2 = c.ttt("chat", "--model", CHAT2, "c"), c.ttt("chat", "d")
+    check("a model stays, and the agent stays with it",
+          r1[0] == 0 and r2[0] == 0 and c.model(-2) == CHAT2 and c.model(-1) == CHAT2 and "Be terse." in c.system(),
+          (r1, r2, c.model()))
+    r1, r2 = c.ttt("chat", "-A", "other", "e"), c.ttt("chat", "f")
+    check("a new -A wins and stays", "Be long." in c.system(-2) and "Be long." in c.system(-1)
+          and "Be terse." not in c.system(-1), c.system())
+    n = len(c.sent())
+    r = c.ttt("chat", "unset", "agent")
+    r2 = c.ttt("chat", "g")
+    check("unset agent sends nothing, and the next call has no agent but still the model",
+          r[0] == 0 and len(c.sent()) == n + 1 and c.system() == "" and c.model() == CHAT2, (r, c.system(), c.model()))
+    r = c.ttt("chat", "unset", "all")
+    c.ttt("chat", "h")
+    check("unset all clears every setting", r[0] == 0 and c.model() == m0 and c.set() == {}, (r, c.model(), c.set()))
+    n, before = len(c.dev.requests), open(c.file()).read()
+    r = [c.ttt("chat", "unset", "nosuch"), c.ttt("chat", "unset")]
+    check("unset with a word that is no setting, or with none, is a usage error that changes nothing",
+          [x[0] for x in r] == [2, 2] and len(c.dev.requests) == n and open(c.file()).read() == before
+          and "agent" in r[0][2], r)
+    c.ttt("chat", "-A", "terse", "i")
+    c.ttt("chat", "-A", "other", "j")
+    th.Thread(c.file()).rewind(1)
+    c.ttt("chat", "k")
+    check("after a rewind past a change of agent, the agent of that time is back", "Be terse." in c.system(), c.system())
+    os.unlink(os.path.join(c.u.h.root, ".config/ttt/agents/terse.md"))
+    n = len(c.sent())
+    r = c.ttt("chat", "l")
+    check("a stored agent whose file is gone stops the call, and the message names ttt chat unset agent",
+          r[0] == 2 and len(c.sent()) == n and "ttt chat unset agent" in r[2], r)
+    r = c.ttt("chat", "-t", "+", "-A", "code", "x")
+    check("the built-in agents are for ttt ask only, also on chat", r[0] == 2 and "ask only" in r[2], r)
+
+    c = Chat()
+    c.u.agent("terse", "Be terse.\n")
+    r = c.ttt("chat", "--agent", "terse")
+    lines = c.lines() if os.path.exists(c.file()) else []
+    check("a call with a setting and no message sends nothing and makes the thread with that setting",
+          r[0] == 0 and r[1] == "" and c.sent() == [] and [x for x in lines if "set" in x]
+          and c.set() == {"agent": "terse"} and not [x for x in lines if x.get("turn")], (r, lines))
+    c.ttt("chat", "x")
+    check("the next call uses that setting", "Be terse." in c.system(), c.system())
+    n = len(c.dev.requests)
+    r = c.ttt("chat")
+    check("ttt chat alone prints the thread: its name, its file, its settings, its turns; it asks the device nothing",
+          r[0] == 0 and "test-1" in r[1] and c.file() in r[1] and "agent: terse" in r[1] and "1 turn" in r[1]
+          and len(c.dev.requests) == n, r)
+    r = [c.ttt("chat", "--smart", "y"), c.ttt("chat", "z")]
+    check("--smart stays", c.set().get("smart") is True and c.model(-2) == c.model(-1), (r, c.set()))
+    c.ttt("chat", "unset", "smart")
+    check("unset smart clears it", "smart" not in c.set() and c.set() == {"agent": "terse"}, c.set())
+
+    c = Chat()
+    r1, r2 = c.ttt("chat", "-T", "pantry", "rice"), c.ttt("chat", "beans")
+    check("-T shapes the message of one call only, and the thread stores the message as sent",
+          r1[0] == 0 and c.sent()[-1] == [("user", "Use rice now"), ("assistant", "fine"), ("user", "beans")]
+          and "template" not in c.set(), (r1, r2, c.sent()[-1]))
+
+    c = Chat()
+    with open(os.path.join(c.cwd, "x.md"), "w") as f:
+        f.write("Be here.\n")
+    r1 = c.ttt("chat", "-A", "./x.md", "a")
+    r2 = c.elsewhere("chat", "b")
+    check("an agent given as a file is stored as an absolute path, so it works from another folder",
+          r1[0] == 0 and r2[0] == 0 and c.set().get("agent") == os.path.join(c.cwd, "x.md") and "Be here." in c.system(),
+          (r1, r2, c.set()))
+    n = len(c.sent())
+    kitchen = c.u.h.unit("kitchen", c.dev)
+    c.u.h.unit("pantry", c.dev)
+    r = c.ttt("chat", "--device", "kitchen")
+    os.unlink(kitchen)
+    r2 = c.ttt("chat", "c")
+    check("--device stays: the next call asks for that device (here one that is gone by then)",
+          r[0] == 0 and c.set().get("device") == "kitchen" and r2[0] != 0 and "kitchen" in r2[2]
+          and len(c.sent()) == n, (r, r2, c.set()))
+    r = c.ttt("chat", "-C", "pantry")
+    check("-C and --device both pick the unit: a new -C takes the stored --device away",
+          r[0] == 0 and c.set().get("config") == "pantry" and "device" not in c.set(), (r, c.set()))
+
+    py = tt.fast_python()
+    if not py:
+        td.skipped = getattr(td, "skipped", 0) + 1
+        print("  skip  -M stays (no fastmcp in the test Python or behind squackit)")
+        return
+    c = Chat(unit=tt.Tools(reply=[tt.call("echo", text="hi"), "first answer", "second answer"], py=py))
+    c.u.mcp("echo")
+    r1 = c.ttt("chat", "-M", "./echo.json", "say hi")
+    r2 = c.elsewhere("chat", "again")
+    check("-M stays, as an absolute path: the next call, from another folder, offers the tools again",
+          r1[0] == 0 and r1[1] == "first answer\n" and r2[0] == 0 and r2[1] == "second answer\n"
+          and c.set().get("mcp") == [os.path.join(c.cwd, "echo.json")] and "echo" in c.u.offered(-1),
+          (r1, r2, c.set()))
+    check("of a turn with tools, the thread stores the message and the final answer",
+          [(x["role"], x["content"]) for x in c.lines() if "role" in x]
+          == [("user", "say hi"), ("assistant", "first answer"), ("user", "again"), ("assistant", "second answer")],
+          c.lines())
+
+
+GROUPS = {g.__name__: g for g in (store, scope, select, thread, settings)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
