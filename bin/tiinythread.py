@@ -285,3 +285,153 @@ def wipe(root, alive=alive):
         with contextlib.suppress(OSError):
             os.unlink(path)
     return gone
+
+
+@contextlib.contextmanager
+def _scopes_locked(root):
+    """One writer at a time for the scope files: a short hold, so this one waits."""
+    fd = os.open(os.path.join(root, "scopes"), os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _state(root, scope):
+    try:
+        with open(scope_path(root, scope["name"])) as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        state = {}
+    if not isinstance(state, dict):
+        state = {}
+    nxt = state.get("next")
+    return {"scope": scope, "current": state.get("current") or None, "previous": state.get("previous") or None,
+            "next": nxt if isinstance(nxt, int) and nxt > 0 else 1}
+
+
+def _save_state(root, state):
+    path = scope_path(root, state["scope"]["name"])
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(state, f)
+    os.replace(tmp, path)
+
+
+def _thread(root, ref):
+    """The thread that a scope file names: a path, or a name in the store. None
+    when the reference is not usable or the file is gone."""
+    if not isinstance(ref, str) or not ref:
+        return None
+    if "/" in ref:
+        t = Thread(ref, is_file=True)
+    elif NAME.match(ref):
+        t = Thread(thread_path(root, ref))
+    else:
+        return None
+    return t if t.exists() else None
+
+
+def _ref(thread):
+    return thread.path if thread.is_file else thread.name
+
+
+def select(root, scope, value, use=True, create=True):
+    """The thread that `-t VALUE` names for this scope -> (Thread, made).
+
+    None: the current thread, or a new numbered one. Digits: that number of this
+    scope. `+` or `+NAME`: a new thread. `-`: the previous one. A value with a
+    `/`: a transcript file. Any other value: the full name of a thread.
+    `use`: the thread becomes the current one. `create`: off for a caller that
+    only looks."""
+    name = scope["name"]
+    with _scopes_locked(root):
+        state = _state(root, scope)
+        made = False
+
+        def numbered(n):
+            state["next"] = max(state["next"], n + 1)
+            return Thread(thread_path(root, "%s-%d" % (name, n)))
+
+        def make(thread, title):
+            nonlocal made
+            if not create:
+                raise ChatError("there is no thread %s" % title, 2)
+            thread.create(title, name)
+            made = True
+
+        if value is None:
+            thread = _thread(root, state["current"])
+            if thread is None:
+                thread = numbered(state["next"])
+                while thread.exists():
+                    thread = numbered(state["next"])
+                make(thread, thread.name)
+        elif value == "-":
+            thread = _thread(root, state["previous"])
+            if thread is None:
+                raise ChatError("-t -: this terminal has no previous thread", 2)
+        elif value.startswith("+"):
+            if not create:
+                raise ChatError("+ makes a thread; name one that exists", 2)
+            if value == "+":
+                thread = numbered(state["next"])
+                while thread.exists():
+                    thread = numbered(state["next"])
+            else:
+                if not SCOPE.match(value[1:]):
+                    raise ChatError("'%s' is not a name for a new thread: a name starts with a letter and has "
+                                    "letters, digits and _ only" % tiinylib.printable(value[1:]), 2)
+                thread = Thread(thread_path(root, value[1:]))
+                if thread.exists():
+                    raise ChatError("the thread %s exists; -t %s continues it" % (value[1:], value[1:]), 2)
+            make(thread, thread.name)
+        elif "/" in value:
+            thread = Thread(os.path.abspath(value), is_file=True)
+            if not thread.exists():
+                make(thread, os.path.splitext(os.path.basename(thread.path))[0])
+        elif value.isascii() and value.isdigit():
+            thread = numbered(int(value))
+            if not thread.exists():
+                make(thread, thread.name)
+        elif NAME.match(value):
+            thread = Thread(thread_path(root, value))
+            if not thread.exists():
+                raise ChatError("there is no thread %s; -t +%s makes one" % (value, value), 2)
+        else:
+            raise ChatError("-t takes a number, +, +NAME, -, a thread name or a path with a /, not '%s'"
+                            % tiinylib.printable(value), 2)
+        ref = _ref(thread)
+        if use and state["current"] != ref:
+            state["previous"], state["current"] = state["current"], ref
+        if use or made:
+            _save_state(root, state)
+    return thread, made
+
+
+def listing(root, scope, every=False):
+    """The threads in the store, of this scope or of every scope, and the
+    current transcript file of this scope if it has one."""
+    state = _state(root, scope)
+    rows = []
+    folder = os.path.join(root, "threads")
+    for entry in sorted(os.listdir(folder)):
+        if not entry.endswith(".jsonl") or not NAME.match(entry[:-len(".jsonl")]):
+            continue
+        thread = Thread(os.path.join(folder, entry))
+        try:
+            head, _, messages = thread.read()
+        except ChatError:
+            continue
+        if every or head.get("scope") == scope["name"]:
+            rows.append({"name": thread.name, "scope": head.get("scope"), "path": thread.path,
+                         "turns": sum(1 for m in messages if m["role"] == "user"),
+                         "current": head.get("scope") == scope["name"] and state["current"] == thread.name})
+    current = _thread(root, state["current"])
+    if current is not None and current.is_file:
+        with contextlib.suppress(ChatError):
+            rows.append({"name": current.path, "scope": scope["name"], "path": current.path,
+                         "turns": current.turns(), "current": True})
+    return rows
