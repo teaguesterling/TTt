@@ -278,6 +278,9 @@ def plan():
         t.note("ttt chat: new thread %s%s" % (shown(thread), " (before: %s)" % shown(before) if before else ""))
     _, stored, _ = thread.read()
     settings = merge(stored, new, os.getcwd())
+    if has_text and thread.is_file and stored.get("mcp"):
+        # An MCP file starts programs, and this one was named by a file, not by the person now.
+        t.warn("ttt chat: this transcript starts tools from: %s" % " ".join(t.printable(m) for m in stored["mcp"]))
     if has_text:
         print("\n".join(["run", thread.path, json.dumps(settings)] + flags(settings)))
     elif new:                   # a call with settings and no message: store them, send nothing
@@ -304,8 +307,11 @@ def send():
             try:
                 finish = t.stream_reply(ask, int(os.environ.get("MAXTOK") or 4096),
                                         smart=os.environ.get("SMART") == "1", into=got)
-            except (t.DeviceError, KeyboardInterrupt):
+            except (t.DeviceError, KeyboardInterrupt) as e:
                 t.note("ttt chat: the thread %s is unchanged" % shown(thread))
+                if messages and getattr(e, "status", None) in (400, 413):
+                    t.note("ttt chat: if the thread is too long for the model, ttt chat rewind N "
+                           "or ttt chat clear makes it shorter")
                 raise
             lines = [th.set_line(settings, turn=True)] if settings != stored else []
             lines += [{"role": "user", "content": text},
