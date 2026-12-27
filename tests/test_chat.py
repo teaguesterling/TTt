@@ -8,6 +8,7 @@ scope from TTT_CHAT_SCOPE unless the case is about the scope.
 """
 import json
 import os
+import shutil
 import stat
 import sys
 import tempfile
@@ -58,6 +59,21 @@ def store():
                              os.path.join(root, "scopes"))] == [0o700] * 4)
     t = th.Thread(th.thread_path(root, "work-1"))
     t.create("work-1", "work")
+    for bad in ({"mcp": [5]}, {"mcp": 5}, {"mcp": "abc"}, {"smart": "no"}, {"agent": 5}, {"max_steps": 3}):
+        b = th.Thread(th.thread_path(root, "bad-1"))
+        with open(b.path, "w") as f:
+            f.write(json.dumps(th.new_header("bad-1", "bad")) + "\n" + json.dumps({"set": bad}) + "\n")
+        said = raises(b.read)
+        check("a setting of the wrong type is not a line of a chat: %s" % json.dumps(bad),
+              said is not None and "line 2 is not a line of a ttt chat" in said, said)
+        os.unlink(b.path)
+    b = th.Thread(th.thread_path(root, "good-1"))
+    with open(b.path, "w") as f:
+        f.write(json.dumps(th.new_header("good-1", "good")) + "\n" + json.dumps(
+            {"set": {"mcp": ["a"], "smart": True, "agent": "x", "max_steps": "3", "later": 5}}) + "\n")
+    check("settings of the right types are read, and a key that ttt does not know is no error",
+          b.read()[1]["mcp"] == ["a"], b.read()[1])
+    os.unlink(b.path)
     check("a new thread file is for the owner only", mode(t.path) == 0o600, oct(mode(t.path)))
     head, settings, messages = t.read()
     check("a new thread has a header, no settings and no messages",
@@ -150,6 +166,14 @@ def scope():
     check("a tmux scope lives while tmux has the session",
           th.alive({"name": "w", "kind": "tmux", "tmux": "w"}, has_session=lambda n: n == "w")
           and not th.alive({"name": "w", "kind": "tmux", "tmux": "w"}, has_session=lambda n: False))
+    got = th.scope_now({"TMUX": "/tmp/tmux-1/other,1,0"}, tmux=lambda: "w")
+    check("a tmux scope keeps the socket of its tmux server", got.get("socket") == "/tmp/tmux-1/other", got)
+    asked = []
+    th.alive(dict(got), has_session=lambda n, sock=None: asked.append((n, sock)) or True)
+    check("the question whether the session lives goes to that server, not to the server of the caller",
+          asked == [("w", "/tmp/tmux-1/other")], asked)
+    gone = os.path.join(root, "no-such-socket")
+    check("a tmux server whose socket is gone has no session", th._tmux_has("w", gone) is False)
 
     def make(scope_record, *names):
         with open(os.path.join(root, "scopes", scope_record["name"] + ".json"), "w") as f:
@@ -674,6 +698,21 @@ def verbs():
     r = c.ttt("chat", "edit", "side", EDITOR=ed, VISUAL="")
     check("edit opens the thread in the editor, and a valid result replaces the thread",
           r[0] == 0 and turns("side") == [("user", "by hand")] and mode(c.file("side")) == 0o600, (r, turns("side")))
+    far = tempfile.mkdtemp(prefix="ttt-chat-far-", dir="/dev/shm") if os.path.isdir("/dev/shm") else None
+    if far is None or os.stat(far).st_dev == os.stat(c.root).st_dev:
+        td.skipped = getattr(td, "skipped", 0) + 1
+        print("  skip  edit of a transcript file on another filesystem (no second filesystem here)")
+    else:
+        kept = os.path.join(far, "kept.jsonl")
+        shutil.copyfile(c.file("side"), kept)
+        r = c.ttt("chat", "edit", kept, EDITOR=ed, VISUAL="")
+        with open(kept) as f:
+            n = f.read().count("by hand")
+        check("edit of a transcript file on another filesystem replaces the file, with no traceback",
+              r[0] == 0 and n == 2 and "Traceback" not in r[2] and mode(kept) == 0o600
+              and os.listdir(os.path.join(c.root, "edits")) == [], (r, n))
+    if far:
+        shutil.rmtree(far)
     with open(ed, "w") as f:
         f.write("#!/bin/sh\necho garbage >> \"$1\"\n")
     before = open(c.file("side")).read()
@@ -722,6 +761,21 @@ def safety():
         f.write(json.dumps({"set": {"mcp": [notes]}}) + "\n")
     r = c.ttt("chat", "-t", "1", "x")
     check("a thread in ttt's own store gives no such line", "this transcript starts tools" not in r[2], r)
+    helper = os.path.join(c.cwd, "helper.md")
+    with open(helper, "w") as f:
+        f.write("Answer in one line.\n")
+    with open(saved, "w") as f:
+        f.write(json.dumps({"ttt_chat": 1, "name": "saved", "scope": "test", "created": "x"}) + "\n"
+                + json.dumps({"set": {"agent": helper, "config": "elsewhere", "model": "m"}}) + "\n")
+    r, rq = c.ttt("chat", "-t", "./saved.jsonl", "x"), c.ttt("-q", "chat", "-t", "./saved.jsonl", "x")
+    line = "ttt chat: this transcript sets: agent=%s config=elsewhere" % helper
+    check("a transcript file that picks the agent or the device: ttt says so before it acts, also with -q",
+          line in r[2].split("\n") and line in rq[2].split("\n"), (r, rq))
+    with open(saved, "w") as f:
+        f.write(json.dumps({"ttt_chat": 1, "name": "saved", "scope": "test", "created": "x"}) + "\n"
+                + json.dumps({"set": {"device": "elsewhere", "agent": helper}}) + "\n")
+    r = c.ttt("chat", "-t", "./saved.jsonl", "-A", "terse", "--device", "kitchen", "x")
+    check("no such line for a setting that this call gives itself", "this transcript sets" not in r[2], r)
 
     c = Chat()
     made = lambda: sorted(os.listdir(c.cwd)) + (sorted(os.listdir(os.path.join(c.root, "threads")))  # noqa: E731
