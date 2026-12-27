@@ -486,3 +486,16 @@ def rename(root, scope, thread, new):
         if changed:
             _save_state(root, state)
     return target
+
+
+def peek():
+    """The root of the store if there is one. Makes nothing: for a Tab press."""
+    import tempfile
+    base = os.environ.get("XDG_RUNTIME_DIR")
+    places = [os.path.join(base, "ttt")] if base and os.path.isdir(base) else []
+    places.append(os.path.join(tempfile.gettempdir(), "ttt-%d" % os.getuid()))
+    for path in places:
+        root = os.path.join(path, "chat")
+        if os.path.isdir(os.path.join(root, "threads")) and os.path.isdir(os.path.join(root, "scopes")):
+            return root
+    return None

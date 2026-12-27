@@ -480,6 +480,7 @@ Text and code
   ask TEXT      ask a question
   prompt TEXT   text in, text out
   dialog        the same, in a window
+  chat TEXT     a chat that continues
   code TEXT     write code
   review FILE   review a file
   judge R C     grade C against R
@@ -815,7 +816,7 @@ done
 # with them, so the flag parser above reads a stored agent or device as it reads
 # one from the command line. The second start (it has this process ID in
 # TTT_CHAT_PLANNED) sends the messages. The first start asks the device nothing.
-if [ "$cmd" = chat ] && [ "${TTT_CHAT_PLANNED:-}" != "$$" ]; then
+if [ "$cmd" = chat ] && [ "${TTT_CHAT_PLANNED:-}" != "$$" ] && [ -z "$LIST_ARG" ]; then
   unset TTT_CHAT_FILE TTT_CHAT_SET TTT_CHAT_PLANNED
   CHAT_VERB=0
   # A sub-verb is the first word after chat, with no -- before it and no --text or --file.
@@ -1008,7 +1009,7 @@ fi
 # no model loaded. The voices and the engines need no device.
 if [ -n "$LIST_ARG" ]; then
   case "$LIST_ARG:$cmd" in
-    model:ask|model:prompt|model:dialog|model:options|model:judge|model:code|model:review) _role=chat;;
+    model:ask|model:prompt|model:dialog|model:options|model:judge|model:code|model:review|model:chat) _role=chat;;
     voice:say) tlx "$HERE/tiinylib.py" voice-list;;
     engine:ocr) printf 'tiiny\nrapidocr\n'; exit 0;;
     model:say) _role=tts;;

@@ -105,6 +105,32 @@ HELP = {
                    ("--as plain|rich", "With --dialog: see ttt dialog."),
                    ("--via zenity|terminal|browser|tk", "With --dialog: see ttt dialog."),
                    CHATMODEL]),
+    "chat": (["ttt chat [-t THREAD] [TEXT]", "ttt chat new [--name=NAME]", "ttt chat list [--all]",
+              "ttt chat save [THREAD] [FILE]", "ttt chat rename OLD NEW", "ttt chat delete [THREAD]",
+              "ttt chat clear [THREAD]", "ttt chat rewind [N]", "ttt chat edit [THREAD]",
+              "ttt chat unset KEY..."],
+             "A conversation that continues: each call sends the earlier turns of its thread "
+             "and stores the new one. Each terminal (the tmux session, else the terminal's own "
+             "session) has a current thread; with no -t, a call continues it. A thread keeps "
+             "its settings: -A, -m, --smart, -M, --max-steps, -C and --device stay until a "
+             "call gives another value, and unset clears them (agent, model, smart, mcp, "
+             "max-steps, config, device, all). A call with settings and no text stores them "
+             "and sends nothing; ttt chat alone prints the thread. Threads are temporary: "
+             "they are in ttt's run-time directory and go when their terminal is gone. save "
+             "copies one to a file (with no FILE, to chats/ in ttt's state directory); rename, "
+             "delete, clear (remove the messages) and rewind (remove the last N turns, 1 if "
+             "not given) change one; edit opens it in $VISUAL or $EDITOR; list shows the "
+             "threads of this terminal. A failed call or a ctrl-c stores nothing. To send a "
+             "word such as list as a message: ttt chat -- list." + FAST, [
+                 ("-t, --thread THREAD",
+                  "The thread: N is thread N of this terminal (made if it is not there), + a "
+                  "new thread, +NAME a new thread with a name, - the thread before, NAME a "
+                  "thread by its full name (work-3), and a value with a / a transcript file, "
+                  "which ttt never removes. A transcript file can name MCP files, and those "
+                  "start programs: use one only from a place that you trust."),
+                 ("--all", "With list: the threads of every terminal."),
+                 ("--force", "With save: write over a file that exists."),
+                 TEMPLATE, SMART]),
     "dialog": (["ttt dialog [TEXT]"],
                "Like prompt, for a person: it asks when you give no text, and it shows the "
                "answer. Stdout still gets the answer as the model wrote it, so a dialog "
@@ -360,7 +386,8 @@ for _c in ("embed", "rerank"):
     HELP[_c][2].insert(0, TEMPLATE_EACH)
 # The input set: the same flags, and the same words, on each command that takes a text.
 for _c, _how in (("ask", EACH), ("prompt", EACH), ("code", EACH), ("review", EACH), ("options", EACH),
-                 ("image", MEDIA), ("say", MEDIA), ("music", MEDIA), ("dialog", JOINED), ("do", JOINED)):
+                 ("image", MEDIA), ("say", MEDIA), ("music", MEDIA), ("dialog", JOINED), ("do", JOINED),
+                 ("chat", JOINED)):
     _u, _t, _f = HELP[_c]
     if _how is EACH:
         _how += ONE_REFUSED
@@ -369,12 +396,12 @@ for _c, _how in (("ask", EACH), ("prompt", EACH), ("code", EACH), ("review", EAC
     if _c == "options":
         _how += " With --pick they are one text, with a blank line between them."
     _f += [IN_TEXT, IN_FILE, IN_BATCH, IN_FORMAT]
-    if _how is not JOINED and _c not in ("dialog", "do"):
+    if _how is not JOINED and _c not in ("dialog", "do", "chat"):
         if not any(f == "--json" for f, _ in _f):
             _f.append(RECORDS)
         _f.append(YAML)
     HELP[_c] = (_u, _t + _how, _f)
-for _c in ("ask", "prompt", "dialog", "options", "judge", "decide", "code", "review"):
+for _c in ("ask", "prompt", "dialog", "options", "judge", "decide", "code", "review", "chat"):
     if CHATMODEL not in HELP[_c][2]:
         HELP[_c][2].append(CHATMODEL)
     HELP[_c][2].append(AGENT)
@@ -457,6 +484,54 @@ def lib():
     return tiinylib
 
 
+CHAT_VERBS = ["new", "list", "save", "rename", "delete", "clear", "rewind", "edit", "unset"]
+CHAT_KEYS = ["agent", "model", "smart", "mcp", "max-steps", "config", "device", "all"]
+
+
+def chat_threads():
+    """The threads of this terminal, by number and by full name. It reads the
+    store and changes nothing: no wipe, and no store is made."""
+    lib()
+    import tiinythread as th
+    root = th.peek()
+    if not root:
+        return None
+    scope = th.scope_now(os.environ)
+    out = []
+    for row in th.listing(root, scope):
+        if "/" in row["name"]:
+            continue
+        head, _, number = row["name"].rpartition("-")
+        if head == scope["name"] and number.isdigit():
+            out.append(number)
+        out.append(row["name"])
+    return out
+
+
+def complete_chat(before, cur, flags):
+    prev = before[-1] if before else ""
+    if prev in ("-t", "--thread"):
+        names = chat_threads()
+        return [] if names is None else names + ["+", "-"]
+    rest, skip = [], False
+    for w in before[before.index("chat") + 1:]:
+        if skip:
+            skip = False
+        elif w.startswith("-"):
+            skip = bool(flags.get(w)) and "=" not in w
+        else:
+            rest.append(w)
+    if cur.startswith("-") or flags.get(prev):
+        return None
+    if not rest:
+        return CHAT_VERBS
+    if rest[0] in ("save", "delete", "clear", "edit", "rename") and len(rest) == 1:
+        return chat_threads() or []
+    if rest[0] == "unset":
+        return CHAT_KEYS
+    return []
+
+
 def complete(words):
     """Candidates for the last of `words`, the one being typed. Local files only."""
     cur, before = (words[-1], words[:-1]) if words else ("", [])
@@ -482,6 +557,10 @@ def complete(words):
     if prev in ("-C", "--config"):
         return lib().known_devices() + [FILES]
     flags = flags_of(cmd) if cmd in HELP else {}
+    if cmd == "chat":
+        found = complete_chat(before, cur, flags)
+        if found is not None:
+            return found
     if flags.get(prev):
         if prev in ("-T", "--template"):
             return template_names() + [FILES]
