@@ -98,8 +98,8 @@ ttt do     "<intent>"   [--path DIR]             read-only file task via lackpy
 
 **Flags that many commands share.** `-C NAME` picks the device, on every
 command. `-m ID` (or `--model`) and `--smart` pick the model. `-T NAME|FILE`
-puts the text in a template. On the eight chat commands (`ask`, `prompt`,
-`dialog`, `options`, `judge`, `decide`, `code`, `review`), `-A NAME|FILE` gives
+puts the text in a template. On the nine chat commands (`ask`, `prompt`,
+`dialog`, `options`, `judge`, `decide`, `code`, `review`, `chat`), `-A NAME|FILE` gives
 a system prompt from an agent file, and `-M NAME|FILE` gives the model the tools
 of an MCP file. `-q` hides the progress lines and `-v` shows each request. The
 [manual](manual.md#agents-a-system-prompt-in-a-file) has the rules for each.

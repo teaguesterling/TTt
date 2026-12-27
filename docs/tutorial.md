@@ -118,7 +118,7 @@ code	Answer a question about the code in a folder, with squackit's tools (the sa
 librarian	Answer from the passages that a search of a tiibrarian corpus finds (the same as ttt ask --librarian).
 ```
 
-`-A` works on the eight chat commands: `ask`, `prompt`, `dialog`, `options`, `judge`, `decide`, `code` and `review`. An agent can also give the model tools with a line `mcp:`; see [Tools](manual.md#tools-m-and-an-mcp-file) in the manual before you use one.
+`-A` works on the nine chat commands: `ask`, `prompt`, `dialog`, `options`, `judge`, `decide`, `code`, `review` and `chat`. An agent can also give the model tools with a line `mcp:`; see [Tools](manual.md#tools-m-and-an-mcp-file) in the manual before you use one.
 
 ## 7. Work through many inputs
 
