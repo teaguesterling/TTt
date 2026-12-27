@@ -573,7 +573,137 @@ def settings():
           c.lines())
 
 
-GROUPS = {g.__name__: g for g in (store, scope, select, thread, settings)}
+def verbs():
+    c = Chat()
+
+    def state():
+        with open(os.path.join(c.root, "scopes", "test.json")) as f:
+            return json.load(f)
+
+    def turns(name):
+        return [(x["role"], x["content"]) for x in c.lines(name) if "role" in x]
+
+    r = c.ttt("chat", "new")
+    check("new makes the next numbered thread, prints its name, and makes it current",
+          r[0] == 0 and r[1] == "test-1\n" and os.path.exists(c.file()) and state()["current"] == "test-1", r)
+    c.u.agent("terse", "Be terse.\n")
+    r = c.ttt("chat", "new", "--name=side", "-A", "terse")
+    check("new --name=side makes a named thread, with the settings of the call",
+          r[0] == 0 and r[1] == "side\n" and state()["current"] == "side" and state()["previous"] == "test-1"
+          and c.set("side") == {"agent": "terse"}, (r, state()))
+    r = c.ttt("chat", "new", "--name", "side")
+    check("new with a name that exists is an error", r[0] == 2 and "side" in r[2], r)
+    c.ttt("chat", "-t", "1", "one")
+    c.ttt("chat", "two")
+    c.ttt("chat", "-t", "side", "s-one")
+    r = c.ttt("chat", "list")
+    rows = r[1].strip().split("\n")
+    check("list shows the threads of this terminal with their turns, the current one marked with *",
+          r[0] == 0 and len(rows) == 2 and any(x.startswith("*") and "side" in x and "1 turn" in x for x in rows)
+          and any(not x.startswith("*") and "test-1" in x and "2 turns" in x for x in rows), r)
+    c.ttt("chat", "-t", "+", "x", TTT_CHAT_SCOPE="other")
+    r, r2 = c.ttt("chat", "list"), c.ttt("chat", "list", "--all")
+    check("list is for this terminal; list --all shows the threads of every terminal",
+          "other-1" not in r[1] and "other-1" in r2[1] and "test-1" in r2[1], (r, r2))
+    r = c.ttt("chat", "save", "1")
+    saved = os.path.join(c.u.h.root, "state", "ttt", "chats", "test-1.jsonl")
+    check("save with no file copies the thread to ttt's state directory and prints the path",
+          r[0] == 0 and r[1] == saved + "\n" and os.path.exists(saved) and mode(saved) == 0o600
+          and open(saved).read() == open(c.file()).read(), r)
+    c.ttt("chat", "-t", "1", "three")
+    r = c.ttt("chat", "save", "1")
+    check("save does not overwrite a file", r[0] != 0 and "--force" in r[2] and open(saved).read() != open(c.file()).read(), r)
+    r = c.ttt("chat", "save", "--force", "1")
+    check("save --force overwrites", r[0] == 0 and open(saved).read() == open(c.file()).read(), r)
+    r = c.ttt("chat", "save", "side", "./mine.jsonl")
+    mine = os.path.join(c.cwd, "mine.jsonl")
+    check("save ID FILE writes that file", r[0] == 0 and os.path.exists(mine) and r[1] == mine + "\n", r)
+    c.ttt("chat", "-t", "1", "three and a half")
+    r = c.ttt("chat", "save", "--force")
+    check("save with no ID saves the current thread",
+          r[0] == 0 and r[1] == saved + "\n" and open(saved).read() == open(c.file()).read(), r)
+    r = c.ttt("chat", "-t", "./mine.jsonl", "go on")
+    check("a saved file continues as a thread: its turns are sent, with its agent",
+          r[0] == 0 and c.sent()[-1] == [("user", "s-one"), ("assistant", "fine"), ("user", "go on")]
+          and "Be terse." in c.system(), (r, c.sent()[-1]))
+    r = c.ttt("chat", "delete", "./mine.jsonl")
+    check("delete refuses a transcript file and names rm; the file stays",
+          r[0] == 2 and "rm" in r[2] and os.path.exists(mine), r)
+    r = c.ttt("chat", "rename", "1", "foo")
+    check("rename gives the thread a new name; the old one is gone",
+          r[0] == 0 and os.path.exists(c.file("foo")) and not os.path.exists(c.file()) and len(turns("foo")) == 8
+          and c.lines("foo")[0]["name"] == "foo", r)
+    r = c.ttt("chat", "-t", "foo", "four")
+    check("the renamed thread continues by its new name", r[0] == 0 and len(c.sent()[-1]) == 9, r)
+    r = c.ttt("chat", "-t", "+", "y")
+    check("a rename does not free the number: + is not 1", r[0] == 0 and os.path.exists(c.file("test-2"))
+          and not os.path.exists(c.file()), r)
+    r = c.ttt("chat", "rename", "foo", "side")
+    check("rename to a name that exists is an error, and both threads stay",
+          r[0] == 2 and os.path.exists(c.file("foo")) and os.path.exists(c.file("side")), r)
+    r = c.ttt("chat", "rename", "foo", "a/b")
+    check("rename to a value that is no name is an error", r[0] == 2 and os.path.exists(c.file("foo")), r)
+    c.ttt("chat", "-t", "foo", "five")
+    c.ttt("chat", "-t", "2", "z")
+    r = c.ttt("chat", "delete")
+    check("delete with no ID removes the current thread, and the one before becomes current",
+          r[0] == 0 and not os.path.exists(c.file("test-2")) and state()["current"] == "foo", (r, state()))
+    r = c.ttt("chat", "delete", "nosuch")
+    check("delete of a thread that does not exist is an error and makes nothing",
+          r[0] == 2 and not os.path.exists(c.file("nosuch")), r)
+    n = len(turns("foo"))
+    r = c.ttt("chat", "rewind")
+    check("rewind removes the last turn of the current thread and says so",
+          r[0] == 0 and len(turns("foo")) == n - 2 and "1 turn" in r[1] + r[2], r)
+    r = c.ttt("chat", "rewind", "2")
+    check("rewind 2 removes two turns", r[0] == 0 and len(turns("foo")) == n - 6, r)
+    r = c.ttt("chat", "rewind", "9", "-t", "side")
+    check("rewind with -t works on that thread; more turns than there are removes what there is and says how many",
+          r[0] == 0 and turns("side") == [] and "1 turn" in r[1] + r[2] and c.set("side") == {"agent": "terse"}
+          and state()["current"] == "foo", (r, c.set("side")))
+    r = [c.ttt("chat", "rewind", "x"), c.ttt("chat", "rewind", "0"), c.ttt("chat", "rewind", "-1")]
+    check("rewind takes a whole number above 0", [x[0] for x in r] == [2, 2, 2], r)
+    c.ttt("chat", "-t", "side", "again")
+    r = c.ttt("chat", "clear", "side")
+    check("clear removes the messages and keeps the settings",
+          r[0] == 0 and turns("side") == [] and c.set("side") == {"agent": "terse"}, r)
+    ed = os.path.join(c.u.h.root, "ed")
+    with open(ed, "w") as f:
+        f.write("#!/bin/sh\necho '{\"role\": \"user\", \"content\": \"by hand\"}' >> \"$1\"\n")
+    os.chmod(ed, 0o755)
+    r = c.ttt("chat", "edit", "side", EDITOR=ed, VISUAL="")
+    check("edit opens the thread in the editor, and a valid result replaces the thread",
+          r[0] == 0 and turns("side") == [("user", "by hand")] and mode(c.file("side")) == 0o600, (r, turns("side")))
+    with open(ed, "w") as f:
+        f.write("#!/bin/sh\necho garbage >> \"$1\"\n")
+    before = open(c.file("side")).read()
+    r = c.ttt("chat", "edit", "side", VISUAL=ed, EDITOR="/bin/false")
+    kept = [w for w in r[2].split() if os.path.exists(w)]
+    check("an edit with an invalid line keeps the thread and names the copy that has the edit; VISUAL goes first",
+          r[0] == 1 and open(c.file("side")).read() == before and kept and "garbage" in open(kept[0]).read(), r)
+    r = c.ttt("chat", "edit", "side", VISUAL="", EDITOR="/bin/false")
+    check("an editor that fails changes nothing", r[0] != 0 and open(c.file("side")).read() == before, r)
+    n, files = len(c.dev.requests), sorted(os.listdir(os.path.join(c.root, "threads")))
+    r = [c.ttt("chat", "delete", "a", "b", "c"), c.ttt("chat", "clear", "the", "cache"), c.ttt("chat", "rename", "foo"),
+         c.ttt("chat", "save", "a", "b", "c"), c.ttt("chat", "list", "x"), c.ttt("chat", "new", "x")]
+    check("a sub-verb with the wrong number of words sends nothing, changes nothing, and says how to send the words",
+          [x[0] for x in r] == [2] * 6 and len(c.dev.requests) == n
+          and sorted(os.listdir(os.path.join(c.root, "threads"))) == files and "ttt chat -- clear the cache" in r[1][2], r)
+    r = c.ttt("chat", "--", "delete")
+    check("after --, a sub-verb word is a message", r[0] == 0 and c.sent()[-1][-1] == ("user", "delete")
+          and os.path.exists(c.file("foo")), r)
+    r = c.ttt("chat", "--text", "list")
+    check("with --text, the text is a message", r[0] == 0 and c.sent()[-1][-1] == ("user", "list"), r)
+    m = len(c.dev.requests)
+    r = [c.ttt("chat", "fg"), c.ttt("chat", "bg", "1")]
+    check("fg and bg are kept for the background runs: one line, exit code 2, nothing sent",
+          [x[0] for x in r] == [2, 2] and "background" in r[0][2] and len(c.dev.requests) == m, r)
+    check("of all the calls since the count, only the two messages asked the model",
+          len([q for q in c.dev.requests[n:] if q["path"].endswith("/chat/completions")]) == 2,
+          [q["path"] for q in c.dev.requests[n:]])
+
+
+GROUPS = {g.__name__: g for g in (store, scope, select, thread, settings, verbs)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
