@@ -406,7 +406,7 @@ $ ttt chat unset agent           # agent, model, smart, mcp, max-steps, config, 
 - THREAD is a value that `-t` takes. With none, the command works on the current thread.
 - A command with too many words stops and changes nothing. To send such words as a text, put `--` first: `ttt chat -- clear the cache`.
 - `ttt chat -t ./notes.jsonl "go on"` continues a saved file.
-- **A transcript file can start programs.** Its settings can name MCP files, and an MCP file starts programs. ttt prints the names of those files before it starts them. Use a transcript file only from a place that you trust.
+- **A transcript file can start programs.** Its settings can name MCP files, and an MCP file starts programs. ttt prints the names of those files before it starts them. Its settings can also pick the agent and the device that gets your text; ttt prints those too. Use a transcript file only from a place that you trust.
 
 **Limits of this version**
 
