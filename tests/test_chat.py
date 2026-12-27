@@ -74,6 +74,59 @@ def store():
     check("settings of the right types are read, and a key that ttt does not know is no error",
           b.read()[1]["mcp"] == ["a"], b.read()[1])
     os.unlink(b.path)
+    b = th.Thread(th.thread_path(root, "half-1"))
+    b.create("half-1", "half")
+
+    def said():
+        try:
+            return [m["content"] for m in b.read()[2]]
+        except th.ChatError as e:
+            return str(e)
+    b.append(USER, REPLY)
+    with open(b.path, "a") as f:
+        f.write('{"role": "assist')
+    check("a last line that a stopped write left in two is not read, and the thread works",
+          said() == ["one", "two"], said())
+    b.append(USER)
+    with open(b.path) as f:
+        text = f.read()
+    check("the next write removes that part of a line and keeps the lines whole",
+          '"assist{' not in text and said() == ["one", "two", "one"], text)
+    with open(b.path, "rb+") as f:
+        f.seek(-1, 2)
+        f.truncate()
+    b.append(REPLY)
+    check("a whole last line with no line end stays, and the next line starts a new line",
+          said() == ["one", "two", "one", "two"], said())
+    prize = os.path.join(os.environ["XDG_RUNTIME_DIR"], "prize")
+    os.unlink(b.path)
+    b = th.Thread(th.thread_path(root, "trap-1"))
+    b.create("trap-1", "half")
+    for target, call in ((b.path, b.clear),
+                         (th.scope_path(root, "half"), lambda: th._save_state(root, {
+                             "scope": {"name": "half", "kind": "env"}, "current": None, "previous": None, "next": 2}))):
+        with open(prize, "w") as f:
+            f.write("keep")
+        trap = "%s.%d.tmp" % (target, os.getpid())
+        os.symlink(prize, trap)
+        try:
+            call()
+        except (th.ChatError, OSError):
+            pass
+        with open(prize) as f:
+            kept = f.read()
+        check("a link at a temporary name that somebody could guess is not followed (%s)" % os.path.basename(target),
+              kept == "keep", kept)
+        if os.path.lexists(trap):
+            os.unlink(trap)
+    old, th.MAX_BYTES = getattr(th, "MAX_BYTES", None), 10
+    said = raises(b.read)
+    th.MAX_BYTES = old
+    check("a thread file above the size limit is refused with one clear line, and is not read",
+          said is not None and "too large" in said, said)
+    for path in (b.path, th.scope_path(root, "half")):
+        if os.path.lexists(path):
+            os.unlink(path)
     check("a new thread file is for the owner only", mode(t.path) == 0o600, oct(mode(t.path)))
     head, settings, messages = t.read()
     check("a new thread has a header, no settings and no messages",
@@ -174,6 +227,10 @@ def scope():
           asked == [("w", "/tmp/tmux-1/other")], asked)
     gone = os.path.join(root, "no-such-socket")
     check("a tmux server whose socket is gone has no session", th._tmux_has("w", gone) is False)
+    a, b = (th.scope_now({"TMUX": "/x/%s,1,0" % sock}, tmux=lambda: "dup") for sock in ("A", "B"))
+    check("the same session name on two tmux servers gives two scopes",
+          a["name"] != b["name"] and a["name"].startswith("dup_") and b["name"].startswith("dup_")
+          and th.SCOPE.match(a["name"]) and a == th.scope_now({"TMUX": "/x/A,7,3"}, tmux=lambda: "dup"), (a, b))
 
     def make(scope_record, *names):
         with open(os.path.join(root, "scopes", scope_record["name"] + ".json"), "w") as f:
@@ -366,6 +423,10 @@ def thread():
     r1 = c.ttt("chat", "what is a list?")
     r2 = c.ttt("chat", "and a tuple?")
     check("the answer of a chat call is on stdout", (r1[0], r1[1]) == (0, "fine\n") and r2[0] == 0, (r1, r2))
+    e = Chat(reply="")
+    r = e.ttt("chat", "say nothing")
+    check("an empty answer is an error and is not stored",
+          r[0] == 1 and "empty answer" in r[2] and [x for x in e.lines() if "role" in x] == [], (r, e.lines()))
     sent = c.sent()
     check("the second call sends the first turn again, then the new message",
           len(sent) == 2 and sent[0] == [("user", "what is a list?")]
@@ -488,6 +549,12 @@ def settings():
     from fakedevice import CHAT2
     import tiinythread as th
     c = Chat()
+    k = Chat()
+    with open(os.path.join(k.cwd, "rel.json"), "w") as f:
+        f.write("{}")
+    r = k.ttt("chat", "-C", "./rel.json")
+    check("a config file given as a relative path is stored with its full path",
+          k.set().get("config") == os.path.join(k.cwd, "rel.json"), (r, k.set()))
     c.u.agent("terse", "Be terse.\n")
     c.u.agent("other", "Be long.\n")
     c.ttt("chat", "zero")
@@ -598,6 +665,8 @@ def settings():
 
 
 def verbs():
+    import subprocess
+    import time
     c = Chat()
 
     def state():
@@ -740,6 +809,20 @@ def verbs():
     check("of all the calls since the count, only the two messages asked the model",
           len([q for q in c.dev.requests[n:] if q["path"].endswith("/chat/completions")]) == 2,
           [q["path"] for q in c.dev.requests[n:]])
+    c = Chat()
+    c.ttt("chat", "first")
+    slow = os.path.join(c.u.h.root, "slow-ed")
+    with open(slow, "w") as f:
+        f.write("#!/bin/sh\nsleep 3\necho '{\"role\": \"user\", \"content\": \"by hand\"}' >> \"$1\"\n")
+    os.chmod(slow, 0o755)
+    p = subprocess.Popen([td.TTT, "chat", "edit"], env=dict(c.u.env, EDITOR=slow, VISUAL=""), cwd=c.cwd,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    time.sleep(1)
+    r = c.ttt("chat", "during the edit")
+    rc = p.wait(timeout=30)
+    got = [x["content"] for x in c.lines() if x.get("role") == "user"]
+    check("a call during an edit of its thread is refused, so the edit cannot drop its turn",
+          rc == 0 and r[0] != 0 and "in use" in r[2] and got == ["first", "by hand"], (rc, r, got))
 
 
 def safety():
