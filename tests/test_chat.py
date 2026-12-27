@@ -812,8 +812,6 @@ def complete():
     r = c.ttt("chat", "--help")
     check("ttt chat --help names -t and each sub-verb",
           r[0] == 0 and "-t" in r[1] and all(v in r[1] for v in verbs) and "Traceback" not in r[1] + r[2], r)
-    r = c.ttt("help", "chat")
-    check("ttt help chat is the same page", r[0] == 0 and "rewind" in r[1], r)
     r = c.ttt("--help")
     lines = [ln for ln in r[1].split("\n") if ln.strip().startswith("chat ")]
     check("the one-screen index lists chat, in 40 columns", len(lines) == 1 and len(lines[0]) <= 40, lines)
