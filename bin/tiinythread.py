@@ -71,6 +71,20 @@ def set_line(settings, turn=False):
     return line
 
 
+def _set_ok(settings):
+    """A set line of a file that somebody else wrote: each value has its type."""
+    for key, value in settings.items():
+        if key == "mcp":
+            if not (isinstance(value, list) and all(isinstance(m, str) for m in value)):
+                return False
+        elif key == "smart":
+            if not isinstance(value, bool):
+                return False
+        elif key in KEYS and not isinstance(value, str):
+            return False
+    return True
+
+
 def _write(path, lines):
     """Replace the file by these lines, in one step, for the owner only."""
     tmp = "%s.%d.tmp" % (path, os.getpid())
@@ -115,7 +129,7 @@ class Thread:
             except ValueError:
                 line = None
             ok = isinstance(line, dict) and (
-                isinstance(line.get("set"), dict)
+                (isinstance(line.get("set"), dict) and _set_ok(line["set"]))
                 or (line.get("role") in ("user", "assistant") and isinstance(line.get("content"), str))
                 or (not out and line.get("ttt_chat") == 1))
             if not ok or (not out and line.get("ttt_chat") != 1):
@@ -200,9 +214,13 @@ def _tmux_name():
     return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
 
 
-def _tmux_has(name):
+def _tmux_has(name, socket=None):
+    """Does the tmux server have the session? `socket`: the server that made the
+    scope, which can be another one than the server of this call."""
+    if socket and not os.path.exists(socket):
+        return False        # that server is gone, and its sessions with it
     try:
-        return subprocess.run(["tmux", "has-session", "-t", "=" + name],
+        return subprocess.run(["tmux"] + (["-S", socket] if socket else []) + ["has-session", "-t", "=" + name],
                               capture_output=True, timeout=3).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return True         # no answer is no proof that the session is gone
@@ -224,7 +242,8 @@ def scope_now(env, tmux=_tmux_name, started=_start_time):
             name = re.sub(r"[^A-Za-z0-9_]", "_", session)
             if not name[0].isalpha() or not name[0].isascii():
                 name = "s" + name
-            return {"name": name, "kind": "tmux", "tmux": session, "pid": None, "start": None}
+            return {"name": name, "kind": "tmux", "tmux": session, "socket": env["TMUX"].split(",")[0],
+                    "pid": None, "start": None}
     for letter, pid in (("t", os.getsid(0)), ("p", os.getppid())):
         start = started(pid) if pid > 1 else None
         if start is not None:
@@ -236,7 +255,8 @@ def scope_now(env, tmux=_tmux_name, started=_start_time):
 def alive(record, has_session=_tmux_has):
     kind = record.get("kind")
     if kind == "tmux":
-        return bool(has_session(record.get("tmux") or record.get("name")))
+        name, socket = record.get("tmux") or record.get("name"), record.get("socket")
+        return bool(has_session(name, socket) if socket and isinstance(socket, str) else has_session(name))
     if kind == "leader":
         start = _start_time(record["pid"]) if isinstance(record.get("pid"), int) else None
         return start is not None and start == record.get("start")

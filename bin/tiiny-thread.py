@@ -229,7 +229,19 @@ def edit(root, scope, words):
         raise th.ChatError("the edit is not a valid thread (%s). The thread is unchanged. Your edit is in %s"
                            % (str(e).replace(copy + ": ", ""), copy)) from None
     with thread.locked():
-        os.replace(copy, thread.path)
+        try:
+            os.replace(copy, thread.path)
+        except OSError:         # a transcript file on another filesystem than the store
+            tmp = "%s.%d.tmp" % (thread.path, os.getpid())
+            try:
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "wb") as f, open(copy, "rb") as src:
+                    shutil.copyfileobj(src, f)
+                os.replace(tmp, thread.path)
+            except OSError as e:
+                raise th.ChatError("cannot write %s: %s. The thread is unchanged. Your edit is in %s"
+                                   % (thread.path, e.strerror, copy)) from None
+            os.unlink(copy)
 
 
 def later(root, scope, words):
@@ -281,6 +293,13 @@ def plan():
     if has_text and thread.is_file and stored.get("mcp"):
         # An MCP file starts programs, and this one was named by a file, not by the person now.
         t.warn("ttt chat: this transcript starts tools from: %s" % " ".join(t.printable(m) for m in stored["mcp"]))
+    if has_text and thread.is_file:
+        # The same for what picks the unit and the agent: an agent file can name MCP files,
+        # and a config or a device says where the text goes.
+        picked = ["%s=%s" % (k, t.printable(stored[k])) for k in ("agent", "config", "device")
+                  if stored.get(k) and k not in new and settings.get(k) == stored[k]]
+        if picked:
+            t.warn("ttt chat: this transcript sets: %s" % " ".join(picked))
     if has_text:
         print("\n".join(["run", thread.path, json.dumps(settings)] + flags(settings)))
     elif new:                   # a call with settings and no message: store them, send nothing
