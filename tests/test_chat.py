@@ -160,7 +160,112 @@ def scope():
           left)
 
 
-GROUPS = {g.__name__: g for g in (store, scope)}
+ENV = {"name": "work", "kind": "env", "pid": None, "start": None}
+
+
+def _plus(root):
+    import tiinythread as th
+    return th.select(root, ENV, "+")[0].name
+
+
+def select():
+    import multiprocessing
+    import tiinythread as th
+    root = fresh()
+
+    def state():
+        with open(os.path.join(root, "scopes", "work.json")) as f:
+            return json.load(f)
+
+    t, made = th.select(root, ENV, None)
+    check("with no -t, a scope without a thread gets thread 1", (t.name, made, t.exists()) == ("work-1", True, True),
+          (t.name, made))
+    check("the thread that a call uses is the current one", state()["current"] == "work-1" and not state()["previous"],
+          state())
+    check("the scope file is for the owner only and holds the scope record",
+          mode(os.path.join(root, "scopes", "work.json")) == 0o600 and state()["scope"] == ENV, state())
+    t, made = th.select(root, ENV, None)
+    check("with no -t, the current thread continues", (t.name, made) == ("work-1", False), (t.name, made))
+    t, made = th.select(root, ENV, "3")
+    check("-t 3 makes thread 3 of this scope, and 1 is the previous thread",
+          (t.name, made) == ("work-3", True) and state()["current"] == "work-3" and state()["previous"] == "work-1",
+          (t.name, made, state()))
+    t, made = th.select(root, ENV, "+")
+    check("-t + makes the thread with the next number, which is above every number in use",
+          (t.name, made) == ("work-4", True), (t.name, made))
+    os.unlink(th.thread_path(root, "work-3"))
+    t, made = th.select(root, ENV, "+")
+    check("a number is not used twice: after a delete of 3, + is 5", t.name == "work-5", t.name)
+    t, made = th.select(root, ENV, "1")
+    check("-t 1 continues thread 1", (t.name, made) == ("work-1", False), (t.name, made))
+    t, made = th.select(root, ENV, "-")
+    check("-t - is the previous thread, and the two change places",
+          t.name == "work-5" and state()["current"] == "work-5" and state()["previous"] == "work-1", (t.name, state()))
+    t, made = th.select(root, ENV, "+side")
+    check("-t +side makes a thread with that name", (t.name, made) == ("side", True) and t.read()[0]["scope"] == "work",
+          (t.name, made))
+    said = raises(th.select, root, ENV, "+side")
+    check("-t +side for a name that exists is an error", said is not None and "side" in said, said)
+    check("a new name that looks like a numbered thread, or has a path part, is refused",
+          all(raises(th.select, root, ENV, v) is not None for v in ("+a-1", "+a/b", "+9x", "+a b", "+..")))
+    t, made = th.select(root, ENV, "side")
+    check("-t side is the thread with that full name", (t.name, made) == ("side", False), (t.name, made))
+    t, made = th.select(root, {"name": "other", "kind": "env", "pid": None, "start": None}, "work-1")
+    check("a full name works from another scope", (t.name, made) == ("work-1", False), (t.name, made))
+    said = raises(th.select, root, ENV, "nosuch")
+    check("a name that does not exist is an error that names -t +NAME",
+          said is not None and "-t +nosuch" in said, said)
+    check("a value that is no number, name or path is refused, and makes nothing",
+          all(raises(th.select, root, ENV, v) is not None for v in ("a..b", "a b", "é", "", "+ x"))
+          and sorted(os.listdir(os.path.join(root, "threads"))) == ["side.jsonl", "work-1.jsonl", "work-4.jsonl",
+                                                                   "work-5.jsonl"],
+          os.listdir(os.path.join(root, "threads")))
+    home = os.path.dirname(os.path.dirname(root))
+    os.makedirs(os.path.join(home, "a"))
+    back = os.getcwd()
+    os.chdir(home)
+    try:
+        t, made = th.select(root, ENV, "./x.jsonl")
+        t2, _ = th.select(root, ENV, "a/../y.jsonl")
+    finally:
+        os.chdir(back)
+    check("a value with a / is a transcript file at that path, made there, with a header",
+          made and t.is_file and t.path == os.path.join(home, "x.jsonl") and t.read()[0]["ttt_chat"] == 1
+          and mode(t.path) == 0o600 and os.path.exists(os.path.join(home, "y.jsonl")), (t.path, made))
+    check("a transcript file is not in the store, and it can be the current thread",
+          len(os.listdir(os.path.join(root, "threads"))) == 4 and state()["current"] == os.path.join(home, "y.jsonl")
+          and th.select(root, ENV, None)[0].path == os.path.join(home, "y.jsonl"), state())
+    said = raises(th.select, root, ENV, os.path.join(home, "nodir", "z.jsonl"))
+    check("a transcript path in a folder that does not exist is an error, not a traceback", said is not None, said)
+    before = state()
+    t, made = th.select(root, ENV, "1", use=False)
+    check("a sub-verb looks at a thread and does not make it current", t.name == "work-1" and state() == before,
+          state())
+    said = raises(th.select, root, ENV, "77", use=False, create=False)
+    check("with create off, a thread that does not exist is an error that names it",
+          said is not None and "77" in said and not os.path.exists(th.thread_path(root, "work-77")), said)
+    os.unlink(os.path.join(home, "y.jsonl"))
+    t, made = th.select(root, ENV, None)
+    check("when the current thread is gone, the next call makes a new numbered one",
+          made and t.name == "work-6", (t.name, made))
+    said = raises(th.select, root, {"name": "empty", "kind": "env", "pid": None, "start": None}, "-")
+    check("-t - with no previous thread is an error", said is not None, said)
+    rows = th.listing(root, ENV)
+    check("the listing has the threads of this scope with their turns, the current one marked",
+          sorted(r["name"] for r in rows) == ["side", "work-1", "work-4", "work-5", "work-6"]
+          and [r["name"] for r in rows if r["current"]] == ["work-6"] and all(r["turns"] == 0 for r in rows), rows)
+    th.select(root, {"name": "other", "kind": "env", "pid": None, "start": None}, "+")
+    check("the listing of every scope has the other scope's thread too",
+          "other-1" in [r["name"] for r in th.listing(root, ENV, every=True)]
+          and "other-1" not in [r["name"] for r in th.listing(root, ENV)])
+    root = fresh()
+    with multiprocessing.get_context("fork").Pool(20) as pool:
+        names = pool.map(_plus, [root] * 20)
+    check("twenty -t + at the same time get twenty different numbers",
+          sorted(names, key=lambda n: int(n.split("-")[1])) == ["work-%d" % n for n in range(1, 21)], sorted(names))
+
+
+GROUPS = {g.__name__: g for g in (store, scope, select)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
