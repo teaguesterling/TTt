@@ -118,10 +118,18 @@ def scope():
           th.scope_now({"TTT_CHAT_SCOPE": "abc", "TMUX": "x"}))
     check("a TTT_CHAT_SCOPE with a path part is refused",
           all(raises(th.scope_now, {"TTT_CHAT_SCOPE": v}) is not None for v in ("a/b", "../x", "9", "a b")))
-    here = th.scope_now({})
+    sid, parent = os.getsid(0), os.getppid()
+    got = th.scope_now({}, started=lambda pid: "42")
     check("outside tmux the scope is the session leader of the terminal",
-          here["name"] == "t%d" % os.getsid(0) and here["kind"] == "leader" and here["pid"] == os.getsid(0)
-          and here["start"], here)
+          got == {"name": "t%d" % sid, "kind": "leader", "pid": sid, "start": "42"}, got)
+    got = th.scope_now({}, started=lambda pid: None if pid == sid else "77")
+    check("when the session leader is gone (a batch job, setsid), the scope is the parent process",
+          got == {"name": "p%d" % parent, "kind": "leader", "pid": parent, "start": "77"}, got)
+    said = raises(th.scope_now, {}, started=lambda pid: None)
+    check("with no leader and no parent to follow, ttt names TTT_CHAT_SCOPE and makes no scope",
+          said is not None and "TTT_CHAT_SCOPE" in said, said)
+    here = th.scope_now({})
+    check("the scope of this very process is alive, wherever the test runs", th.alive(here), here)
     for name, want in (("work", "work"), ("my.work 2", "my_work_2"), ("3d", "s3d"), ("-x", "s_x")):
         got = th.scope_now({"TMUX": "/tmp/tmux-1/default,1,0"}, tmux=lambda: name)
         check("the tmux session %r gives the scope %s" % (name, want),
