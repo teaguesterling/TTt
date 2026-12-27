@@ -118,13 +118,19 @@ def scope():
           th.scope_now({"TTT_CHAT_SCOPE": "abc", "TMUX": "x"}))
     check("a TTT_CHAT_SCOPE with a path part is refused",
           all(raises(th.scope_now, {"TTT_CHAT_SCOPE": v}) is not None for v in ("a/b", "../x", "9", "a b")))
-    sid, parent = os.getsid(0), os.getppid()
+    sid = os.getsid(0)
     got = th.scope_now({}, started=lambda pid: "42")
     check("outside tmux the scope is the session leader of the terminal",
           got == {"name": "t%d" % sid, "kind": "leader", "pid": sid, "start": "42"}, got)
-    got = th.scope_now({}, started=lambda pid: None if pid == sid else "77")
+    # In a child process, so the parent (this test) is never the session leader itself.
+    import subprocess
+    out = subprocess.run([sys.executable, "-c", "import json, os, sys; sys.path.insert(0, sys.argv[1]); "
+                          "import tiinythread as th; "
+                          "print(json.dumps(th.scope_now({}, started=lambda p: None if p == os.getsid(0) else '77')))",
+                          BIN], capture_output=True, text=True)
+    got = json.loads(out.stdout) if out.returncode == 0 else out.stderr
     check("when the session leader is gone (a batch job, setsid), the scope is the parent process",
-          got == {"name": "p%d" % parent, "kind": "leader", "pid": parent, "start": "77"}, got)
+          got == {"name": "p%d" % os.getpid(), "kind": "leader", "pid": os.getpid(), "start": "77"}, got)
     said = raises(th.scope_now, {}, started=lambda pid: None)
     check("with no leader and no parent to follow, ttt names TTT_CHAT_SCOPE and makes no scope",
           said is not None and "TTT_CHAT_SCOPE" in said, said)
