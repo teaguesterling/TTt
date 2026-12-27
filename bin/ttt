@@ -817,14 +817,14 @@ done
 # TTT_CHAT_PLANNED) sends the messages. The first start asks the device nothing.
 if [ "$cmd" = chat ] && [ "${TTT_CHAT_PLANNED:-}" != "$$" ]; then
   unset TTT_CHAT_FILE TTT_CHAT_SET TTT_CHAT_PLANNED
+  CHAT_VERB=0
   # A sub-verb is the first word after chat, with no -- before it and no --text or --file.
   if [ "$DASH_FIRST" = 0 ] && [ ${#TEXT_ARGS[@]} -eq 0 ] && [ ${#FILE_ARGS[@]} -eq 0 ]; then
-    case "${ARGS[0]:-}" in unset)
-      TTT_CHAT_T="$THREAD_ARG" TTT_CHAT_T_SET="$THREAD_SET" exec "$PY" "$HERE/tiiny-thread.py" verb "${ARGS[@]}";;
-    esac
+    case "${ARGS[0]:-}" in new|list|save|rename|delete|clear|rewind|edit|unset|fg|bg) CHAT_VERB=1;; esac
   fi
   CHAT_STDIN=""; CHAT_HAS=0
-  if [ ${#ARGS[@]} -gt 0 ] || [ ${#TEXT_ARGS[@]} -gt 0 ] || [ ${#FILE_ARGS[@]} -gt 0 ] || [ -n "$BATCH_ARG" ]; then
+  if [ "$CHAT_VERB" = 1 ]; then :
+  elif [ ${#ARGS[@]} -gt 0 ] || [ ${#TEXT_ARGS[@]} -gt 0 ] || [ ${#FILE_ARGS[@]} -gt 0 ] || [ -n "$BATCH_ARG" ]; then
     CHAT_HAS=1
   elif [ ! -t 0 ]; then
     # An empty stdin is "no message", as for the other commands.
@@ -832,10 +832,15 @@ if [ "$cmd" = chat ] && [ "${TTT_CHAT_PLANNED:-}" != "$$" ]; then
   fi
   _gc=""; _gd=""
   case "${_picked:-}" in -C) _gc="${TTT_SELECT_CONFIG:-}";; --device) _gd="${TTT_DEVICE:-}";; esac
-  _out="$(TTT_CHAT_T="$THREAD_ARG" TTT_CHAT_T_SET="$THREAD_SET" TTT_CHAT_HAS="$CHAT_HAS" \
-          G_AGENT="$AGENT_ARG" G_MODEL="$MODEL_ARG" G_SMART="$SMART" G_STEPS="$STEPS_ARG" G_CONFIG="$_gc" G_DEVICE="$_gd" \
-          G_MCP="$(printf '%s\n' ${MCP_ARGS[@]+"${MCP_ARGS[@]}"})" \
-          "$PY" "$HERE/tiiny-thread.py" plan)" || exit $?
+  # What this call gave, for the helper: the -t value and the settings.
+  export TTT_CHAT_T="$THREAD_ARG" TTT_CHAT_T_SET="$THREAD_SET" TTT_CHAT_HAS="$CHAT_HAS"
+  export G_AGENT="$AGENT_ARG" G_MODEL="$MODEL_ARG" G_SMART="$SMART" G_STEPS="$STEPS_ARG" G_CONFIG="$_gc" G_DEVICE="$_gd"
+  export G_MCP="$(printf '%s\n' ${MCP_ARGS[@]+"${MCP_ARGS[@]}"})"
+  if [ "$CHAT_VERB" = 1 ]; then
+    [ "$ALL" = 0 ] || ARGS+=(--all)       # the flag parser above took the word
+    exec "$PY" "$HERE/tiiny-thread.py" verb "${ARGS[@]}"
+  fi
+  _out="$("$PY" "$HERE/tiiny-thread.py" plan)" || exit $?
   mapfile -t _plan <<<"$_out"
   [ "${_plan[0]:-}" = run ] || { [ -z "$_out" ] || printf '%s\n' "$_out"; exit 0; }
   export TTT_CHAT_PLANNED="$$" TTT_CHAT_FILE="${_plan[1]}" TTT_CHAT_SET="${_plan[2]}"

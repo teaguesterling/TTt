@@ -93,11 +93,158 @@ def unset(root, scope, words):
             thread.append(th.set_line(left))
 
 
+def words_error(word, takes, words):
+    return th.ChatError("%s takes %s; to send these words as a message: ttt chat -- %s"
+                        % (word, takes, " ".join([word] + list(words))), 2)
+
+
+def named(root, scope, ident):
+    """The thread that a sub-verb names: its ID word, else -t, else the current one."""
+    value = ident if ident is not None else chosen()
+    if value is None and th.current(root, scope) is None:
+        raise th.ChatError("this terminal has no thread yet", 2)
+    return th.select(root, scope, value, use=False, create=False)[0]
+
+
+def new(root, scope, words):
+    name = ""
+    if len(words) == 1 and words[0].startswith("--name="):
+        name = words[0][len("--name="):]
+    elif len(words) == 2 and words[0] == "--name":
+        name = words[1]
+    elif words:
+        raise words_error("new", "--name=NAME and nothing else", words)
+    if words and not name:
+        raise th.ChatError("--name needs a name", 2)
+    thread, _ = th.select(root, scope, "+" + name)
+    settings = merge({}, given(), os.getcwd())
+    if settings:
+        thread.append(th.set_line(settings))
+    print(shown(thread))
+
+
+def listed(root, scope, words):
+    if words not in ([], ["--all"]):
+        raise words_error("list", "--all and nothing else", words)
+    for row in th.listing(root, scope, every=bool(words)):
+        print("%s %s  %d turn%s%s" % ("*" if row["current"] else " ", row["name"], row["turns"],
+                                     "" if row["turns"] == 1 else "s",
+                                     "  (%s)" % row["scope"] if words else ""))
+
+
+def save(root, scope, words):
+    force = "--force" in words
+    words = [w for w in words if w != "--force"]
+    if len(words) > 2:
+        raise words_error("save", "a thread and a file at most", words)
+    thread = named(root, scope, words[0] if words else None)
+    thread.read()                       # a file that is no thread is not copied
+    if len(words) == 2:
+        target = os.path.abspath(words[1])
+    else:
+        base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
+        folder = os.path.join(base, "ttt", "chats")
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        title = os.path.splitext(os.path.basename(thread.path))[0]
+        target = os.path.join(folder, title + ".jsonl")
+    if os.path.realpath(target) == os.path.realpath(thread.path):
+        raise th.ChatError("%s is the thread itself" % target, 2)
+    if os.path.lexists(target) and not force:
+        raise th.ChatError("%s exists; --force overwrites it" % target)
+    with open(thread.path, "rb") as f:
+        data = f.read()
+    try:
+        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    except OSError as e:
+        raise th.ChatError("cannot write %s: %s" % (target, e.strerror)) from None
+    with os.fdopen(fd, "wb") as f:
+        f.write(data)
+    print(target)
+
+
+def rename(root, scope, words):
+    if len(words) != 2:
+        raise words_error("rename", "the old name and the new name", words)
+    thread = th.rename(root, scope, named(root, scope, words[0]), words[1])
+    t.note("ttt chat: the thread is now %s" % thread.name)
+
+
+def delete(root, scope, words):
+    if len(words) > 1:
+        raise words_error("delete", "one thread at most", words)
+    thread = named(root, scope, words[0] if words else None)
+    if thread.is_file:
+        raise th.ChatError("%s is a file of yours, not a thread in ttt's store; rm removes it" % thread.path, 2)
+    os.unlink(thread.path)
+    th.forget(root, scope, thread)
+    t.note("ttt chat: deleted the thread %s" % thread.name)
+
+
+def clear(root, scope, words):
+    if len(words) > 1:
+        raise words_error("clear", "one thread at most", words)
+    thread = named(root, scope, words[0] if words else None)
+    with thread.locked():
+        thread.clear()
+    t.note("ttt chat: cleared the thread %s" % shown(thread))
+
+
+def rewind(root, scope, words):
+    if len(words) > 1:
+        raise words_error("rewind", "one number at most (-t names the thread)", words)
+    count = words[0] if words else "1"
+    if not (count.isascii() and count.isdigit() and int(count) > 0):
+        raise th.ChatError("rewind takes a whole number above 0, not '%s'" % t.printable(count), 2)
+    thread = named(root, scope, None)
+    with thread.locked():
+        removed = thread.rewind(int(count))
+    t.note("ttt chat: removed %d turn%s from the thread %s" % (removed, "" if removed == 1 else "s", shown(thread)))
+
+
+def edit(root, scope, words):
+    import shlex
+    import shutil
+    import subprocess
+    if len(words) > 1:
+        raise words_error("edit", "one thread at most", words)
+    thread = named(root, scope, words[0] if words else None)
+    editor = os.environ.get("VISUAL") or os.environ.get("EDITOR") or "vi"
+    folder = os.path.join(root, "edits")
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    copy = os.path.join(folder, "%s.%d.jsonl" % (os.path.splitext(os.path.basename(thread.path))[0], os.getpid()))
+    fd = os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f, open(thread.path, "rb") as src:
+        shutil.copyfileobj(src, f)
+    try:
+        rc = subprocess.call(shlex.split(editor) + [copy])
+    except (OSError, ValueError) as e:
+        os.unlink(copy)
+        raise th.ChatError("cannot start the editor '%s': %s" % (t.printable(editor), e)) from None
+    if rc != 0:
+        os.unlink(copy)
+        raise th.ChatError("the editor ended with exit code %d; the thread is unchanged" % rc)
+    try:
+        th.Thread(copy, is_file=True).read()
+    except th.ChatError as e:
+        raise th.ChatError("the edit is not a valid thread (%s). The thread is unchanged. Your edit is in %s"
+                           % (str(e).replace(copy + ": ", ""), copy)) from None
+    with thread.locked():
+        os.replace(copy, thread.path)
+
+
+def later(root, scope, words):
+    raise th.ChatError("background runs (fg, bg) are not in this version of ttt chat", 2)
+
+
+VERBS = {"unset": unset, "new": new, "list": listed, "save": save, "rename": rename, "delete": delete,
+         "clear": clear, "rewind": rewind, "edit": edit, "fg": later, "bg": later}
+
+
 def verb(argv):
     root = th.store()
     th.wipe(root)
     scope = th.scope_now(os.environ)
-    {"unset": unset}[argv[0]](root, scope, argv[1:])
+    VERBS[argv[0]](root, scope, argv[1:])
 
 
 def flags(settings):

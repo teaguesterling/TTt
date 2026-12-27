@@ -404,7 +404,7 @@ def select(root, scope, value, use=True, create=True):
         elif NAME.match(value):
             thread = Thread(thread_path(root, value))
             if not thread.exists():
-                raise ChatError("there is no thread %s; -t +%s makes one" % (value, value), 2)
+                raise ChatError("there is no thread %s%s" % (value, "; -t +%s makes one" % value if create else ""), 2)
         else:
             raise ChatError("-t takes a number, +, +NAME, -, a thread name or a path with a /, not '%s'"
                             % tiinylib.printable(value), 2)
@@ -445,3 +445,44 @@ def listing(root, scope, every=False):
 def current(root, scope):
     """The current thread of the scope, or None."""
     return _thread(root, _state(root, scope)["current"])
+
+
+def forget(root, scope, thread):
+    """After a delete: the scope no longer names the thread. The previous thread
+    becomes the current one."""
+    with _scopes_locked(root):
+        state = _state(root, scope)
+        ref = _ref(thread)
+        if state["current"] == ref:
+            state["current"], state["previous"] = state["previous"], None
+        elif state["previous"] == ref:
+            state["previous"] = None
+        else:
+            return
+        _save_state(root, state)
+
+
+def rename(root, scope, thread, new):
+    """Give a thread of the store a new name -> the thread under that name."""
+    if thread.is_file:
+        raise ChatError("%s is a file of yours; mv renames it" % thread.path, 2)
+    if not SCOPE.match(new or ""):
+        raise ChatError("'%s' is not a name for a thread: a name starts with a letter and has letters, "
+                        "digits and _ only" % tiinylib.printable(new or ""), 2)
+    target = Thread(thread_path(root, new))
+    with _scopes_locked(root):
+        if target.exists():
+            raise ChatError("the thread %s exists" % new, 2)
+        with thread.locked():
+            lines = thread.lines()
+            lines[0] = dict(lines[0], name=new)
+            _write(target.path, lines)
+            os.unlink(thread.path)
+        state = _state(root, scope)
+        changed = False
+        for key in ("current", "previous"):
+            if state[key] == thread.name:
+                state[key], changed = new, True
+        if changed:
+            _save_state(root, state)
+    return target
