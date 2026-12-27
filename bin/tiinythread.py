@@ -208,9 +208,10 @@ def _tmux_has(name):
         return True         # no answer is no proof that the session is gone
 
 
-def scope_now(env, tmux=_tmux_name):
+def scope_now(env, tmux=_tmux_name, started=_start_time):
     """The scope of this call: TTT_CHAT_SCOPE, else the tmux session, else the
-    session leader of the terminal."""
+    session leader of the terminal. A session can outlive its leader (a batch
+    job, setsid): then the scope is the parent process."""
     given = env.get("TTT_CHAT_SCOPE")
     if given:
         if not SCOPE.match(given):
@@ -224,8 +225,12 @@ def scope_now(env, tmux=_tmux_name):
             if not name[0].isalpha() or not name[0].isascii():
                 name = "s" + name
             return {"name": name, "kind": "tmux", "tmux": session, "pid": None, "start": None}
-    pid = os.getsid(0)
-    return {"name": "t%d" % pid, "kind": "leader", "pid": pid, "start": _start_time(pid)}
+    for letter, pid in (("t", os.getsid(0)), ("p", os.getppid())):
+        start = started(pid) if pid > 1 else None
+        if start is not None:
+            return {"name": "%s%d" % (letter, pid), "kind": "leader", "pid": pid, "start": start}
+    raise ChatError("this process has no terminal session and no parent to name its threads by; "
+                    "set TTT_CHAT_SCOPE to a name")
 
 
 def alive(record, has_session=_tmux_has):
