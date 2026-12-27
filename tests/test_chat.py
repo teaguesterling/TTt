@@ -703,7 +703,79 @@ def verbs():
           [q["path"] for q in c.dev.requests[n:]])
 
 
-GROUPS = {g.__name__: g for g in (store, scope, select, thread, settings, verbs)}
+def safety():
+    import tiinythread as th
+    c = Chat()
+    notes = os.path.join(c.cwd, "notes.json")
+    with open(notes, "w") as f:
+        json.dump({"mcpServers": {"notes": {"command": "/bin/true", "args": []}}}, f)
+    saved = os.path.join(c.cwd, "saved.jsonl")
+    with open(saved, "w") as f:
+        f.write(json.dumps({"ttt_chat": 1, "name": "saved", "scope": "test", "created": "x"}) + "\n"
+                + json.dumps({"set": {"mcp": [notes]}}) + "\n")
+    r, rq = c.ttt("chat", "-t", "./saved.jsonl", "x"), c.ttt("-q", "chat", "-t", "./saved.jsonl", "x")
+    line = "ttt chat: this transcript starts tools from: " + notes
+    check("a transcript file whose settings name MCP files: ttt says which, before it starts them, also with -q",
+          line in r[2].split("\n") and line in rq[2].split("\n"), (r, rq))
+    c.ttt("chat", "new")
+    with open(c.file(), "a") as f:
+        f.write(json.dumps({"set": {"mcp": [notes]}}) + "\n")
+    r = c.ttt("chat", "-t", "1", "x")
+    check("a thread in ttt's own store gives no such line", "this transcript starts tools" not in r[2], r)
+
+    c = Chat()
+    made = lambda: sorted(os.listdir(c.cwd)) + (sorted(os.listdir(os.path.join(c.root, "threads")))  # noqa: E731
+                                                if os.path.isdir(c.root) else [])
+    before = made()
+    r = [c.ttt("chat", "x", TTT_CHAT_SCOPE=v) for v in ("../x", "a/b", "9", "a b")]
+    check("a TTT_CHAT_SCOPE with a path part stops the call with a usage error and makes no file",
+          [x[0] for x in r] == [2] * 4 and made() == before and c.sent() == [], r)
+    r = [c.ttt("chat", "-t", v, "x") for v in ("a..b", "a b", "é", "+../x", "+a-1")]
+    check("a -t value that is no number, name or path stops the call and makes no file",
+          [x[0] for x in r] == [2] * 5 and made() == before and c.sent() == [], r)
+
+    c = Chat()
+    c.u.agent("terse", "Be terse.\n")
+    ed = os.path.join(c.u.h.root, "ed")
+    with open(ed, "w") as f:
+        f.write("#!/bin/sh\ntrue\n")
+    os.chmod(ed, 0o755)
+    for words in (("-A", "terse", "one"), ("-t", "+side", "two"), ("rename", "1", "foo"), ("rewind", "-t", "foo"),
+                  ("clear", "side"), ("edit", "side"), ("new",), ("delete",)):
+        c.ttt("chat", *words, EDITOR=ed, VISUAL="")
+    wrong = []
+    for folder, dirs, files in os.walk(os.path.join(c.run, "ttt")):
+        wrong += [(os.path.join(folder, d), oct(mode(os.path.join(folder, d)))) for d in dirs
+                  if mode(os.path.join(folder, d)) != 0o700]
+        wrong += [(os.path.join(folder, f), oct(mode(os.path.join(folder, f)))) for f in files
+                  if mode(os.path.join(folder, f)) != 0o600]
+    check("after a session, every directory of the store is 0700 and every file 0600",
+          not wrong and os.path.exists(c.file("foo")), wrong)
+
+    c = Chat()
+    c.dev.nth = {"/chat/completions": {1: 400, 3: 400}}
+    r1 = c.ttt("chat", "one")
+    r2 = c.ttt("chat", "two")
+    r3 = c.ttt("chat", "three")
+    check("when the device refuses a request of a thread with turns, ttt names rewind and clear",
+          r2[0] == 0 and r3[0] != 0 and "ttt chat rewind" in r3[2] and "ttt chat clear" in r3[2], (r2, r3))
+    check("on a thread with no turn yet, the refusal has no such line",
+          r1[0] != 0 and "rewind" not in r1[2], r1)
+
+    import tempfile
+    old, old_env = tempfile.tempdir, os.environ.pop("XDG_RUNTIME_DIR", None)
+    tempfile.tempdir = "/proc/no-such-folder"
+    try:
+        said = raises(th.store)
+    finally:
+        tempfile.tempdir = old
+        if old_env is not None:
+            os.environ["XDG_RUNTIME_DIR"] = old_env
+    check("with no directory that stays between calls, the chat store stops with one message",
+          said is not None and "XDG_RUNTIME_DIR" in said, said)
+
+
+GROUPS = {g.__name__: g for g in (store, scope, select, thread, settings, verbs, safety)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
