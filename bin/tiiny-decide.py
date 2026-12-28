@@ -7,8 +7,10 @@
 It asks the device's resident chat model. --route (or $ROUTE) names another
 model. With TTT_VIA_WOOLLAMA=1 it goes through the router, which needs a route.
 
-The reply is validated, never repaired: a script can act on the record, so a
-choice that is not one of the options, or a missing score, is an error.
+The reply is validated. One form is read as it was shown: an option that the
+model copied with its JSON quotes is that option. Nothing else is repaired: a
+script can act on the record, so a choice that is not one of the options, or a
+missing score, is an error.
 
 Exit: 0 valid record, 1 device error, 2 bad arguments or bad reply.
 
@@ -83,6 +85,16 @@ def unique_keys(pairs):
     return d
 
 
+def as_option(value, options):
+    """The options go to the model as JSON strings, and a model can copy one with
+    its quotes. A value that is the JSON form of exactly one option is that
+    option. This reads what was shown; it does not guess."""
+    if not isinstance(value, str) or value in options:
+        return value
+    hits = [o for o in options if value in (json.dumps(o, ensure_ascii=False), json.dumps(o))]
+    return hits[0] if len(hits) == 1 else value
+
+
 def parse_response(text, options, question="", criteria=(), route=""):
     check_options(options)
     body = text.strip()
@@ -100,7 +112,7 @@ def parse_response(text, options, question="", criteria=(), route=""):
     if not isinstance(d, dict):
         raise DecisionError(f"the reply is not a JSON object: {text[:200]!r}")
 
-    choice = d.get("choice")
+    choice = as_option(d.get("choice"), options)
     if choice not in options:
         # reprlib, not repr: it bounds the depth and length of whatever the model sent.
         raise DecisionError(f"choice {reprlib.repr(choice)} is not one of the options {options!r}")
@@ -108,6 +120,13 @@ def parse_response(text, options, question="", criteria=(), route=""):
     if not isinstance(scores, dict):
         raise DecisionError(
             f"scores must be an object of option -> score, got {reprlib.repr(scores)}")
+    named = {}
+    for key, score in scores.items():
+        option = as_option(key, options)
+        if option in named:
+            raise DecisionError(f"scores name the option {option!r} twice")
+        named[option] = score
+    scores = named
     missing = [o for o in options if o not in scores]
     if missing:
         raise DecisionError(f"scores are missing for {missing!r}")

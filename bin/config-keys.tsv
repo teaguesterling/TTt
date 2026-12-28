@@ -15,6 +15,8 @@ load.timeout	TTT_LOAD_TIMEOUT	any	int	Seconds to wait for a model to load.
 ocr.engine	TTT_OCR_ENGINE	any	text	tiiny (a vision model on the device) or rapidocr (this computer). Default tiiny.
 ocr.model	TTT_OCR_MODEL	any	text	The vision model for ttt ocr.
 image.model	TTT_IMAGE_MODEL	any	text	The model for ttt image.
+image.size	TTT_IMAGE_SIZE	any	text	The size of a picture of ttt image: N or WxH in pixels. Default: 512.
+image.steps	TTT_IMAGE_STEPS	any	count	The sampling steps of ttt image. Default: the vendor CLI default.
 embed.model	TTT_EMBED_MODEL	any	text	The model for ttt embed.
 tts.model	TTT_TTS_MODEL	any	text	The model for ttt say.
 asr.model	TTT_ASR_MODEL	any	text	The model for ttt asr and ttt listen.

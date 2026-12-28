@@ -340,7 +340,10 @@ def host_only(addr):
     return addr if addr.count(":") > 1 else addr.split(":")[0]
 
 
-SECRET_NAMES = ("TIINY_AUTH_KEY", "*KEY*", "*TOKEN*", "*SECRET*", "*PASSW*")
+# Matched without regard to case. A floor, not a promise: secrets.scrub adds names.
+SECRET_NAMES = ("TIINY_AUTH_KEY", "*KEY*", "*TOKEN*", "*SECRET*", "*PASSW*", "*PWD*", "*PASSPHRASE*",
+                "*CREDENTIAL*", "*COOKIE*", "*AUTHORIZATION*", "*BEARER*", "*_DSN", "*WEBHOOK*")
+URL_PASSWORD = re.compile(r"(://[^/\s:@]+:)[^/\s@]+@")     # scheme://user:PASSWORD@host
 SECRET_MIN = 8      # a shorter value is not replaced: ordinary words would go
 
 
@@ -353,7 +356,8 @@ def secret_name(name, environ=None):
     own = environ.get("TTT_SECRETS_SCRUB", "").split() + environ.get("TTT_TOOLS_DENY", "").split()
     if any(fnmatch.fnmatchcase(name, p) for p in own):
         return True
-    return not name.startswith(("TTT_", "TL_")) and any(fnmatch.fnmatchcase(name, p) for p in SECRET_NAMES)
+    return (not name.startswith(("TTT_", "TL_"))
+            and any(fnmatch.fnmatchcase(name.upper(), p) for p in SECRET_NAMES))
 
 
 def scrub(text, environ=None):
@@ -365,7 +369,8 @@ def scrub(text, environ=None):
         if len(value) >= SECRET_MIN and value in text and secret_name(name, environ):
             text = text.replace(value, "[%s]" % name)
             found.append(name)
-    return text, sorted(found)
+    text, n = URL_PASSWORD.subn(r"\1[password]@", text)
+    return text, sorted(found) + (["a-password-in-a-URL"] if n else [])
 
 
 def _env_key():
@@ -379,6 +384,11 @@ def _vendor_key(path):
     """(key, source) from the vendor CLI. Its output is never echoed: it holds the key."""
     if _env_key():
         return _env_key()
+    if os.environ.get("TTT_KEY_NO_ENV") == "1":
+        # The vendor CLI can answer with the key of your own login for any file. That is not measured, so
+        # ttt does not ask it: a key goes only to a device that you chose.
+        raise DeviceError("a transcript file picked the device of %s, so ttt gives it no key. Accept the file "
+                          "with -Y (--trusted), or give the device yourself with -C." % printable(path), "config")
     argv = ["tiiny", "--config", path, "auth", "key"]
     shown = "`%s`" % " ".join(map(shlex.quote, argv))
     try:

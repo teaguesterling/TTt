@@ -58,6 +58,13 @@ def result_text(result, limit, rewrite=None):
     return text
 
 
+def sent_result(text, environ=None):
+    """The result of a tool as the model gets it. In `ttt chat` the scrub list
+    applies to it, as to each other text that a chat sends."""
+    environ = os.environ if environ is None else environ
+    return t.scrub(text, environ)[0] if environ.get("TTT_CHAT_FILE") else text
+
+
 async def loop(session, messages, chat, functions, *, max_steps, limit, on_call=None,
                refuse=None, rewrite=None, timeout=TIMEOUT):
     """Ask the model; make each tool call it wants; ask again. -> the answer, or
@@ -95,7 +102,7 @@ async def loop(session, messages, chat, functions, *, max_steps, limit, on_call=
                 out = "tool error: %s" % e
             if on_call:
                 on_call(name, time.time() - began)
-            messages.append({"role": "tool", "tool_call_id": c["id"], "content": out})
+            messages.append({"role": "tool", "tool_call_id": c["id"], "content": sent_result(out)})
     return None
 
 
@@ -159,8 +166,11 @@ def server_env(environ, own, say=True):
     config = tool_config()
     deny = list(DENY) + config["deny"]
     exact = [p for p in config["pass"] if not any(c in p for c in "*?[")]
-    out = {n: v for n, v in environ.items()
-           if n in exact or (any(fnmatch.fnmatchcase(n, p) for p in config["pass"]) and not t.secret_name(n))}
+    wide = [n for n in environ if n not in exact and any(fnmatch.fnmatchcase(n, p) for p in config["pass"])]
+    out = {n: v for n, v in environ.items() if n in exact or (n in wide and not t.secret_name(n))}
+    for name in sorted(n for n in wide if t.secret_name(n)) if say else ():
+        t.warn("ttt: a tool server does not get %s: a pattern of tools.pass matches it, and a secret name "
+               "must be in tools.pass as the whole name" % t.printable(name))
     out.update(own)
     for name in sorted(out):
         if any(fnmatch.fnmatchcase(name, p) for p in deny):

@@ -9,11 +9,13 @@ zenity, xdg-open, chafa, jp2a, img2sixel) is a stub on PATH that records its cal
 import json
 import os
 import pty
+import re
 import select
 import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -368,6 +370,55 @@ def image():
     r = h.ttt(*art, "--open", env=env)
     check("--open, in a pipe: the opener gets the file, and no viewer runs",
           r[0] == 0 and used(True) == {"xdg-open": [[out]]}, r)
+    rc, term, piped = on_tty(h, art + ["--open"], env)
+    check("--open, on a terminal: the opener shows the picture, so chafa does not draw it too",
+          rc == 0 and "CHAFA-ART" not in term and used(True) == {"xdg-open": [[out]]}, (rc, term))
+    pics = os.path.join(h.root, "Pictures")
+    os.mkdir(pics)
+    r = h.ttt("-C", "unit-a", "image", "a red apple", "--out", pics, env=env)
+    made = r[1].strip()
+    check("--out FOLDER: the picture goes into that folder under a name that ttt gives it",
+          r[0] == 0 and os.path.dirname(made) == pics and re.fullmatch(r"ttt-image-\d{6}\.png", os.path.basename(made))
+          and os.path.isfile(made) and not [f for f in os.listdir(h.root) if f.startswith("ttt-image-")], r)
+    used()
+    r = h.ttt("-C", "unit-a", "image", "a red apple", "--tmp", "--via", "open", env=env)
+    made = r[1].strip()
+    check("--tmp: the picture is a temporary file only, its path is printed, and the folder you are in gets nothing",
+          r[0] == 0 and made.startswith(tempfile.gettempdir() + os.sep) and os.path.isfile(made)
+          and used(True) == {"xdg-open": [[made]]}
+          and not [f for f in os.listdir(h.root) if f.startswith("ttt-image-")], r)
+    n = len(dev.requests)
+    r = h.ttt("-C", "unit-a", "image", "a red apple", "--tmp", "--out", out, env=env)
+    check("--tmp with --out is refused before the device is asked",
+          r[0] == 2 and "--tmp" in r[2] and len(dev.requests) == n, r)
+    # Small faults from the review of these flags.
+    tmp = os.path.join(h.root, "tmp")
+    os.mkdir(tmp)
+    r = h.ttt("-C", "unit-a", "image", "a red apple", "--tmp", "--via", "bogus", env=dict(env, TMPDIR=tmp))
+    check("--tmp and a usage error: no empty temporary file is left", r[0] == 2 and os.listdir(tmp) == [],
+          (r, os.listdir(tmp)))
+    n = len(dev.requests)
+    for where in (os.path.join(h.root, "nodir", "x.png"), os.path.join(h.root, "nodir") + os.sep):
+        r = h.ttt("-C", "unit-a", "image", "a red apple", "--out", where, env=env)
+        check("--out in a folder that is not there (%s): refused before the device is asked, with the folder named"
+              % ("a file" if where.endswith(".png") else "a folder"),
+              r[0] == 2 and "nodir" in r[2] and "Traceback" not in r[2] and len(dev.requests) == n, r)
+    locked = os.path.join(h.root, "locked")
+    os.mkdir(locked, 0o500)
+    r = h.ttt("-C", "unit-a", "image", "a red apple", "--out", locked, env=env)
+    os.chmod(locked, 0o700)
+    check("--out to a folder that you cannot write: refused before the device is asked",
+          (r[0] == 2 and "locked" in r[2] and len(dev.requests) == n) or os.getuid() == 0, r)
+    clock = os.path.join(h.bin, "date")           # a clock that stands still
+    td.script(clock, "#!/bin/sh\necho 121212\n")
+    made = [h.ttt("-C", "unit-a", "image", "a red apple", "--out", pics, env=env)[1].strip() for _ in range(2)]
+    os.remove(clock)
+    check("two pictures in the same second get two names: the first is not overwritten",
+          len(set(made)) == 2 and all(os.path.isfile(m) for m in made), made)
+    used()
+    for flag in ("--size", "--steps", "--sprite", "--px"):
+        r = h.ttt("-C", "unit-a", "image", "a red apple", flag, env=env)
+        check("%s with no value: a usage error that names the flag" % flag, r[0] == 2 and flag in r[2], r)
     r = h.ttt(*art, "--open", "--via", "chafa", env=env)
     check("--open with --via chafa: both", r[0] == 0
           and used(True) == {"chafa": [[out]], "xdg-open": [[out]]}, r)
@@ -670,6 +721,11 @@ def minors():
     check("--out - when the device fails: no file is left behind",
           p.returncode != 0 and os.listdir(tmp) == [] and p.stdout == b""
           and b"HTTP 500" in p.stderr, (p.returncode, os.listdir(tmp), p.stderr[-200:]))
+    p = subprocess.run([td.TTT, "-C", "unit-a", "image", "a red apple", "--tmp"],
+                       env=dict(env, TMPDIR=tmp), capture_output=True)
+    check("--tmp when the device fails: no empty temporary file is left behind",
+          p.returncode != 0 and os.listdir(tmp) == [] and b"HTTP 500" in p.stderr,
+          (p.returncode, os.listdir(tmp), p.stderr[-200:]))
     dev.stop()
 
     for flags, after in (((), [CHAT, QIMG]), (("-R",), [CHAT])):
@@ -843,6 +899,18 @@ def lead2():
     p.communicate(timeout=20)
     check("image --out - stopped by SIGTERM during the render: its file is removed",
           made and ours() == [] and p.returncode != 0, (made, ours(), p.returncode))
+    for flag in ("--tmp", "--out -"):
+        os.remove(h.tiiny_log)
+        p = subprocess.Popen([td.TTT, "-C", "unit-a", "image", "x", *flag.split()], env=dict(env, TMPDIR=tmp),
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        until = time.time() + 10
+        while not os.path.exists(h.tiiny_log) and time.time() < until:
+            time.sleep(0.1)
+        made = ours()
+        os.killpg(p.pid, signal.SIGHUP)
+        p.communicate(timeout=20)
+        check("image %s stopped by SIGHUP during the render: no file is left" % flag,
+              made and ours() == [] and p.returncode != 0, (made, ours(), p.returncode))
     dev.stop()
 
     h = Home()

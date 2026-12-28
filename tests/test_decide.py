@@ -73,6 +73,25 @@ check("the record names its question, options and route",
       rec.get("question") == "Which one?" and rec.get("options") == ["A", "B"]
       and rec.get("route") == "device-fast/default", rec)
 
+print("== an option that the model copied with its quotes ==")
+# The options go to the model as JSON strings, and a small model can copy the quotes too.
+quoted = with_(choice='"A"')
+code, out, err = run(quoted, extra=("--json",))
+rec = json.loads(out) if code == 0 else {}
+check("a choice that is the JSON form of one option is that option, and the raw reply is kept",
+      code == 0 and rec.get("choice") == "A" and rec.get("model_raw") == json.dumps(quoted), (code, out, err))
+code, out, err = run(with_(choice='"A"', scores={'"A"': 8, '"B"': 3}), extra=("--json",))
+rec = json.loads(out) if code == 0 else {}
+check("score keys in that form are the options too",
+      code == 0 and rec.get("choice") == "A" and rec.get("scores") == {"A": 8, "B": 3}, (code, out, err))
+code, out, err = run(with_(choice='"A"', scores={"A": 8, '"A"': 3}), ("--option", "A", "--option", '"A"'), ("--json",))
+rec = json.loads(out) if code == 0 else {}
+check("an option that has quotes of its own wins over the JSON form of another option",
+      code == 0 and rec.get("choice") == '"A"' and rec.get("scores") == {"A": 8, '"A"': 3}, (code, out, err))
+refused("a quoted choice that is no option is still refused", with_(choice='"C"'), "is not one of the options")
+refused("a score for an option in both forms is refused, not merged",
+        with_(scores={"A": 8, '"A"': 5, "B": 3}), "scores name")
+
 code, out, err = run(GOOD)
 check("the default output is a human summary with the choice, scores and reason",
       code == 0 and "A is cheaper." in out and "8" in out and not out.lstrip().startswith("{"),
