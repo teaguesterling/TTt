@@ -1303,7 +1303,7 @@ PYEOF
     # small files, degrades on large ones. Fast is the reliable default.
     [ "$SMART" = 1 ] && { ROUTE="${TTT_WOOLLAMA_ROUTE:-tiiny-chat}/default"; MAXTOK=8192; }
     [ "${TTT_VIA_WOOLLAMA:-}" = 1 ] || ROUTE=""    # direct to the device
-    note "reviewing $(basename "$F")… (streaming live; --smart can take a few min)"
+    note "reviewing $(basename "$F")… (streaming live; --think can take a few min)"
     FILE="$F" ROUTE="$ROUTE" MAXTOK="$MAXTOK" SMART="$SMART" tlx - <<'PYEOF'
 import os, tiinylib as t
 path=os.environ["FILE"]

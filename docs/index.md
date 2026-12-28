@@ -106,12 +106,12 @@ ttt do     "<intent>" [--path DIR]      read-only file task (lackpy); see below
 details. `ttt do` will move to a plugin, so the help no longer lists it.
 
 **Flags that many commands share.** They are the same word everywhere, and
-`-m`, `-T` and `--smart` can stand before the command or behind it.
+`-m`, `-T` and `--think` can stand before the command or behind it.
 
 | Flag | What it does | Where |
 |---|---|---|
 | `-C NAME` | Use the device with this name. | every command |
-| `-m ID`, `--smart` | Use this model, by id or role (`fast`, `smart`, `coder`, …). `--model-list` prints the choices. | commands that use a model |
+| `-m ID`, `--think` | Use this model, by id or role (`fast`, `smart`, `coder`, …). `--model-list` prints the choices. | commands that use a model |
 | `-T NAME\|FILE` | Put the text in a template, at `{{input}}`. | text commands |
 | `-A NAME\|FILE` | Use an agent: a markdown file whose text is the system prompt. | the nine chat commands |
 | `-M NAME\|FILE` | Give the model tools from an MCP file. | the nine chat commands |
