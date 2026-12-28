@@ -465,6 +465,7 @@ The record has `question`, `options`, `criteria`, `choice`, `scores`, `reason`,
 `route` and `model_raw` (the reply as received, for audit).
 
 The reply is checked, never repaired. A code fence around the JSON is removed.
+An option that the model copied with its JSON quotes is read as that option.
 Anything else that is wrong is an error: text around the JSON, a choice that is
 not exactly one of the options, a missing or extra score, a score that is not an
 integer from 0 to 10, or an empty or over-long reason.

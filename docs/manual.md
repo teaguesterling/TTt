@@ -528,15 +528,7 @@ deciding on Qwen/Qwen3.6-35B-A3B-Turbo…
 
 *exit 0 · 8.1 s*
 
-`decide` checks the reply and does not repair it. With longer options, one run came back with the choice wrapped in extra quotes, so `ttt` refused it with exit 2. Run it again, or use shorter options.
-
-````text
-$ ttt -C mytiiny decide "Where should a home server keep its nightly database backup?" --option "on the same disk as the database" --option "on a second disk in the same box" --option "in an off-site bucket" --criteria "survives a house fire" --criteria "costs little"
-deciding on Qwen/Qwen3.6-35B-A3B-Turbo…
-tiiny-decide: choice '"in an off-site bucket"' is not one of the options ['on the same disk as the database', 'on a second disk in the same box', 'in an off-site bucket']
-````
-
-*exit 2 · 8.6 s*
+`decide` checks the reply and does not repair it. One form is read as it was shown: the options go to the model as JSON strings, and a model can copy an option with its quotes. `ttt` takes such a choice as that option. A choice that is no option is refused with exit 2.
 
 `rerank` orders lines by how well they answer a query. With a reranker installed it uses that model, and stderr names it. The first call also loads the model, which stays loaded.
 
