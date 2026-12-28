@@ -63,7 +63,7 @@ as_check() {   # as_check FORM: exit 2 for a form that --as does not have
 }
 # Global flags, accepted before or after the subcommand. Everything after a
 # `tiiny` subcommand belongs to the vendor CLI and is left untouched.
-_args=(); AGENT_ARG=""; AGENT_LIST=0; MCP_ARGS=(); STEPS_ARG=""; STEPS_SET=0; MAXTOK_ARG=""; MAXTOK_SET=0; CUTOFF_ARG=""; CUTOFF_SET=0; _late=(); _late_raw=()
+_args=(); ATTACH=(); AGENT_ARG=""; AGENT_LIST=0; MCP_ARGS=(); STEPS_ARG=""; STEPS_SET=0; MAXTOK_ARG=""; MAXTOK_SET=0; CUTOFF_ARG=""; CUTOFF_SET=0; _late=(); _late_raw=()
 # The TTT_ names that the environment had at the start, before a flag or the config
 # file set one. `ttt config list` tells an environment value from a file value by it.
 export TTT_ENV_AT_START="${!TTT_@}"
@@ -95,6 +95,16 @@ while [ $# -gt 0 ]; do
         *) [ -n "${2:-}" ] || { echo "ttt: $1 needs a value" >&2; exit 2; }
            if [ "$1" = --max-steps ]; then STEPS_ARG="$2"; STEPS_SET=1; else MCP_ARGS+=("$2"); fi
            shift 2;;
+      esac;;
+    # A file for the message. Read here, so each command can say that it takes none.
+    -a|--attach|--attach=*)
+      case "${_args[0]:-}" in
+        status|top|models) _args+=("$1"); shift; continue;;
+      esac
+      case "$1" in
+        --attach=*) ATTACH+=("${1#*=}"); shift;;
+        *) [ -n "${2:-}" ] || { echo "ttt: $1 needs a value" >&2; exit 2; }
+           ATTACH+=("$2"); shift 2;;
       esac;;
     # The limit of an answer. Read here, so `decide`, which has its own parser, takes it too.
     --max-tokens|--max-tokens=*)
@@ -947,6 +957,28 @@ while [ $# -gt 0 ]; do
     *) ARGS+=("$1"); shift;;
   esac
 done
+# --attach FILE and the @path words of the typed text. The files are checked
+# here, before the device is asked; each message gets them from attach_text.
+# Only ARGS is searched for @path: text from stdin, --text, --file, --batch or a
+# template never names a file to read.
+unset TTT_ATTACH
+case "$cmd" in
+  ask|prompt|dialog)
+    _a=(); for _w in ${ATTACH[@]+"${ATTACH[@]}"}; do _a+=("--attach=$_w"); done
+    TTT_ATTACH="$("$PY" "$HERE/tiiny-attach.py" files "$cmd" ${_a[@]+"${_a[@]}"} -- ${ARGS[@]+"${ARGS[@]}"})" || exit $?
+    if [ "$TTT_ATTACH" != "[]" ] && [ ${#ARGS[@]} -gt 0 ]; then
+      mapfile -d '' -t ARGS < <("$PY" "$HERE/tiiny-attach.py" words "${ARGS[@]}")
+    fi
+    export TTT_ATTACH;;
+  chat) [ ${#ATTACH[@]} -eq 0 ] || { echo "ttt chat: --attach (-a) is not built for ttt chat yet" >&2; exit 2; };;
+  status|top|models) ;;
+  *) [ ${#ATTACH[@]} -eq 0 ] || { echo "ttt $cmd: --attach (-a) is for ask, prompt, dialog and chat" >&2; exit 2; };;
+esac
+# The text of a message, with the attached files after it.
+attach_text() {
+  if [ "${TTT_ATTACH:-[]}" = "[]" ]; then printf '%s' "$1"; return 0; fi
+  printf '%s' "$1" | "$PY" "$HERE/tiiny-attach.py" blocks
+}
 # --think and --no-think belong to the commands that ask a chat model. On another
 # command the flag was once taken without a word, so say it.
 if [ -n "$THINK_FLAG" ] && [ "$CHAT_CMD" = 0 ]; then
@@ -1256,6 +1288,7 @@ case "$cmd" in
   ask)
     ASK_Q="$(payload_text 'ttt ask "<question>" | FILE | -   [--code [DIR]] [--librarian] [--smart]')"
     ASK_Q="$(fill_template "$ASK_Q")"
+    ASK_Q="$(attach_text "$ASK_Q")" || exit 2
     ARGS=("$ASK_Q")
     # --librarian answers from a tiibrarian corpus instead of from code. LOOSE:
     # the retrieval is exact (NPU embeddings, two-stage vector search) but the
@@ -2353,6 +2386,7 @@ PYEOF
     fi
     if [ -z "$QTEXT" ]; then echo "ttt prompt: nothing to ask" >&2; exit 1; fi
     FULL="$(fill_template "$QTEXT")"
+    FULL="$(attach_text "$FULL")" || exit 2
     PMODEL="$(require_model "$cmd")" || exit 1
     # Same round trip as a general `ttt ask` — see device_chat, which also
     # refuses to pass off an empty reply from a thinking model as an answer.
