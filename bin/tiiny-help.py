@@ -122,7 +122,7 @@ HELP = {
              "not given) change one; edit opens it in $VISUAL or $EDITOR; list shows the "
              "threads of this terminal. A failed call or a ctrl-c stores nothing. To send a "
              "word such as list as a message: ttt chat -- list. A value of a variable whose "
-             "name is a secret (KEY, TOKEN, SECRET, PASSW, and the secrets.scrub and tools.deny "
+             "name is a secret (KEY, TOKEN, SECRET, PASSW and more; the secrets.scrub and tools.deny "
              "settings) is replaced by [NAME] before a text is sent or stored." + FAST, [
                  ("-t, --thread THREAD",
                   "The thread: N is thread N of this terminal (made if it is not there), + a "

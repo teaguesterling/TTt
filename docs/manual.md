@@ -412,7 +412,7 @@ $ ttt chat unset agent           # agent, model, smart, mcp, max-steps, config, 
 A transcript file is data, and it can come from another place, such as a folder that you cloned. Four of its settings matter: `mcp` and `agent` can start programs, and `config` and `device` say where your text goes. ttt lets such a setting act by itself only in these cases:
 
 - It is a bare name, such as `terse` or `kitchen`. A bare name can only come from your own config.
-- ttt wrote it for you. ttt signs the settings that it writes to a transcript file, with a key that is made once in ttt's state directory (`chat-trust.key`, for the owner only). A file from another place cannot have that signature.
+- ttt wrote it for you. ttt signs the settings that it writes to a transcript file, with a key that is made once in ttt's state directory (`chat-trust.key`, for the owner only). A file from another place cannot have that signature. A key file that other people can read or write signs nothing.
 - The file is in ttt's own folder of saved chats, where `ttt chat save` puts a thread when you name no file.
 - This call gives the setting again: `ttt chat -t ./notes.jsonl -A ./helper.md "go on"`.
 
@@ -425,8 +425,12 @@ In every other case ttt stops, names the settings, and sends nothing (exit code 
 | `--trust VALUE` | `known` (the default, as above), `ask` (a question on the terminal), `warn` (one line, then ttt goes on), `all`, `none`, or a list such as `agent,config` |
 
 - `ttt config set chat.trust VALUE` gives the default policy.
-- A device that a file picked, and that acts only by `warn` or by a list, does not get `TIINY_AUTH_KEY`. The key of your environment goes only to a device that you picked or accepted.
-- The signature covers the settings, not the files that they name. It does not say that `./helper.md` is as it was.
+- A device that a file picked, and that acts only by `warn` or by a list, gets no key: not `TIINY_AUTH_KEY`, and not a key from the vendor CLI. The call stops there. A key goes only to a device that you picked (`-C`) or accepted (`-Y`).
+- With `-Y` or `-C`, your key goes to the address that the config file names. Read a config file from another place before you accept it.
+- The signature covers the settings and the place of the transcript file. A signed line that somebody copies into another file is not trusted there. After you move a file by hand, `-Y` signs it again; `ttt chat save FILE NEW` makes a signed copy.
+- The signature does not cover the turns, or the files that the settings name. It does not say that `./helper.md` is as it was. `-Y` trusts what is at those paths now and later, so do not sign a transcript in a folder that other people can write.
+- `ttt chat clear` keeps the signature.
+- When ttt cannot sign (its state directory is open to other people, or the key file is), it says so, and the next call stops again.
 
 **Secret values stay out**
 
@@ -437,12 +441,14 @@ $ ttt chat "why does this fail? $(env | grep API)"
 ttt chat: secret values removed from the text: OPENAI_API_KEY
 ```
 
-- A variable is secret when its name has `KEY`, `TOKEN`, `SECRET` or `PASSW` in it, or is `TIINY_AUTH_KEY`. ttt's own `TTT_` and `TL_` names are not on that list.
+- A variable is secret when its name has one of these in it, in capital or small letters: `KEY`, `TOKEN`, `SECRET`, `PASSW`, `PWD`, `PASSPHRASE`, `CREDENTIAL`, `COOKIE`, `AUTHORIZATION`, `BEARER`, `WEBHOOK`, or `_DSN` at its end. ttt's own `TTT_` and `TL_` names are not on that list.
+- A password inside a URL (`scheme://user:password@host`) is replaced too, also when no variable holds it.
+- This list is a floor. ttt cannot know a secret that is in no variable, a secret in a variable with another name (such as `DATABASE_URL` or `SESSION_ID`), or a changed copy of a value (such as base64). An agent file is sent as it is written.
 - `ttt config set secrets.scrub "NOTES_* MY_ID"` adds names or globs. The names of `tools.deny` count too.
 - A value of less than 8 characters stays, because it could be an ordinary word.
 - The answer is cleaned in the same way before ttt stores it. The terminal shows the answer as the device gave it.
-- A tool server gets a secret variable only when you pass it by its whole name, in `tools.pass` or in the `env` map of the server. A glob such as `MY_*` in `tools.pass` does not pass `MY_API_KEY`.
-- ttt does not clean the results of tools.
+- A tool server gets a secret variable only when you pass it by its whole name, in `tools.pass` or in the `env` map of the server. A glob such as `MY_*` in `tools.pass` does not pass `MY_API_KEY`, and ttt prints one line that names the variable it kept back.
+- In a chat, the result of a tool is cleaned in the same way before the model gets it. In the other commands a tool result is not cleaned.
 
 **Limits of this version**
 
