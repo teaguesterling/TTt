@@ -956,6 +956,9 @@ def complete():
     check("the one-screen index lists chat, in 40 columns", len(lines) == 1 and len(lines[0]) <= 40, lines)
     r = offered("")
     check("chat is offered as a command", "chat" in r[1], r)
+    r = Chat().ttt("chat", "--help")
+    check("the help of chat has the trust flags",
+          r[0] == 0 and all(w in r[1] for w in ("-Y, --trusted", "-U, --untrusted", "--trust VALUE")), r[1][-600:])
     c = Chat()
     from fakedevice import CHAT
     r, r2 = c.ttt("chat", "--model-list"), c.ttt("chat", "--agent-list")
