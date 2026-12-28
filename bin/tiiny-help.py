@@ -222,7 +222,12 @@ HELP = {
               "config file: TIINY_AUTH_KEY does not reach it.", [
         RESTORE,
         ("--transparent", "Transparent background. Needs Pillow."),
-        ("--px N", "An N by N pixel sprite. Needs Pillow."),
+        ("--size N|WxH", "The size of the picture that the device renders, in pixels: 1024, or 768x512. "
+                         "With none: 512 by 512. The image.size setting gives a default."),
+        ("--steps N", "How many sampling steps the device takes. More steps take longer. "
+                      "The image.steps setting gives a default."),
+        ("--sprite N", "After the render, make a sprite on this computer: the longest side "
+                       "becomes N pixels, with 16 colours. Needs Pillow. The older name is --px."),
         MODEL,
         ("--out FILE", "Where to write the picture. - writes it to stdout, and then nothing "
          "is shown and no path is printed."),

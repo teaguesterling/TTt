@@ -707,7 +707,7 @@ if [ "$cmd" = classify ]; then
 fi
 
 # collect optional flags
-PATH_ARG="$PWD"; SMART=0; TRANSPARENT=0; OUT_ARG=""; PX_ARG=""; FILE_ARG=""; ALL=0; ENGINE_ARG=""; MODEL_ARG=""; STAMPS=0; ARGS=(); LIST_ARG=""
+PATH_ARG="$PWD"; SMART=0; TRANSPARENT=0; OUT_ARG=""; PX_ARG=""; PX_OLD=0; SIZE_ARG=""; SIZE_SET=0; IMG_STEPS_ARG=""; IMG_STEPS_SET=0; FILE_ARG=""; ALL=0; ENGINE_ARG=""; MODEL_ARG=""; STAMPS=0; ARGS=(); LIST_ARG=""
 ERRORS=0; N_ARG=""; POST_ARG=""; SESSION_ARG=""; VOICE_ARG=""; LANG_ARG=""; PLAY=0; VOLUME_ARG=""; SECS_ARG=""; DIALOG=0; TEXT_ARG=""; TEMPLATE_ARG=""; FULL=0; DRYRUN=0; ANSWER=0; ALLOWWHERE=0
 CHOICES=(); PICK_OTHER=0; PICK=0
 TEXT_ARGS=(); FILE_ARGS=(); BATCH_ARG=""; BATCH_FORMAT=""; YAML=0
@@ -770,7 +770,10 @@ while [ $# -gt 0 ]; do
     --smart) SMART=1; shift;;
     --transparent) TRANSPARENT=1; shift;;
     --out) OUT_ARG="$2"; shift 2;;
-    --px) PX_ARG="$2"; shift 2;;
+    --sprite) PX_ARG="${2:-}"; shift 2;;
+    --px) PX_ARG="${2:-}"; PX_OLD=1; shift 2;;
+    --size) SIZE_ARG="${2:-}"; SIZE_SET=1; shift 2;;
+    --steps) IMG_STEPS_ARG="${2:-}"; IMG_STEPS_SET=1; shift 2;;
     --file) FILE_ARG="$2"; FILE_ARGS+=("$2"); shift 2;;
     --all|--available) ALL=1; shift;;
     --timestamps) STAMPS=1; shift;;
@@ -1195,10 +1198,30 @@ PYEOF
     ;;
 
   image)
-    IMG_PROMPT="$(payload_text 'ttt image "<prompt>" | FILE | -   [--transparent] [--px N] [--model ID] [--out FILE] [-R]')"
+    IMG_PROMPT="$(payload_text 'ttt image "<prompt>" | FILE | -   [--size N|WxH] [--steps N] [--transparent] [--sprite N] [--model ID] [--out FILE] [-R]')"
     IMG_PROMPT="$(fill_template "$IMG_PROMPT")"
     ARGS=("$IMG_PROMPT")
     OUT="${OUT_ARG:-./ttt-image-$(date +%H%M%S).png}"
+    # The size and the steps of the render go to the vendor CLI. With none, it uses its
+    # own defaults (512 by 512). A flag wins over the image.size and image.steps settings.
+    [ "$SIZE_SET" = 1 ] || SIZE_ARG="${TTT_IMAGE_SIZE:-}"
+    [ "$IMG_STEPS_SET" = 1 ] || IMG_STEPS_ARG="${TTT_IMAGE_STEPS:-}"
+    IMG_SIZE=""
+    if [ "$SIZE_SET" = 1 ] || [ -n "$SIZE_ARG" ]; then
+      case "$SIZE_ARG" in
+        *[!0-9x]*|""|x*|*x|*x*x*) IMG_SIZE=bad;;
+        *x*) IMG_SIZE="${SIZE_ARG%x*}:${SIZE_ARG#*x}";;
+        *) IMG_SIZE="$SIZE_ARG:$SIZE_ARG";;
+      esac
+      case ":$IMG_SIZE:" in *:0*:*|*bad*) echo "ttt image: --size takes N or WxH in pixels, such as 1024 or 768x512, not '$SIZE_ARG'" >&2; exit 2;; esac
+    fi
+    if [ "$IMG_STEPS_SET" = 1 ] || [ -n "$IMG_STEPS_ARG" ]; then
+      case "$IMG_STEPS_ARG" in ""|*[!0-9]*|0*) echo "ttt image: --steps takes a whole number above 0, not '$IMG_STEPS_ARG'" >&2; exit 2;; esac
+    fi
+    if [ -n "$PX_ARG" ] || [ "$PX_OLD" = 1 ]; then
+      case "$PX_ARG" in ""|*[!0-9]*|0*) echo "ttt image: --sprite takes a whole number of pixels above 0, not '$PX_ARG'" >&2; exit 2;; esac
+    fi
+    [ "$PX_OLD" = 0 ] || echo "ttt image: --px is now --sprite; --px still works" >&2
     # How the picture is shown. All of this is checked before the device is asked:
     # a load can unload your chat model, and a picture takes about 30 s.
     [ -z "$AS_ARG" ] || { echo "ttt image: --as is for ttt dialog; a picture takes --via" >&2; exit 2; }
@@ -1226,12 +1249,13 @@ PYEOF
     fi
     if [ "$TRANSPARENT" = 1 ] || [ -n "$PX_ARG" ]; then
       "$PY" -c 'import PIL' 2>/dev/null \
-        || missing "Pillow for --transparent/--px" "install it: $PY -m pip install pillow"
+        || missing "Pillow for --transparent/--sprite" "install it: $PY -m pip install pillow"
     fi
     IMG_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_IMAGE_MODEL:-image}}")" || exit 1
     # Checked before loading: the load may unload your chat model.
     command -v tiiny >/dev/null || missing "the vendor tiiny CLI" "it renders the picture; put it on PATH"
     PROMPT="${ARGS[0]}" TRANSPARENT="$TRANSPARENT" PX="$PX_ARG" OUT="$OUT" MODEL="$IMG_MODEL" \
+      IMG_SIZE="$IMG_SIZE" IMG_STEPS="$IMG_STEPS_ARG" \
       IMG_VIA="$IMG_VIA" IMG_OPEN="$OPEN" IMG_STDOUT="$IMG_STDOUT" OPENER="$OPENER" SHOW="$HERE/tiiny-show.py" \
       tlx - <<'PYEOF'
 import os,shutil,subprocess,sys,tempfile, tiinylib as t
@@ -1287,7 +1311,7 @@ def finish():
         o.putalpha(o.getchannel("A").filter(ImageFilter.GaussianBlur(0.6)))  # soften the edge
         o.save(out)
     px=os.environ.get("PX")
-    if px:                                    # --px N: downscale to an NxN pixel-art sprite
+    if px:                                    # --sprite N: downscale to an N pixel sprite
         from PIL import Image
         n=int(px); im2=Image.open(out)
         if im2.mode=="RGBA":
@@ -1309,13 +1333,18 @@ def go():
     with tempfile.TemporaryDirectory() as tmp:
         shot=os.path.join(tmp,"image.png")
         argv=["tiiny",*t.vendor_flags(),"run","image","-m",model,"-p",prompt,"-o",shot]
+        size,steps=os.environ.get("IMG_SIZE",""),os.environ.get("IMG_STEPS","")
+        if size: argv+=["--size",size]
+        if steps: argv+=["--steps",steps]
         written=False
         try:
             d=t.resolve()
             # One lock over load, render and restore: no request of ours lands
             # while the chat model is out.
             with d.lock(), d.borrowed(model):
-                t.note("generating 512x512 with %s (about 30s)…" % model)
+                # About 30 s is what 512 by 512 with the default steps takes; another size is not timed.
+                t.note("generating %s with %s%s…" % (size.replace(":","x") or "512x512", model,
+                                                     "" if size or steps else " (about 30s)"))
                 code=subprocess.run(argv, stdout=sys.stderr, stdin=subprocess.DEVNULL,
                                     timeout=300).returncode
                 if not code and os.path.isfile(shot) and os.path.getsize(shot):
