@@ -74,7 +74,7 @@ def cut():
     for cmd in ("ask", "prompt"):
         r = h.ttt(cmd, "hi", env=h.legacy(dev))
         check("%s: the text on stdout, the notice on stderr" % cmd,
-              r[0] == 0 and r[1].strip() == dev.reply and "cut off at 1200 tokens" in r[2], r)
+              r[0] == 0 and r[1].strip() == dev.reply and "stops at the limit of 1200 tokens" in r[2], r)
     dev.stop()
 
 
