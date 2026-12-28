@@ -391,6 +391,34 @@ def image():
     r = h.ttt("-C", "unit-a", "image", "a red apple", "--tmp", "--out", out, env=env)
     check("--tmp with --out is refused before the device is asked",
           r[0] == 2 and "--tmp" in r[2] and len(dev.requests) == n, r)
+    # Small faults from the review of these flags.
+    tmp = os.path.join(h.root, "tmp")
+    os.mkdir(tmp)
+    r = h.ttt("-C", "unit-a", "image", "a red apple", "--tmp", "--via", "bogus", env=dict(env, TMPDIR=tmp))
+    check("--tmp and a usage error: no empty temporary file is left", r[0] == 2 and os.listdir(tmp) == [],
+          (r, os.listdir(tmp)))
+    n = len(dev.requests)
+    for where in (os.path.join(h.root, "nodir", "x.png"), os.path.join(h.root, "nodir") + os.sep):
+        r = h.ttt("-C", "unit-a", "image", "a red apple", "--out", where, env=env)
+        check("--out in a folder that is not there (%s): refused before the device is asked, with the folder named"
+              % ("a file" if where.endswith(".png") else "a folder"),
+              r[0] == 2 and "nodir" in r[2] and "Traceback" not in r[2] and len(dev.requests) == n, r)
+    locked = os.path.join(h.root, "locked")
+    os.mkdir(locked, 0o500)
+    r = h.ttt("-C", "unit-a", "image", "a red apple", "--out", locked, env=env)
+    os.chmod(locked, 0o700)
+    check("--out to a folder that you cannot write: refused before the device is asked",
+          (r[0] == 2 and "locked" in r[2] and len(dev.requests) == n) or os.getuid() == 0, r)
+    clock = os.path.join(h.bin, "date")           # a clock that stands still
+    td.script(clock, "#!/bin/sh\necho 121212\n")
+    made = [h.ttt("-C", "unit-a", "image", "a red apple", "--out", pics, env=env)[1].strip() for _ in range(2)]
+    os.remove(clock)
+    check("two pictures in the same second get two names: the first is not overwritten",
+          len(set(made)) == 2 and all(os.path.isfile(m) for m in made), made)
+    used()
+    for flag in ("--size", "--steps", "--sprite", "--px"):
+        r = h.ttt("-C", "unit-a", "image", "a red apple", flag, env=env)
+        check("%s with no value: a usage error that names the flag" % flag, r[0] == 2 and flag in r[2], r)
     r = h.ttt(*art, "--open", "--via", "chafa", env=env)
     check("--open with --via chafa: both", r[0] == 0
           and used(True) == {"chafa": [[out]], "xdg-open": [[out]]}, r)
@@ -693,6 +721,11 @@ def minors():
     check("--out - when the device fails: no file is left behind",
           p.returncode != 0 and os.listdir(tmp) == [] and p.stdout == b""
           and b"HTTP 500" in p.stderr, (p.returncode, os.listdir(tmp), p.stderr[-200:]))
+    p = subprocess.run([td.TTT, "-C", "unit-a", "image", "a red apple", "--tmp"],
+                       env=dict(env, TMPDIR=tmp), capture_output=True)
+    check("--tmp when the device fails: no empty temporary file is left behind",
+          p.returncode != 0 and os.listdir(tmp) == [] and b"HTTP 500" in p.stderr,
+          (p.returncode, os.listdir(tmp), p.stderr[-200:]))
     dev.stop()
 
     for flags, after in (((), [CHAT, QIMG]), (("-R",), [CHAT])):
