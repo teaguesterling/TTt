@@ -123,11 +123,21 @@ def main(argv):
     for name in ("TTT_LOAD_POLL", "TTT_LOAD_TIMEOUT"):  # settings of the tests, not of a reader
         env.pop(name, None)
 
+    # While the command starts, a signal waits: the script must have the command
+    # before it can stop it.
+    early, starting = [], [True]
+
     def ended(signum, _):
-        sys.exit(128 + signum)
+        if starting[0]:
+            early.append(signum)
+        elif signum == signal.SIGINT:
+            raise KeyboardInterrupt
+        else:
+            sys.exit(128 + signum)
 
     signal.signal(signal.SIGTERM, ended)
     signal.signal(signal.SIGHUP, ended)
+    signal.signal(signal.SIGINT, ended)
     say("this is a mock, not a real unit. It listens on %s, and its answers are canned." % c.dev.addr)
     say("the home, the config and the threads are in %s. That folder goes when the mock ends." % h.root)
     child = None
@@ -137,6 +147,9 @@ def main(argv):
             if sys.stdin.isatty():
                 signal.signal(signal.SIGINT, lambda *_: None)  # ctrl-c is for the shell
         child = subprocess.Popen(argv or ["bash"], env=env, cwd=c.cwd)
+        starting[0] = False
+        if early:
+            ended(early[0], None)
         while True:  # in short waits: a signal that another thread took is seen between two of them
             try:
                 return child.wait(timeout=1)
