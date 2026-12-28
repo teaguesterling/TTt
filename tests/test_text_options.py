@@ -100,7 +100,96 @@ def think():
     dev.stop()
 
 
-GROUPS = {f.__name__: f for f in (think,)}
+def nine(h):
+    """One call of each of the nine chat commands -> {name: (argv, reply)}; `%s` takes the flags."""
+    h.write("rubric.md", "- is short\n")
+    h.write("cand.md", "A short text.\n")
+    h.write("code.py", "print(1)\n")
+    plain = "hello from the fake device"
+    return {
+        "ask": (["ask", "why?"], plain),
+        "prompt": (["prompt", "why?"], plain),
+        "dialog": (["dialog", "--via", "terminal", "why?"], plain),
+        "options": (["options", "dinner?"], OPTIONS),
+        "judge": (["judge", "rubric.md", "cand.md"], plain),
+        "decide": (["decide", "which?", "--option", "a", "--option", "b"], PICK),
+        "code": (["code", "write hello"], plain),
+        "review": (["review", "code.py"], plain),
+        "chat": (["chat", "why?"], plain),
+    }
+
+
+def limit(bodies):
+    return bodies[-1].get("max_tokens") if bodies else None
+
+
+def tokens():
+    print("== --max-tokens sets the limit of the answer ==")
+    h = Home()
+    dev = FakeDevice(running=[CHAT]).start()
+    env = h.legacy(dev, TTT_CHAT_SCOPE="t")
+    calls = nine(h)
+
+    for name, (argv, reply) in calls.items():
+        dev.reply = reply
+        r, b = sent(h, dev, env, argv[0], "--max-tokens", "321", *argv[1:])
+        check("%s --max-tokens 321 asks for 321 tokens" % name, r[0] == 0 and limit(b) == 321, (r, limit(b)))
+    dev.reply = "hello from the fake device"
+    r, b = sent(h, dev, env, "--max-tokens", "321", "ask", "why?")
+    check("--max-tokens before the command is --max-tokens behind it", r[0] == 0 and limit(b) == 321, (r, limit(b)))
+    r, b = sent(h, dev, env, "ask", "--max-tokens=321", "why?")
+    check("--max-tokens=N is the same flag", r[0] == 0 and limit(b) == 321, (r, limit(b)))
+
+    r, b = sent(h, dev, env, "ask", "why?")
+    check("ask with no limit given asks for 1200 tokens, as before", r[0] == 0 and limit(b) == 1200, (r, limit(b)))
+    r, b = sent(h, dev, env, "ask", "--think", "why?")
+    check("ask --think with no limit given asks for 16384 tokens", r[0] == 0 and limit(b) == 16384, (r, limit(b)))
+
+    h.ttt("config", "set", "chat.max_tokens", "222", env=env)
+    r, b = sent(h, dev, env, "ask", "why?")
+    check("the setting chat.max_tokens is the limit when no flag gives one", r[0] == 0 and limit(b) == 222, (r, limit(b)))
+    r, b = sent(h, dev, env, "ask", "--max-tokens", "321", "why?")
+    check("--max-tokens wins over the setting", r[0] == 0 and limit(b) == 321, (r, limit(b)))
+    dev.reply = PICK
+    r, b = sent(h, dev, env, "decide", "which?", "--option", "a", "--option", "b")
+    check("decide reads the setting chat.max_tokens too", r[0] == 0 and limit(b) == 222, (r, limit(b)))
+    dev.reply = "hello from the fake device"
+    h.ttt("config", "unset", "chat.max_tokens", env=env)
+    r = h.ttt("config", "keys", env=env)
+    check("config keys lists chat.max_tokens", "chat.max_tokens" in r[1], r)
+
+    for bad in (["--max-tokens"], ["--max-tokens", "0"], ["--max-tokens", "-5"], ["--max-tokens", "many"],
+                ["--max-tokens=1.5"]):
+        n = len(dev.requests)
+        r = h.ttt("ask", "why?", *bad, env=env)
+        posts = [q for q in dev.requests[n:] if q["method"] == "POST"]
+        check("`ttt ask why? %s`: exit 2, the flag is named, the device is not asked" % " ".join(bad),
+              r[0] == 2 and "--max-tokens" in r[2] and not posts, (r, posts))
+    n = len(dev.requests)
+    r = h.ttt("say", "--max-tokens", "9", "x", env=env)
+    check("say --max-tokens: exit 2, for a command that asks a chat model",
+          r[0] == 2 and "--max-tokens is for a command that asks a chat model" in r[2]
+          and not [q for q in dev.requests[n:] if q["method"] == "POST"], r)
+    r = h.ttt("ask", "--help", env=env)
+    check("the help of ask names --max-tokens", "--max-tokens" in r[1], r)
+    dev.stop()
+
+    print("== an answer that the limit cut gives one warning ==")
+    h = Home()
+    dev = FakeDevice(running=[CHAT], finish="length", reply="a cut answer").start()
+    env = h.legacy(dev, TTT_CHAT_SCOPE="t")
+    calls = nine(h)
+    for name in ("ask", "prompt", "judge", "review", "code", "chat"):
+        argv = calls[name][0]
+        r = h.ttt(argv[0], "--max-tokens", "321", *argv[1:], env=env)
+        line = "ttt %s: the answer stops at the limit of 321 tokens. Give more with --max-tokens." % name
+        check("%s: a cut answer gives the one warning line on stderr, and stdout has the answer and no mark" % name,
+              r[2].count(line) == 1 and r[2].count("--max-tokens") == 1
+              and r[1].startswith("a cut answer") and "[ttt" not in r[1], r)
+    dev.stop()
+
+
+GROUPS = {f.__name__: f for f in (think, tokens)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
