@@ -189,7 +189,137 @@ def tokens():
     dev.stop()
 
 
-GROUPS = {f.__name__: f for f in (think, tokens)}
+def lays_out():
+    """True when this computer has an engine for --as rich (duckeye, or the rich module)."""
+    import shutil
+    if shutil.which("duckeye"):
+        return True
+    try:
+        import rich  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def as_():
+    print("== --as FORM lays out the text of any text command ==")
+    import json
+    from test_output_modes import on_tty
+    h = Home()
+    dev = FakeDevice(running=[CHAT], reply="# Title\n\nSome *text*.").start()
+    env = h.legacy(dev, TTT_CHAT_SCOPE="t")
+    plain = h.ttt("ask", "why?", env=env)
+
+    r = h.ttt("ask", "--as", "plain", "why?", env=env)
+    check("--as plain is the output with no flag", r == plain and r[0] == 0, (r, plain))
+    r = h.ttt("ask", "--as", "json", "why?", env=env)
+    check("ask --as json is ask --json: one record on a line, with the answer in result",
+          r[0] == 0 and r[1] == h.ttt("ask", "--json", "why?", env=env)[1]
+          and json.loads(r[1])["result"] == plain[1].rstrip("\n"), r)
+    r = h.ttt("ask", "--as=json", "--text", "a", "--text", "b", env=env)
+    check("ask --as json with two inputs is ask --json with two inputs",
+          r[0] == 0 and r[1] == h.ttt("ask", "--json", "--text", "a", "--text", "b", env=env)[1]
+          and r[1].count("\n") == 2, r)
+    for argv in (["chat", "why?"], ["judge", "r.md", "c.md"]):
+        h.write("r.md", "- short\n")
+        h.write("c.md", "A text.\n")
+        r = h.ttt(argv[0], "--as", "json", *argv[1:], env=env)
+        try:
+            got = json.loads(r[1])
+        except ValueError:
+            got = None
+        check("%s --as json: one JSON object on a line, with the answer in result" % argv[0],
+              r[0] == 0 and r[1].count("\n") == 1 and isinstance(got, dict)
+              and got.get("result", "").startswith("# Title"), r)
+
+    r = h.ttt("ask", "--as", "html", "why?", env=env)
+    check("ask --as html prints a whole page with the answer",
+          r[0] == 0 and r[1].lstrip().lower().startswith("<!doctype html") and "Title" in r[1]
+          and "</html>" in r[1], r)
+    r = h.ttt("--as", "html", "ask", "why?", env=env)
+    check("--as before the command is not taken: it belongs behind the command", r[0] == 2, r)
+    r = h.ttt("-q", "ask", "--as", "html", "why?", env=env)
+    check("a flag before the command stays with the run that --as lays out",
+          r[0] == 0 and "</html>" in r[1], r)
+    r = h.ttt("ask", "--as", "rich", "why?", env=env)
+    check("--as rich into a pipe is the plain answer: no escape character", r == plain, (r, plain))
+    rc, seen, _ = on_tty(h, ["ask", "--as", "rich", "why?"], env)
+    check("--as rich on a terminal lays the answer out (or shows it as written with no engine)",
+          rc == 0 and "Title" in seen and (("\x1b[" in seen) == lays_out()), (rc, seen))
+    rc, seen, _ = on_tty(h, ["ask", "why?"], env)
+    check("with no --as, a terminal gets no escape character", rc == 0 and "\x1b[" not in seen, (rc, seen))
+
+    dev.reply = "before <script>alert(1)</script> after"
+    r = h.ttt("ask", "--as", "html", "why?", env=env)
+    check("a script in the answer is not a script in the page",
+          r[0] == 0 and "<script" not in r[1].lower() and "before" in r[1] and "after" in r[1], r)
+    dev.reply = "# Title\n\nSome *text*."
+
+    for argv in (["ask", "--as", "pdf", "why?"], ["chat", "--as=", "why?"], ["ask", "why?", "--as"]):
+        n = len(dev.requests)
+        r = h.ttt(*argv, env=env)
+        check("`ttt %s`: exit 2, the forms are named, the device is not asked" % " ".join(argv),
+              r[0] == 2 and "--as" in r[2] and ("plain, rich, html or json" in r[2] or "needs a value" in r[2])
+              and not chats(dev, n), r)
+    r = h.ttt("ask", "--as", "html", "--text", "a", "--text", "b", env=env)
+    check("--as html with two inputs: exit 2, one page is one input",
+          r[0] == 2 and "--as html" in r[2] and r[1] == "", r)
+    r = h.ttt("ask", "--text", "--as", "--", "--as", "html", env=env)
+    check("behind --, the word --as is text", r[0] == 0 and "</html>" not in r[1], r)
+
+    dev.reply = OPTIONS
+    r = h.ttt("options", "--as", "json", "dinner?", env=env)
+    check("options --as json is options --json",
+          r[0] == 0 and r[1] == h.ttt("options", "--json", "dinner?", env=env)[1], r)
+    r = h.ttt("options", "--as", "html", "dinner?", env=env)
+    check("options --as html prints a page", r[0] == 0 and "</html>" in r[1], r)
+    n = len(dev.requests)
+    r = h.ttt("options", "--pick", "--as", "html", "dinner?", env=env)
+    check("options --pick --as html: exit 2, a pick is for a person", r[0] == 2 and "--pick" in r[2] and not chats(dev, n), r)
+    dev.reply = PICK
+    r = h.ttt("decide", "which?", "--option", "a", "--option", "b", "--as", "json", env=env)
+    check("decide --as json is decide --json",
+          r[0] == 0 and r[1] == h.ttt("decide", "which?", "--option", "a", "--option", "b", "--json", env=env)[1], r)
+    r = h.ttt("decide", "which?", "--option", "a", "--option", "b", "--as", "html", env=env)
+    check("decide --as html prints a page", r[0] == 0 and "</html>" in r[1], r)
+    dev.reply = "# Title\n\nSome *text*."
+
+    h.write("talk.wav", "RIFF")
+    for name in ("asr", "ocr"):
+        base = h.ttt(name, "talk.wav", env=env)
+        r = h.ttt(name, "talk.wav", "--as", "json", env=env)
+        try:
+            got = json.loads(r[1])
+        except ValueError:
+            got = None
+        check("%s --as json: one JSON object with the text in result" % name,
+              base[0] == 0 and r[0] == 0 and isinstance(got, dict)
+              and got.get("result") == base[1].rstrip("\n"), (base, r))
+        r = h.ttt(name, "talk.wav", "--as", "html", env=env)
+        check("%s --as html prints a page" % name, r[0] == 0 and "</html>" in r[1], r)
+
+    r = h.ttt("dialog", "--as", "html", "--via", "terminal", "why?", env=env)
+    check("dialog --as html: exit 2, and the message names ttt prompt --as",
+          r[0] == 2 and "ttt prompt --as" in r[2], r)
+    r = h.ttt("image", "--as", "html", "x", env=env)
+    check("image --as: exit 2, a picture takes --via", r[0] == 2 and "a picture takes --via" in r[2], r)
+    r = h.ttt("say", "--as", "html", "x", env=env)
+    check("say --as: exit 2", r[0] == 2 and "--as" in r[2], r)
+    r = h.ttt("ask", "--help", env=env)
+    check("the help of ask names --as and its four forms",
+          "--as" in r[1] and all(w in r[1] for w in ("plain", "rich", "html", "json")), r)
+    dev.stop()
+
+    bad = FakeDevice(running=[CHAT], errors={"/chat/completions": ""}).start()
+    env = h.legacy(bad)
+    base = h.ttt("ask", "why?", env=env)
+    r = h.ttt("ask", "--as", "html", "why?", env=env)
+    check("a command that fails with --as html: the same exit code, and no half page",
+          base[0] != 0 and r[0] == base[0] and r[1] == "", (base, r))
+    bad.stop()
+
+
+GROUPS = {f.__name__: f for f in (think, tokens, as_)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
