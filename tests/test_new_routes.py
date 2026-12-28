@@ -178,8 +178,10 @@ def classify():
     dev.stop()
 
     # N2: the `ttt load` hint for a model that vanished prints its name without control characters.
+    td_types = __import__("fakedevice").TYPES
+    td_types[EVIL] = "Text Generation"
     dev = FakeDevice(running=[EVIL], installed=[EVIL], gone=True).start()
-    r = h.ttt("ask", "hi", "--model", EVIL, env=h.legacy(dev))
+    r = h.ttt("ask", "hi", env=h.legacy(dev))
     check("the `run ttt load` hint prints the model's name without control characters",
           "ttt load" in r[2] and not raw(r[2]), r)
     dev.stop()
