@@ -26,6 +26,8 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "tests"))
 from test_chat import Chat  # noqa: E402  (the test device, the home and the folders of `ttt chat`)
 
+BODY_LIMIT = 8 * 1024 * 1024  # bytes: a larger request gets 413 and is not read
+READ_TIMEOUT = 20             # seconds: a connection that sends nothing for this long is closed
 DEFAULT = "This is a canned answer of the mock device."
 DINNER = [{"label": "Sheet-pan chicken", "detail": "40 min, uses the chicken"},
           {"label": "Lentil soup", "detail": "30 min, nothing to buy"},
@@ -107,6 +109,7 @@ def main(argv):
     os.environ.setdefault("PATH", "/usr/bin:/bin")
     c = Chat(reply=canned, scope="mock")
     canned.dev = c.dev
+    c.dev.max_body, c.dev.read_timeout = BODY_LIMIT, READ_TIMEOUT
     h, env = c.u.h, c.u.env
     shutil.rmtree(os.path.join(h.root, ".config/ttt/templates"))  # the template of the tests
     h.vendor(".local/tiiny/config.json", c.dev.addr, c.dev.key)  # as after `tiiny login`

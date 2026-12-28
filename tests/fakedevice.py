@@ -69,6 +69,9 @@ class FakeDevice:
         self.gone = gone  # the model is listed, then unloaded before the chat call
         self.locked, self.cut, self.delay = locked, cut, delay
         self.requests, self.chat_spans = [], []
+        # For a device that a person starts (examples/mock-device.py). None: no limit, as in the tests.
+        self.max_body = None      # bytes: a request that says it has more gets 413, unread
+        self.read_timeout = None  # seconds: a connection that sends nothing for this long is closed
         self.installed = list(INSTALLED) if installed is None else list(installed)
         self.pending, self.starting = pending, {}  # model -> polls left
         self._srv = None
@@ -115,6 +118,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def setup(self):
+        self.timeout = self.device.read_timeout  # the socket's timeout, set by the base class
+        super().setup()
+
     def send(self, status, body, ctype="application/json"):
         if not isinstance(body, bytes):
             body = json.dumps(body).encode()
@@ -132,7 +139,19 @@ class _Handler(http.server.BaseHTTPRequestHandler):
 
     def handle_any(self, method):
         d = self.device
-        raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        try:
+            size = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            size = -1
+        if size < 0 or (d.max_body is not None and size > d.max_body):
+            self.close_connection = True
+            return self.send(413 if size > 0 else 400, {"error": "the request body is too large for the mock"
+                                                       if size > 0 else "bad Content-Length"})
+        try:
+            raw = self.rfile.read(size)
+        except OSError:  # the body did not come in time
+            self.close_connection = True
+            return None
         try:
             body = json.loads(raw)
         except ValueError:
