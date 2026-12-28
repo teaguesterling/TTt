@@ -295,6 +295,8 @@ def check_value(key, kind, value):
     if kind == "list" and "," in value:
         raise Usage("%s takes names or patterns with a blank between them, not a comma; "
                     "you can also give one on each line of the file" % key)
+    if kind == "cutoff" and value not in ("ok", "warn", "error", "fail"):
+        raise Usage("%s takes ok, warn, error or fail, not '%s'" % (key, t.printable(value)))
     if kind == "bool" and value.lower() not in BOOL:
         raise Usage("%s takes 1 or 0, not '%s'" % (key, t.printable(value)))
     if value != value.strip(WS) or value[:1] == '"' or value[-1:] == '"':

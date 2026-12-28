@@ -23,6 +23,10 @@ AS = ("--as plain|rich|html|json", "How the text looks. plain (the default): as 
                                   "html: one whole page on stdout. json: the command's --json, "
                                   "else one object with the text in result. rich and html take "
                                   "one input.")
+CUTOFF = ("-x, --cutoff ok|warn|error|fail", "What an answer that the limit cut does. ok: nothing. "
+          "warn: a warning. error (the default): the warning and exit code 4; the answer is "
+          "still printed. fail: as error, and no answer. -q hides the warning. The setting "
+          "chat.cutoff gives the default.")
 JSON = ("--json", "Machine-readable output.")
 OUT = ("--out FILE", "Where to write the result.")
 PLAY = ("--play", "Play the audio when it is ready.")
@@ -107,7 +111,7 @@ HELP = {
                 ("--chars N", "With --librarian: longest passage."),
                 ("--corpus FILE", "With --librarian: tiibrarian's paths file."),
                 ("--raw", "With --librarian: show the passages only."),
-                CHATMODEL, SMART, MAXTOKENS, AS]),
+                CHATMODEL, SMART, MAXTOKENS, CUTOFF, AS]),
     "prompt": (["ttt prompt [TEXT]"],
                "Text in, text out, for pipes. Reads stdin when there is no argument." + FAST, [
                    TEMPLATE,
@@ -153,7 +157,7 @@ HELP = {
                   "device that may act. The chat.trust setting gives the default."),
                  ("--all", "With list: the threads of every terminal."),
                  ("--force", "With save: write over a file that exists."),
-                 TEMPLATE, SMART, MAXTOKENS, AS]),
+                 TEMPLATE, SMART, MAXTOKENS, CUTOFF, AS]),
     "dialog": (["ttt dialog [TEXT]"],
                "Like prompt, for a person: it asks when you give no text, and it shows the "
                "answer. The answer is written once: when a window shows it, a terminal "
@@ -191,13 +195,13 @@ HELP = {
                     ("--json", "The list as JSON objects with label and detail. With --pick, "
                      "the picked object. With more than one input: one JSON object on a "
                      "line for each (n, label, text, result), and the result is the list."),
-                    CHATMODEL, SMART, MAXTOKENS, AS]),
-    "code": (["ttt code TEXT"], "Ask the device to write code. " + STDIN + CODER, [SMART, MAXTOKENS, AS]),
+                    CHATMODEL, SMART, MAXTOKENS, CUTOFF, AS]),
+    "code": (["ttt code TEXT"], "Ask the device to write code. " + STDIN + CODER, [SMART, MAXTOKENS, CUTOFF, AS]),
     "review": (["ttt review FILE"],
                "A first-pass code review of one file: real defects, with line numbers. "
-               "FILE can be - for stdin." + CODER, [SMART, MAXTOKENS, AS]),
+               "FILE can be - for stdin." + CODER, [SMART, MAXTOKENS, CUTOFF, AS]),
     "judge": (["ttt judge RUBRIC CANDIDATE"],
-              "Grade CANDIDATE against each item of RUBRIC." + FAST, [SMART, MAXTOKENS, AS]),
+              "Grade CANDIDATE against each item of RUBRIC." + FAST, [SMART, MAXTOKENS, CUTOFF, AS]),
     "decide": (['ttt decide QUESTION --option A --option B'],
                "The device picks one option and scores all of them. Exit code 0: a valid "
                "record. 1: device error. 2: bad reply or bad arguments." + FAST, [
@@ -208,7 +212,7 @@ HELP = {
                                        "the device."),
                    ("--route NAME", "Ask this model, not the loaded one. Needed with "
                                     "TTT_VIA_WOOLLAMA=1."),
-                   SMART, MAXTOKENS, AS]),
+                   SMART, MAXTOKENS, CUTOFF, AS]),
     "classify": (["ttt classify QUESTION [TEXT...]"],
                  "Ask a decision model (d3) about TEXT. With no --option or --level the "
                  "answer is yes or no. For one TEXT the first line is the answer; the rest "

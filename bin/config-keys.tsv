@@ -28,6 +28,7 @@ tools.deny	TTT_TOOLS_DENY	any	list	Variables that a tool server never gets. TIIN
 secrets.scrub	TTT_SECRETS_SCRUB	general	list	Variables whose values never go in a text that ttt chat sends or stores: a name or a glob. Every line counts.
 chat.think	TTT_CHAT_THINK	any	bool	1 lets the model reason on the chat commands, as --think does. --no-think turns it off for one call. Default 0.
 chat.max_tokens	TTT_CHAT_MAX_TOKENS	any	count	The limit of an answer of the chat commands, in tokens, as --max-tokens gives it. Default: each command has its own.
+chat.cutoff	TTT_CHAT_CUTOFF	any	cutoff	What an answer that the limit cut does, as --cutoff gives it: ok, warn, error or fail. Default error.
 chat.trust	TTT_CHAT_TRUST	general	text	What the settings of a transcript file may do: known (default), ask, warn, all, none, or a list such as agent,config.
 tools.max_steps	TTT_MAX_STEPS	any	count	How many times the model is asked in a run with tools. Default: 12.
 tools.chars	TTT_TOOL_CHARS	any	count	How many characters of a tool result the model gets. Default: 8000.

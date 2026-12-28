@@ -45,11 +45,12 @@ as_wrap() {
   IFS= read -r -d '' out <&"$fd" || true
   wait "$pid" || rc=$?
   trap - TERM HUP
-  [ "$rc" = 0 ] || exit "$rc"
+  # Exit code 4: the limit cut the answer. What came is laid out, and the code stays.
+  [ "$rc" = 0 ] || { [ "$rc" = 4 ] && [ -n "$out" ]; } || exit "$rc"
   out="${out%$'\n'}"
   if [ "$1" = rich ]; then set -- rich --colour; fi
-  printf '%s\n' "$out" | "$PY" "$HERE/tiiny-show.py" as "$@"
-  exit $?
+  printf '%s\n' "$out" | "$PY" "$HERE/tiiny-show.py" as "$@" || exit $?
+  exit "$rc"
 }
 as_check() {   # as_check FORM: exit 2 for a form that --as does not have
   case "$1" in plain|rich|html|json) ;;
@@ -57,7 +58,7 @@ as_check() {   # as_check FORM: exit 2 for a form that --as does not have
 }
 # Global flags, accepted before or after the subcommand. Everything after a
 # `tiiny` subcommand belongs to the vendor CLI and is left untouched.
-_args=(); AGENT_ARG=""; AGENT_LIST=0; MCP_ARGS=(); STEPS_ARG=""; STEPS_SET=0; MAXTOK_ARG=""; MAXTOK_SET=0; _late=(); _late_raw=()
+_args=(); AGENT_ARG=""; AGENT_LIST=0; MCP_ARGS=(); STEPS_ARG=""; STEPS_SET=0; MAXTOK_ARG=""; MAXTOK_SET=0; CUTOFF_ARG=""; CUTOFF_SET=0; _late=(); _late_raw=()
 # The TTT_ names that the environment had at the start, before a flag or the config
 # file set one. `ttt config list` tells an environment value from a file value by it.
 export TTT_ENV_AT_START="${!TTT_@}"
@@ -101,6 +102,18 @@ while [ $# -gt 0 ]; do
            MAXTOK_ARG="$2"; shift 2;;
       esac
       MAXTOK_SET=1;;
+    # What a cut answer does. Read here for the same reason.
+    -x|--cutoff|--cutoff=*)
+      case "${_args[0]:-}" in
+        status|top|models) _args+=("$1"); shift; continue;;
+      esac
+      case "$1" in
+        --cutoff=*) CUTOFF_ARG="${1#*=}"; shift;;
+        *) [ $# -ge 2 ] || { echo "ttt: $1 needs a value" >&2; exit 2; }
+           CUTOFF_ARG="$2"; shift 2;;
+      esac
+      [ -n "$CUTOFF_ARG" ] || { echo "ttt: --cutoff needs a value" >&2; exit 2; }
+      CUTOFF_SET=1;;
     # -m, -T and --smart may stand before the command. One that does is moved
     # behind the command word, so each command's own parser reads it as before.
     # -m is written as --model here, so no parser needs to learn it. The words of
@@ -665,6 +678,20 @@ elif [ "$CHAT_CMD" = 1 ] && [ -n "${TTT_CHAT_MAX_TOKENS:-}" ]; then
     echo "ttt: TTT_CHAT_MAX_TOKENS (the setting chat.max_tokens) must be a number from 1 to 1000000, not '$TTT_CHAT_MAX_TOKENS'" >&2; exit 2; }
   export TTT_MAX_TOKENS="$TTT_CHAT_MAX_TOKENS"
 fi
+# What an answer that the limit cut does: --cutoff (-x), else the setting chat.cutoff,
+# else error. ok: nothing. warn: a warning. error: the warning and exit code 4.
+# fail: as error, and no answer on stdout. The helpers read TTT_CUTOFF.
+unset TTT_CUTOFF
+cutoff_ok() { case "$1" in ok|warn|error|fail) return 0;; esac; return 1; }
+if [ "$CUTOFF_SET" = 1 ]; then
+  [ "$CHAT_CMD" = 1 ] || { echo "ttt $cmd: --cutoff (-x) is for a command that asks a chat model" >&2; exit 2; }
+  cutoff_ok "$CUTOFF_ARG" || { echo "ttt $cmd: --cutoff takes ok, warn, error or fail, not '$CUTOFF_ARG'" >&2; exit 2; }
+  export TTT_CUTOFF="$CUTOFF_ARG"
+elif [ "$CHAT_CMD" = 1 ] && [ -n "${TTT_CHAT_CUTOFF:-}" ]; then
+  cutoff_ok "$TTT_CHAT_CUTOFF" || {
+    echo "ttt: TTT_CHAT_CUTOFF (the setting chat.cutoff) takes ok, warn, error or fail, not '$TTT_CHAT_CUTOFF'" >&2; exit 2; }
+  export TTT_CUTOFF="$TTT_CHAT_CUTOFF"
+fi
 if [ -n "$AGENT_ARG" ] || [ "$AGENT_LIST" = 1 ]; then
   [ "$CHAT_CMD" = 1 ] || { echo "ttt $cmd: --agent (-A) is for the chat commands" >&2; exit 2; }
 fi
@@ -979,6 +1006,7 @@ if [ "$cmd" = chat ] && [ "${TTT_CHAT_PLANNED:-}" != "$$" ] && [ -z "$LIST_ARG" 
   _again=(chat); for _w in "${_plan[@]:3}"; do _again+=("$_w"); done
   [ "$NO_THINK" = 0 ] || _again+=(--no-think)
   [ "$MAXTOK_SET" = 0 ] || _again+=(--max-tokens "$MAXTOK_ARG")
+  [ "$CUTOFF_SET" = 0 ] || _again+=(--cutoff "$CUTOFF_ARG")
   [ -z "$TEMPLATE_ARG" ] || _again+=(-T "$TEMPLATE_ARG")
   for _w in ${TEXT_ARGS[@]+"${TEXT_ARGS[@]}"}; do _again+=("--text=$_w"); done
   for _w in ${FILE_ARGS[@]+"${FILE_ARGS[@]}"}; do _again+=("--file=$_w"); done
@@ -1357,10 +1385,12 @@ def go():
             raise t.DeviceError(f"{e} — the Thinking model likely timed out; use fast review "
                                 "or a smaller section", e.kind) from None
         raise
-    if finish=="length": t.cut_warning(mt)
+    if finish=="length":
+        t.cut_warning(mt)
+        if t.cutoff()=="fail": return      # no answer on stdout, so no note about it
     print("— first-pass review by a small local model; findings are UNVERIFIED and "
           "may be wrong. Confirm each before acting; for subtle systems/protocol code, "
-          "re-run with --smart (Thinking).")
+          "re-run with --think (Thinking).")
 
 t.run("review", go)
 PYEOF
@@ -2302,7 +2332,10 @@ PYEOF
     PMODEL="$(require_model "$cmd")" || exit 1
     # Same round trip as a general `ttt ask` — see device_chat, which also
     # refuses to pass off an empty reply from a thinking model as an answer.
-    ANSWER="$(device_chat "$FULL" "$cmd")" || exit 1
+    CUT_RC=0
+    ANSWER="$(device_chat "$FULL" "$cmd")" || CUT_RC=$?
+    [ "$CUT_RC" = 0 ] || [ "$CUT_RC" = 4 ] || exit 1
+    [ "$CUT_RC" = 0 ] || [ -n "$ANSWER" ] || exit 4   # --cutoff fail: there is no answer to show
     show() { printf '%s' "$ANSWER" | "$PY" "$HERE/tiiny-show.py" "$@"; }
     # The answer is written once. A person who reads this terminal sees the layout
     # once; a pipe always gets the answer as the model wrote it. When a window
@@ -2329,6 +2362,7 @@ PYEOF
         if [ -n "$PAGE" ]; then "$PY" "$HERE/tiiny-show.py" open "$OPENER" "$PAGE" || true
         else echo "ttt $cmd: could not make the page; the answer is above" >&2; fi;;
     esac
+    [ "$CUT_RC" = 0 ] || exit "$CUT_RC"
     ;;
 
   logs)
@@ -2628,7 +2662,7 @@ PYEOF
 
 MEDIA=0; case "$cmd" in image|say|music) MEDIA=1;; esac
 STAMP="$(date +%H%M%S)"
-_failed=0; _shown=0
+_failed=0; _shown=0; _cut=0
 for ((_n = 1; _n <= N_ITEMS; _n++)); do
   _label="$(cat "$ITEMS_DIR/$_n.label")"
   ITEM_OUT=""
@@ -2640,7 +2674,21 @@ for ((_n = 1; _n <= N_ITEMS; _n++)); do
     fi
   fi
   set +e; item_run "$_n" > "$ITEMS_DIR/$_n.out"; _rc=$?; set -e
-  if [ "$_rc" != 0 ]; then
+  if [ "$_rc" = 4 ] && [ "$CHAT_CMD" = 1 ]; then
+    # The limit cut this answer. What came is the result (with --cutoff fail: none), and the run goes on.
+    _cut=4
+    if [ ! -s "$ITEMS_DIR/$_n.out" ]; then
+      if [ -n "$RECORD" ]; then
+        [ "$RECORD" != yaml ] || [ "$_shown" = 0 ] || echo "---"
+        "$PY" "$HERE/tiiny-items.py" record --format "$RECORD" --n "$_n" --label="$_label" \
+          --text-file "$ITEMS_DIR/$_n.text" --error="the limit cut the answer"
+      else
+        [ "$_shown" = 0 ] || echo "---"
+        printf 'ERROR\t%s\n' "$_label"
+      fi
+      _shown=1; continue
+    fi
+  elif [ "$_rc" != 0 ]; then
     _status=""; _why="it ended with exit $_rc"
     if [ -s "$ITEMS_DIR/$_n.status" ]; then
       { IFS= read -r _status; _why="$(cat)"; } < "$ITEMS_DIR/$_n.status"
@@ -2678,4 +2726,5 @@ for ((_n = 1; _n <= N_ITEMS; _n++)); do
   _shown=1
 done
 give_back || exit 1
+[ "$_failed" != 0 ] || exit "$_cut"
 exit "$_failed"
