@@ -35,9 +35,18 @@ esac
 ORIG_ARGV=("$@")
 AS_CHILD=0; [ "${TTT_AS_PARENT:-}" != "$PPID" ] || AS_CHILD=1
 as_wrap() {
-  local out rc=0
-  out="$(TTT_AS_PARENT=$$ exec "$0" ${ORIG_ARGV[@]+"${ORIG_ARGV[@]}"})" || rc=$?
+  local out="" rc=0 pid fd
+  # This file by its path, not "$0": with `bash ttt`, "$0" is a name that PATH resolves.
+  exec {fd}< <(TTT_AS_PARENT=$$ exec "$HERE/ttt" ${ORIG_ARGV[@]+"${ORIG_ARGV[@]}"})
+  pid=$!
+  # A signal to this start also ends the start that asks the device.
+  trap 'kill "$pid" 2>/dev/null; exit 143' TERM
+  trap 'kill "$pid" 2>/dev/null; exit 129' HUP
+  IFS= read -r -d '' out <&"$fd" || true
+  wait "$pid" || rc=$?
+  trap - TERM HUP
   [ "$rc" = 0 ] || exit "$rc"
+  out="${out%$'\n'}"
   if [ "$1" = rich ]; then set -- rich --colour; fi
   printf '%s\n' "$out" | "$PY" "$HERE/tiiny-show.py" as "$@"
   exit $?
@@ -277,7 +286,7 @@ fi
 # -q hides notices: progress and confirmations of a command that still succeeds.
 # Errors, warnings and usage always print. -v adds the unit, the model and each
 # request on stderr (tiinylib.trace). Both may come from the config file.
-for _k in TTT_QUIET TTT_VERBOSE; do
+for _k in TTT_QUIET TTT_VERBOSE TTT_CHAT_THINK; do
   case "$(printf %s "${!_k:-}" | tr '[:upper:]' '[:lower:]')" in
     1|true|yes|on) export "$_k=1";;
     ''|0|false|no|off) export "$_k=0";;
@@ -641,13 +650,20 @@ case "$cmd" in ask|prompt|dialog|options|judge|decide|code|review|chat) CHAT_CMD
 # The limit of an answer is ttt's to set: --max-tokens, else the setting
 # chat.max_tokens, else each command's own. The helpers read TTT_MAX_TOKENS.
 unset TTT_MAX_TOKENS; export TTT_CMD="$cmd"
+tokens_ok() {   # 1 to 1000000, in the digits 0 to 9 only
+  local LC_ALL=C
+  case "$1" in ""|0*|*[!0-9]*) return 1;; esac
+  [ ${#1} -le 7 ] && [ "$1" -le 1000000 ]
+}
 if [ "$MAXTOK_SET" = 1 ]; then
   [ "$CHAT_CMD" = 1 ] || { echo "ttt $cmd: --max-tokens is for a command that asks a chat model" >&2; exit 2; }
-  case "$MAXTOK_ARG" in ""|0*|*[!0-9]*)
-    echo "ttt $cmd: --max-tokens takes a number from 1 up, not '$MAXTOK_ARG'" >&2; exit 2;; esac
+  tokens_ok "$MAXTOK_ARG" || {
+    echo "ttt $cmd: --max-tokens takes a number from 1 to 1000000, not '$MAXTOK_ARG'" >&2; exit 2; }
   export TTT_MAX_TOKENS="$MAXTOK_ARG"
-elif [ "$CHAT_CMD" = 1 ]; then
-  case "${TTT_CHAT_MAX_TOKENS:-}" in ""|0*|*[!0-9]*) ;; *) export TTT_MAX_TOKENS="$TTT_CHAT_MAX_TOKENS";; esac
+elif [ "$CHAT_CMD" = 1 ] && [ -n "${TTT_CHAT_MAX_TOKENS:-}" ]; then
+  tokens_ok "$TTT_CHAT_MAX_TOKENS" || {
+    echo "ttt: TTT_CHAT_MAX_TOKENS (the setting chat.max_tokens) must be a number from 1 to 1000000, not '$TTT_CHAT_MAX_TOKENS'" >&2; exit 2; }
+  export TTT_MAX_TOKENS="$TTT_CHAT_MAX_TOKENS"
 fi
 if [ -n "$AGENT_ARG" ] || [ "$AGENT_LIST" = 1 ]; then
   [ "$CHAT_CMD" = 1 ] || { echo "ttt $cmd: --agent (-A) is for the chat commands" >&2; exit 2; }
@@ -2249,8 +2265,15 @@ PYEOF
         *) echo "ttt $cmd: --via takes zenity, terminal, browser or tk, not '$VIA_ARG'" >&2; exit 2;;
       esac
       # --out FILE: the answer goes to FILE. Checked before the device is asked.
-      if [ -n "$OUT_ARG" ] && [ ! -d "$(dirname -- "$OUT_ARG")" ]; then
-        echo "ttt $cmd: --out: no such folder: $(dirname -- "$OUT_ARG")" >&2; exit 2
+      if [ -n "$OUT_ARG" ]; then
+        _dir="$(dirname -- "$OUT_ARG")"
+        [ -d "$_dir" ] || { echo "ttt $cmd: --out: no such folder: $_dir" >&2; exit 2; }
+        [ ! -d "$OUT_ARG" ] || { echo "ttt $cmd: --out takes a file, and $OUT_ARG is a folder" >&2; exit 2; }
+        if [ -e "$OUT_ARG" ]; then
+          [ -w "$OUT_ARG" ] || { echo "ttt $cmd: --out: cannot write $OUT_ARG" >&2; exit 2; }
+        else
+          [ -w "$_dir" ] || { echo "ttt $cmd: --out: cannot write in the folder $_dir" >&2; exit 2; }
+        fi
       fi
     elif [ -n "$AS_ARG$VIA_ARG" ]; then
       echo "ttt prompt: --via is for ttt dialog (or ttt prompt --dialog)" >&2; exit 2
