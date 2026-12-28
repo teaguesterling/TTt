@@ -972,8 +972,8 @@ case "$cmd" in
     # The helpers of these three get the question on their command line, which
     # other users of the machine can read. No content of a file goes there.
     if [ "$TTT_ATTACH" != "[]" ] && [ "$cmd" = ask ] \
-       && { [ "$CODE" = 1 ] || [ "$PATH_SET" = 1 ] || [ "$LIBRARIAN" = 1 ]; }; then
-      echo "ttt ask: --attach and @path do not go with --code, --path or --librarian" >&2; exit 2
+       && { [ "$CODE" = 1 ] || [ "$PATH_SET" = 1 ] || [ "$LIBRARIAN" = 1 ] || [ -n "$AGENT_BUILTIN" ]; }; then
+      echo "ttt ask: --attach and @path do not go with --code, --path or --librarian, or an agent that is one of them" >&2; exit 2
     fi
     if [ "$TTT_ATTACH" != "[]" ] && [ ${#ARGS[@]} -gt 0 ]; then
       mapfile -d '' -t ARGS < <("$PY" "$HERE/tiiny-attach.py" words "${ARGS[@]}")
