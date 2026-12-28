@@ -259,7 +259,37 @@ def c_image():
 
     r = h.ttt("-C", "unit-a", "image", "a red apple", "--px", "16", "--out", out)
     size = struct.unpack(">II", open(out, "rb").read()[16:24]) if r[0] == 0 else None
-    check("--px is still applied to the vendor's picture", size == (16, 16), (r, size))
+    check("--px still makes the sprite, and says that its name is now --sprite",
+          size == (16, 16) and "--sprite" in r[2], (r, size))
+    r = h.ttt("-C", "unit-a", "image", "a red apple", "--sprite", "16", "--out", out)
+    size = struct.unpack(">II", open(out, "rb").read()[16:24]) if r[0] == 0 else None
+    check("--sprite N makes an N pixel sprite from the vendor's picture, with no notice",
+          size == (16, 16) and "--sprite" not in r[2], (r, size))
+
+    def after(flag):
+        argv = h.vendor_argv()
+        return argv[argv.index(flag) + 1] if flag in argv else None
+    r = h.ttt("-C", "unit-a", "image", "a red apple", "--out", out)
+    check("with no --size and no --steps, the vendor CLI gets neither and uses its own defaults",
+          r[0] == 0 and after("--size") is None and after("--steps") is None, (r, h.vendor_argv()))
+    r = h.ttt("-C", "unit-a", "image", "a red apple", "--size", "1024", "--steps", "20", "--out", out)
+    check("--size N asks the device for an N by N picture, --steps N for N sampling steps, and ttt says the size",
+          r[0] == 0 and after("--size") == "1024:1024" and after("--steps") == "20" and "1024x1024" in r[2],
+          (r, h.vendor_argv()))
+    r = h.ttt("-C", "unit-a", "image", "a red apple", "--size", "768x512", "--out", out)
+    check("--size WxH asks for that width and height", r[0] == 0 and after("--size") == "768:512", (r, h.vendor_argv()))
+    r = h.ttt("-C", "unit-a", "image", "a red apple", "--out", out, env=dict(h.env(), TTT_IMAGE_SIZE="1024", TTT_IMAGE_STEPS="12"))
+    by_setting = (after("--size"), after("--steps"))
+    r2 = h.ttt("-C", "unit-a", "image", "a red apple", "--size", "256", "--out", out, env=dict(h.env(), TTT_IMAGE_SIZE="1024"))
+    check("the image.size and image.steps settings give the defaults, and a flag wins",
+          r[0] == 0 and r2[0] == 0 and by_setting == ("1024:1024", "12") and after("--size") == "256:256",
+          (r, r2, by_setting, h.vendor_argv()))
+    n = len(dev.requests)
+    bad = [h.ttt("-C", "unit-a", "image", "a red apple", *words, "--out", out)
+           for words in (("--size", "big"), ("--size", "0"), ("--size", "512x"), ("--steps", "0"), ("--steps", "many"),
+                         ("--sprite", "x"))]
+    check("a size, a step count or a sprite size that is no number above 0 stops the call before the device is asked",
+          [b[0] for b in bad] == [2] * 6 and len(dev.requests) == n and all("Traceback" not in b[2] for b in bad), bad)
     r = h.ttt("-C", "unit-a", "image", "a red apple", "--transparent", "--out", out)
     kind = open(out, "rb").read()[25] if r[0] == 0 else None
     check("--transparent still gives an RGBA picture", kind == 6, (r, kind))

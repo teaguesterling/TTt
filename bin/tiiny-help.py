@@ -260,13 +260,19 @@ HELP = {
               "config file: TIINY_AUTH_KEY does not reach it.", [
         RESTORE,
         ("--transparent", "Transparent background. Needs Pillow."),
-        ("--px N", "An N by N pixel sprite. Needs Pillow."),
+        ("--size N|WxH", "The size of the picture that the device renders, in pixels: 1024, or 768x512. "
+                         "With none: 512 by 512. The image.size setting gives a default."),
+        ("--steps N", "How many sampling steps the device takes. More steps take longer. "
+                      "The image.steps setting gives a default."),
+        ("--sprite N", "After the render, make a sprite on this computer: the longest side "
+                       "becomes N pixels, with 16 colours. Needs Pillow. The older name is --px."),
         MODEL,
-        ("--out FILE", "Where to write the picture. - writes it to stdout, and then nothing "
-         "is shown and no path is printed."),
+        ("--out FILE", "Where to write the picture. A folder gets a file that ttt names. "
+         "- writes it to stdout, and then nothing is shown and no path is printed."),
+        ("--tmp", "Write the picture to a temporary file only, and print its path. Not with --out."),
         ("--via chafa|jp2a|sixel|open|file", "How to show the picture when it is written. "
          "file shows nothing. With no --via: chafa on a terminal when it is installed, "
-         "else file."),
+         "else file. With --open and no --via: file."),
         ("--open", "Open the picture with the desktop's program for it (xdg-open, or the "
          "program in TTT_OPENER).")]),
     "ocr": (["ttt ocr IMAGE"], "Read the text in a picture. IMAGE can be - for stdin. With the tiiny engine it "
