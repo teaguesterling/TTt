@@ -707,7 +707,7 @@ if [ "$cmd" = classify ]; then
 fi
 
 # collect optional flags
-PATH_ARG="$PWD"; SMART=0; TRANSPARENT=0; OUT_ARG=""; PX_ARG=""; PX_OLD=0; SIZE_ARG=""; SIZE_SET=0; IMG_STEPS_ARG=""; IMG_STEPS_SET=0; FILE_ARG=""; ALL=0; ENGINE_ARG=""; MODEL_ARG=""; STAMPS=0; ARGS=(); LIST_ARG=""
+PATH_ARG="$PWD"; SMART=0; TRANSPARENT=0; OUT_ARG=""; PX_ARG=""; PX_OLD=0; IMG_TMP=0; SIZE_ARG=""; SIZE_SET=0; IMG_STEPS_ARG=""; IMG_STEPS_SET=0; FILE_ARG=""; ALL=0; ENGINE_ARG=""; MODEL_ARG=""; STAMPS=0; ARGS=(); LIST_ARG=""
 ERRORS=0; N_ARG=""; POST_ARG=""; SESSION_ARG=""; VOICE_ARG=""; LANG_ARG=""; PLAY=0; VOLUME_ARG=""; SECS_ARG=""; DIALOG=0; TEXT_ARG=""; TEMPLATE_ARG=""; FULL=0; DRYRUN=0; ANSWER=0; ALLOWWHERE=0
 CHOICES=(); PICK_OTHER=0; PICK=0
 TEXT_ARGS=(); FILE_ARGS=(); BATCH_ARG=""; BATCH_FORMAT=""; YAML=0
@@ -771,6 +771,7 @@ while [ $# -gt 0 ]; do
     --transparent) TRANSPARENT=1; shift;;
     --out) OUT_ARG="$2"; shift 2;;
     --sprite) PX_ARG="${2:-}"; shift 2;;
+    --tmp) IMG_TMP=1; shift;;
     --px) PX_ARG="${2:-}"; PX_OLD=1; shift 2;;
     --size) SIZE_ARG="${2:-}"; SIZE_SET=1; shift 2;;
     --steps) IMG_STEPS_ARG="${2:-}"; IMG_STEPS_SET=1; shift 2;;
@@ -1198,10 +1199,16 @@ PYEOF
     ;;
 
   image)
-    IMG_PROMPT="$(payload_text 'ttt image "<prompt>" | FILE | -   [--size N|WxH] [--steps N] [--transparent] [--sprite N] [--model ID] [--out FILE] [-R]')"
+    IMG_PROMPT="$(payload_text 'ttt image "<prompt>" | FILE | -   [--size N|WxH] [--steps N] [--transparent] [--sprite N] [--model ID] [--out FILE|FOLDER|-] [--tmp] [-R]')"
     IMG_PROMPT="$(fill_template "$IMG_PROMPT")"
     ARGS=("$IMG_PROMPT")
     OUT="${OUT_ARG:-./ttt-image-$(date +%H%M%S).png}"
+    # --out FOLDER: ttt names the file in it. --tmp: a temporary file that ttt keeps.
+    [ -z "$OUT_ARG" ] || [ ! -d "$OUT_ARG" ] || OUT="${OUT_ARG%/}/ttt-image-$(date +%H%M%S).png"
+    if [ "$IMG_TMP" = 1 ]; then
+      [ -z "$OUT_ARG" ] || { echo "ttt image: --tmp writes a temporary file; it does not go with --out" >&2; exit 2; }
+      OUT="$(mktemp -t ttt-image-XXXXXX.png)"
+    fi
     # The size and the steps of the render go to the vendor CLI. With none, it uses its
     # own defaults (512 by 512). A flag wins over the image.size and image.steps settings.
     [ "$SIZE_SET" = 1 ] || SIZE_ARG="${TTT_IMAGE_SIZE:-}"
@@ -1234,7 +1241,7 @@ PYEOF
       trap 'rm -f "$OUT"' EXIT   # until the exec below; after it, the Python removes it
     fi
     if [ -z "$IMG_VIA" ]; then   # on a terminal, show it when that costs nothing
-      if [ -t 1 ] && [ -t 2 ] && command -v chafa >/dev/null 2>&1; then IMG_VIA=chafa; else IMG_VIA=file; fi
+      if [ "$OPEN" = 0 ] && [ -t 1 ] && [ -t 2 ] && command -v chafa >/dev/null 2>&1; then IMG_VIA=chafa; else IMG_VIA=file; fi
     fi
     case "$IMG_VIA" in
       file) ;;
