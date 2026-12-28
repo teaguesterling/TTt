@@ -541,8 +541,9 @@ class Device:
         except (OSError, http.client.HTTPException):
             detail = ""
         if e.code == 404 and model and "model_not_found" in detail:
-            return DeviceError("%s is not loaded on %s (unloaded since ttt checked); "
-                               "run ttt load %s" % (model, self.label, model), "no-model", 404)
+            return DeviceError(printable("%s is not loaded on %s (unloaded since ttt checked); "
+                                         "run ttt load %s" % (model, self.label, model)),
+                               "no-model", 404)
         return DeviceError("device HTTP %d from %s%s" % (e.code, urllib.parse.urlsplit(e.url).path,
                                                         ": " + detail if detail else ""),
                            "http", e.code)

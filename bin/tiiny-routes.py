@@ -87,10 +87,11 @@ def question(a):
         q["criteria"] = {}
         for o in a.option:
             label, _, meaning = o.partition("=")
+            label = label.strip()
             q["criteria"][label] = meaning or label
     elif a.level:
         q["type"] = "score"
-        q["criteria"] = a.level
+        q["criteria"] = [x.strip() for x in a.level]
     return q
 
 
