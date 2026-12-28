@@ -233,10 +233,11 @@ def picture():
     # The helpers of --code and --librarian get the question on their command line,
     # which other users of the machine can read. No file content may go there.
     for argv in (("--code", "-a", png, "hi"), ("--librarian", "-a", notes, "hi"), ("--code", "-a", notes, "hi"),
-                 ("--path", h.root, "-a", notes, "hi"), ("--code", "read @./notes.txt")):
+                 ("--path", h.root, "-a", notes, "hi"), ("--code", "read @./notes.txt"),
+                 ("-A", "code", "-a", notes, "hi"), ("-A", "librarian", "read @./notes.txt")):
         n = len(dev.requests)
         r = h.ttt("ask", *argv, env=env)
-        check("ask %s with an attachment: exit 2, and the device is not asked" % argv[0],
+        check("ask %s with an attachment: exit 2, and the device is not asked" % " ".join(argv[:2]),
               r[0] == 2 and "--attach" in r[2] and "--code" in r[2] and "--librarian" in r[2]
               and not posts(dev, n), (r, posts(dev, n)))
     dev.errors = {"/v1/chat/completions": "/v1/chat/completions"}
