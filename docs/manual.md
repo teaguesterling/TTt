@@ -265,9 +265,9 @@ def merge(intervals):
 
 `ttt dialog` is `prompt` for a person: it asks in a window or on the terminal, and shows the answer there. `ttt options` asks the model for choices. The next two sections are about them; neither has a capture from a unit here.
 
-### Text options: `--think`, `--max-tokens`, `--as`
+### Text options: `--think`, `--max-tokens`, `--cutoff`, `--as`
 
-Nine commands ask a chat model: `ask`, `prompt`, `dialog`, `options`, `judge`, `decide`, `code`, `review` and `chat`. Each takes the same three options.
+Nine commands ask a chat model: `ask`, `prompt`, `dialog`, `options`, `judge`, `decide`, `code`, `review` and `chat`. Each takes the same options.
 
 **`--think` and `--no-think`.** `--think` lets the model reason before it answers. `--no-think` turns reasoning off for one call. The setting `chat.think` (1, true, yes or on) makes `--think` the default; `--no-think` still wins for its call. `--smart` is the older name of `--think` and works as before. On a command that asks no chat model, each of these flags is an error (exit 2).
 
@@ -277,11 +277,33 @@ ttt config set chat.think 1          # reasoning for every chat command
 ttt prompt --no-think "one word: yes or no?"
 ```
 
-**`--max-tokens N`.** The limit of one answer, in tokens: a number from 1 to 1000000. With no flag, the setting `chat.max_tokens` gives the limit, else each command has its own (for `ask`, `prompt` and `dialog`: 1200, and 16384 with `--think`). The value is for one call: a chat thread does not store it. ttt does not raise a limit that you give. It can lower one that does not fit in the context of the model. When the limit cuts an answer, stdout has the part that came, and stderr has one line:
+**`--max-tokens N`.** The limit of one answer, in tokens: a number from 1 to 1000000. With no flag, the setting `chat.max_tokens` gives the limit, else each command has its own (for `ask`, `prompt` and `dialog`: 1200, and 16384 with `--think`). The value is for one call: a chat thread does not store it. ttt does not raise a limit that you give. It can lower one that does not fit in the context of the model. When the limit cuts an answer, stdout has the part that came, stderr has one line, and the exit code is 4:
 
 ```text
 ttt ask: the answer stops at the limit of 300 tokens. Give more with --max-tokens.
 ```
+
+**`-x LEVEL`, `--cutoff LEVEL`.** What a command does when the limit cut the answer. The setting `chat.cutoff` gives the default level; with no setting it is `error`.
+
+| Level | Answer on stdout | Line on stderr | Exit code |
+|---|---|---|---|
+| `ok` | yes | no | 0 |
+| `warn` | yes | yes | 0 |
+| `error` | yes | yes | 4 |
+| `fail` | no | yes | 4 |
+
+```bash
+ttt code -x fail "a parser for ini files" > parser.py || echo "not whole: nothing written"
+ttt ask --cutoff warn --max-tokens 200 "the short version, please"
+ttt config set chat.cutoff warn      # a cut answer is a warning for every chat command
+```
+
+- `-q` hides the line at every level. The exit code stays.
+- Exit code 4 means that the limit cut the answer, and nothing else. A device error is still 1, and a usage error is 2.
+- With `fail`, a command that prints the answer as it comes prints nothing until the answer is whole.
+- With many inputs, a cut answer does not stop the run. Its result is kept; with `fail` its line is `ERROR`. The run ends with 4 when nothing else failed.
+- `ttt chat` stores a cut answer in the thread at every level.
+- `ttt decide` needs a whole record: a cut reply is a bad reply there (exit 2), at every level.
 
 **`--as plain|rich|html|json`.** How the text on stdout looks. `ocr`, `asr`, `listen` and `duckeye` take it too.
 
