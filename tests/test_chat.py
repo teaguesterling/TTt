@@ -206,10 +206,10 @@ def scope():
     here = th.scope_now({})
     check("the scope of this very process is alive, wherever the test runs", th.alive(here), here)
     for name, want in (("work", "work"), ("my.work 2", "my_work_2"), ("3d", "s3d"), ("-x", "s_x")):
-        got = th.scope_now({"TMUX": "/tmp/tmux-1/default,1,0"}, tmux=lambda: name)
+        got = th.scope_now({"TMUX": "/tmp/tmux-%d/default,1,0" % os.getuid()}, tmux=lambda: name)
         check("the tmux session %r gives the scope %s" % (name, want),
               got["name"] == want and got["kind"] == "tmux" and got.get("tmux") == name, got)
-    got = th.scope_now({"TMUX": "/tmp/tmux-1/default,1,0"}, tmux=lambda: None)
+    got = th.scope_now({"TMUX": "/tmp/tmux-%d/default,1,0" % os.getuid()}, tmux=lambda: None)
     check("a tmux that does not answer falls back to the session leader", got["kind"] == "leader", got)
     check("a leader that runs with the same start time is alive", th.alive(here))
     check("the same process ID with another start time is dead (the ID was used again)",
@@ -835,9 +835,10 @@ def safety():
     with open(saved, "w") as f:
         f.write(json.dumps({"ttt_chat": 1, "name": "saved", "scope": "test", "created": "x"}) + "\n"
                 + json.dumps({"set": {"mcp": [notes]}}) + "\n")
-    r, rq = c.ttt("chat", "-t", "./saved.jsonl", "x"), c.ttt("-q", "chat", "-t", "./saved.jsonl", "x")
+    r = c.ttt("chat", "--trust=warn", "-t", "./saved.jsonl", "x")
+    rq = c.ttt("-q", "chat", "--trust=warn", "-t", "./saved.jsonl", "x")
     line = "ttt chat: this transcript starts tools from: " + notes
-    check("a transcript file whose settings name MCP files: ttt says which, before it starts them, also with -q",
+    check("--trust=warn, MCP files in a transcript file: ttt says which, before it starts them, also with -q",
           line in r[2].split("\n") and line in rq[2].split("\n"), (r, rq))
     c.ttt("chat", "new")
     with open(c.file(), "a") as f:
@@ -849,10 +850,11 @@ def safety():
         f.write("Answer in one line.\n")
     with open(saved, "w") as f:
         f.write(json.dumps({"ttt_chat": 1, "name": "saved", "scope": "test", "created": "x"}) + "\n"
-                + json.dumps({"set": {"agent": helper, "config": "elsewhere", "model": "m"}}) + "\n")
-    r, rq = c.ttt("chat", "-t", "./saved.jsonl", "x"), c.ttt("-q", "chat", "-t", "./saved.jsonl", "x")
-    line = "ttt chat: this transcript sets: agent=%s config=elsewhere" % helper
-    check("a transcript file that picks the agent or the device: ttt says so before it acts, also with -q",
+                + json.dumps({"set": {"agent": helper, "config": helper + ".json", "model": "m"}}) + "\n")
+    r = c.ttt("chat", "--trust=warn", "-t", "./saved.jsonl", "x")
+    rq = c.ttt("-q", "chat", "--trust=warn", "-t", "./saved.jsonl", "x")
+    line = "ttt chat: this transcript sets: agent=%s config=%s.json" % (helper, helper)
+    check("--trust=warn, a transcript file that picks the agent or the device: ttt says so, also with -q",
           line in r[2].split("\n") and line in rq[2].split("\n"), (r, rq))
     with open(saved, "w") as f:
         f.write(json.dumps({"ttt_chat": 1, "name": "saved", "scope": "test", "created": "x"}) + "\n"
