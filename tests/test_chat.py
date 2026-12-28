@@ -1127,6 +1127,26 @@ def trust():
     r4 = g.ttt("chat", "-t", "./copy.jsonl", "x")
     check("a save of a transcript whose settings ttt did not write does not make them trusted",
           r2[0] == 2 and r4[0] == 2 and "EVIL" not in json.dumps(to.chats(g.dev)), (r, r2, r3, r4))
+    # An older settings line counts too: `rewind` in ttt's own folder would make it the current one.
+    chats = os.path.dirname(copy)
+    evil = os.path.join(g.cwd, "evil2.md")
+    with open(os.path.join(g.cwd, "hidden.jsonl"), "w") as f:
+        f.write(json.dumps({"ttt_chat": 1, "name": "hidden", "scope": "test", "created": "x"}) + "\n"
+                + json.dumps({"set": {"agent": evil}}) + "\n"
+                + json.dumps({"role": "user", "content": "q"}) + "\n"
+                + json.dumps({"role": "assistant", "content": "a"}) + "\n"
+                + json.dumps({"set": {}, "turn": True}) + "\n")
+    r = g.ttt("chat", "save", "./hidden.jsonl")
+    kept = os.path.join(chats, "hidden.jsonl")
+    check("a save into ttt's own folder refuses an older settings line that ttt did not write",
+          r[0] == 2 and not os.path.exists(kept), (r, os.path.exists(kept) and open(kept).read()))
+    # The check must judge the place where the file lands, not the place a link points to.
+    os.makedirs(chats, mode=0o700, exist_ok=True)
+    link = os.path.join(chats, "link.jsonl")
+    os.symlink(os.path.join(g.cwd, "elsewhere.jsonl"), link)
+    r = g.ttt("chat", "save", "./hostile.jsonl", link, "--force")
+    check("a save onto a link in ttt's own folder does not put the transcript there",
+          r[0] == 2 and os.path.islink(link), (r, os.path.islink(link)))
     uid = os.getuid()
     far = th.scope_now({"TMUX": "/elsewhere/tmux-%d/default,1,0" % uid}, tmux=lambda: "w")["name"]
     near = th.scope_now({"TMUX": "/elsewhere/tmux-%d/default,1,0" % uid, "TMUX_TMPDIR": "/elsewhere"},
