@@ -137,6 +137,9 @@ def at():
     for words in ("mail me@example.com or @sam", "a.md@./a.md", "@a.md", "@ ./a.md", "@.a.md"):
         r, c = sent(h, dev, env, "ask", words)
         check("`%s` stays text: no file is attached" % words, r[0] == 0 and c and c[-1] == words, (r, c))
+    r, c = sent(h, dev, env, "ask", "what is in @./a.md? (see @./sub/b.md).")
+    check("a mark after the path is not part of it, and stays in the text",
+          r[0] == 0 and c and c[-1] == "what is in a.md? (see b.md)." + both, (r, c))
     r, c = sent(h, dev, env, "ask", "-", stdin="see @./a.md")
     check("@path in text from stdin is never read", r[0] == 0 and c and c[-1] == "see @./a.md", (r, c))
     r, c = sent(h, dev, env, "ask", "--text", "see @./a.md")
