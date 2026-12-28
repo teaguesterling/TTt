@@ -199,7 +199,38 @@ def ends():
           out[0] == 0 and not listens(out[1].strip()) and r.left() == [], (out, r.left()))
 
 
-GROUPS = {g.__name__: g for g in (runs, chat, home, ends)}
+def page():
+    print("== each answer of the mock is an answer of the tutorial ==")
+    import importlib.util
+    import re
+    spec = importlib.util.spec_from_file_location("mock_device", MOCK)
+    mock = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mock)
+    with open(os.path.join(td.REPO, "docs", "tutorial.md")) as f:
+        text = f.read()
+    typed = "\n".join(re.findall(r"```bash\n(.*?)```", text, re.S)).lower()
+    for words, reply in mock.ANSWERS:
+        check("the tutorial has a command with the words '%s'" % words, words in typed, words)
+        check("the tutorial shows the answer for '%s'" % words,
+              all(line in text for line in reply.splitlines()), reply)
+        got = mock.answer([{"role": "user", "content": "Please: %s?" % words.upper()}])
+        check("the mock answers a text with '%s', in any case, with that answer" % words, got == reply, got)
+    sky = [{"role": "system", "content": "Answer in one short sentence. No lists."},
+           {"role": "user", "content": "why is the sky blue?"}]
+    check("with an agent that asks for one short sentence, the sky question gets the short answer of the page",
+          mock.answer(sky) == mock.TERSE and mock.TERSE in text, mock.answer(sky))
+    check("the short answer is for the sky question only",
+          mock.answer([sky[0], {"role": "user", "content": "what is a list?"}]) == dict(mock.ANSWERS)["what is a list"])
+    check("the last text decides: an earlier question does not",
+          mock.answer([{"role": "user", "content": "why is the sky blue?"}, {"role": "assistant", "content": "x"},
+                       {"role": "user", "content": "and a tuple?"}]) == dict(mock.ANSWERS)["tuple"])
+    check("the fixed sentence for every other text is on the page",
+          mock.answer([{"role": "user", "content": "zzz"}]) == mock.DEFAULT and mock.DEFAULT in text)
+    check("the three choices of ttt options are on the page",
+          all(o["label"] in text and o["detail"] in text for o in mock.DINNER))
+
+
+GROUPS = {g.__name__: g for g in (runs, chat, home, ends, page)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
