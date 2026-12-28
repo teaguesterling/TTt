@@ -121,13 +121,25 @@ HELP = {
              "delete, clear (remove the messages) and rewind (remove the last N turns, 1 if "
              "not given) change one; edit opens it in $VISUAL or $EDITOR; list shows the "
              "threads of this terminal. A failed call or a ctrl-c stores nothing. To send a "
-             "word such as list as a message: ttt chat -- list." + FAST, [
+             "word such as list as a message: ttt chat -- list. A value of a variable whose "
+             "name is a secret (KEY, TOKEN, SECRET, PASSW, and the secrets.scrub and tools.deny "
+             "settings) is replaced by [NAME] before a text is sent or stored." + FAST, [
                  ("-t, --thread THREAD",
                   "The thread: N is thread N of this terminal (made if it is not there), + a "
                   "new thread, +NAME a new thread with a name, - the thread before, NAME a "
                   "thread by its full name (work-3), and a value with a / a transcript file, "
-                  "which ttt never removes. A transcript file can name MCP files, and those "
-                  "start programs: use one only from a place that you trust."),
+                  "which ttt never removes."),
+                 ("-Y, --trusted",
+                  "Let the settings of a transcript file act, and sign them. A transcript "
+                  "file can name an agent, MCP files, a config or a device: those start "
+                  "programs or say where your text goes. ttt lets such a setting act by itself "
+                  "only when it is a name of your own config, when ttt wrote it for you (ttt "
+                  "signs what it writes), or when this call gives it again. Else ttt stops."),
+                 ("-U, --untrusted", "Go on without the settings of the transcript file."),
+                 ("--trust VALUE",
+                  "The policy: known (default, as above), ask (a question on the terminal), "
+                  "warn (one line, then go on), all, none, or a list of agent, mcp, config, "
+                  "device that may act. The chat.trust setting gives the default."),
                  ("--all", "With list: the threads of every terminal."),
                  ("--force", "With save: write over a file that exists."),
                  TEMPLATE, SMART]),
