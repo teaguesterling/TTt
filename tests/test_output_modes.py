@@ -899,6 +899,18 @@ def lead2():
     p.communicate(timeout=20)
     check("image --out - stopped by SIGTERM during the render: its file is removed",
           made and ours() == [] and p.returncode != 0, (made, ours(), p.returncode))
+    for flag in ("--tmp", "--out=-"):
+        os.remove(h.tiiny_log)
+        p = subprocess.Popen([td.TTT, "-C", "unit-a", "image", "x", flag], env=dict(env, TMPDIR=tmp),
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+        until = time.time() + 10
+        while not os.path.exists(h.tiiny_log) and time.time() < until:
+            time.sleep(0.1)
+        made = ours()
+        os.killpg(p.pid, signal.SIGHUP)
+        p.communicate(timeout=20)
+        check("image %s stopped by SIGHUP during the render: no file is left" % flag,
+              made and ours() == [] and p.returncode != 0, (made, ours(), p.returncode))
     dev.stop()
 
     h = Home()
