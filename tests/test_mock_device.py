@@ -162,6 +162,18 @@ def home():
     check("the temp folder is gone", r.left() == [], r.left())
 
 
+SLOW = r"""
+import runpy, subprocess, sys, time
+start = subprocess.Popen.__init__
+def slow(self, *a, **k):
+    start(self, *a, **k)
+    time.sleep(1)
+subprocess.Popen.__init__ = slow
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
 def ends():
     print("== when the script ends, nothing is left ==")
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
@@ -222,6 +234,34 @@ def ends():
         if alive(int(words[0])):
             os.kill(int(words[0]), signal.SIGKILL)
     p.wait()
+    # A signal can come while the script still starts its command. SLOW makes that
+    # moment one second long: the command runs, and the script does not have it yet.
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        r = Reader()
+        p = subprocess.Popen([sys.executable, "-c", SLOW, MOCK, "bash", "-c", 'echo "$$ $TIINY_HOST"; exec sleep 300'],
+                             env=r.env, cwd=r.tmp.name, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True, start_new_session=True)
+        words = p.stdout.readline().split()
+        child = int(words[0]) if len(words) == 2 and words[0].isdigit() else 0
+        if child:
+            os.kill(p.pid, sig)
+        try:
+            rc = p.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            rc = None
+            p.kill()
+            p.wait()
+        until = time.time() + 5
+        while child and alive(child) and time.time() < until:
+            time.sleep(0.1)
+        gone = bool(child) and not alive(child)
+        if child and not gone:  # it holds the stderr of the script open
+            os.kill(child, signal.SIGKILL)
+        err = p.stderr.read()
+        check("%s while the script starts its command: the script ends, with no trace" % sig.name,
+              child and rc is not None and rc != 0 and "Traceback" not in err, (words, rc, err))
+        check("%s while the script starts its command: the command is gone, and the temp folder"
+              % sig.name, gone and r.left() == [], (child, gone, r.left()))
     r = Reader()
     out = r.sh('echo "$TIINY_HOST"')
     check("after a command that ends by itself: no device, no temp folder",
