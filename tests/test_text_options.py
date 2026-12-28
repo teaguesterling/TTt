@@ -458,7 +458,87 @@ def findings():
     slow.stop()
 
 
-GROUPS = {f.__name__: f for f in (think, tokens, as_, dialog, findings)}
+def cutoff():
+    print("== -x / --cutoff LEVEL: what a cut answer does ==")
+    import json
+    h = Home()
+    dev = FakeDevice(running=[CHAT], finish="length", reply="a cut answer").start()
+    env = h.legacy(dev, TTT_CHAT_SCOPE="t")
+    calls = nine(h)
+    line = "the answer stops at the limit of"
+    # level -> (answer on stdout, warning on stderr, exit code)
+    want = {"ok": (True, False, 0), "warn": (True, True, 0), "error": (True, True, 4), "fail": (False, True, 4)}
+    for name in ("ask", "prompt", "judge", "review", "code", "chat"):
+        argv = calls[name][0]
+        r = h.ttt(*argv, env=env)
+        check("%s with no --cutoff: the answer, the warning, and exit code 4" % name,
+              r[0] == 4 and r[1].startswith("a cut answer") and r[2].count(line) == 1, r)
+        for level, (answer, warning, code) in want.items():
+            r = h.ttt(argv[0], "--cutoff", level, *argv[1:], env=env)
+            check("%s --cutoff %s: %s, %s, exit code %d"
+                  % (name, level, "the answer" if answer else "no answer", "the warning" if warning else "no warning", code),
+                  r[0] == code and ("a cut answer" in r[1]) is answer and (r[1] == "" or answer)
+                  and r[2].count(line) == (1 if warning else 0), r)
+    r = h.ttt("-x", "ok", "ask", "why?", env=env)
+    check("-x before the command is --cutoff", r[0] == 0 and r[2] == "", r)
+    r = h.ttt("ask", "why?", "-x", "fail", env=env)
+    check("-x behind the command, too", r[0] == 4 and r[1] == "" and line in r[2], r)
+    r = h.ttt("ask", "--cutoff=warn", "why?", env=env)
+    check("the = spelling works", r[0] == 0 and line in r[2], r)
+    for level in ("warn", "error", "fail"):
+        r = h.ttt("-q", "ask", "--cutoff", level, "why?", env=env)
+        check("-q hides the warning of --cutoff %s and keeps its exit code" % level,
+              r[2] == "" and r[0] == want[level][2], r)
+    r = h.ttt("ask", "why?", env=dict(env, TTT_CHAT_CUTOFF="warn"))
+    check("the setting chat.cutoff gives the level", r[0] == 0 and line in r[2], r)
+    r = h.ttt("ask", "--cutoff", "fail", "why?", env=dict(env, TTT_CHAT_CUTOFF="ok"))
+    check("the flag wins over the setting", r[0] == 4 and r[1] == "", r)
+    r = h.ttt("ask", "why?", env=dict(env, TTT_CUTOFF="ok"))
+    check("TTT_CUTOFF from the environment is not a setting: the default stays", r[0] == 4, r)
+    for argv, e in ((["ask", "--cutoff", "loud", "why?"], env), (["ask", "--cutoff"], env),
+                    (["ask", "--cutoff=", "why?"], env), (["ask", "why?"], dict(env, TTT_CHAT_CUTOFF="loud"))):
+        n = len(dev.requests)
+        r = h.ttt(*argv, env=e)
+        check("`ttt %s`%s: exit 2, the device is not asked" % (" ".join(argv), "" if e is env else " with chat.cutoff=loud"),
+              r[0] == 2 and ("ok, warn, error or fail" in r[2] or "needs a value" in r[2]) and not chats(dev, n), r)
+    r = h.ttt("say", "--cutoff", "ok", "hi", env=env)
+    check("--cutoff on a command that asks no chat model: exit 2", r[0] == 2 and "--cutoff" in r[2], r)
+    r = h.ttt("config", "set", "chat.cutoff", "fail", env=env)
+    got = h.ttt("config", "get", "chat.cutoff", env=env)
+    check("ttt config set chat.cutoff fail stores it", r[0] == 0 and got[1].strip() == "fail", (r, got))
+    r = h.ttt("config", "set", "chat.cutoff", "loud", env=env)
+    check("ttt config set chat.cutoff loud: refused", r[0] != 0 and "chat.cutoff" in r[2] + r[1], r)
+    h.ttt("config", "unset", "chat.cutoff", env=env)
+
+    r = h.ttt("ask", "--as", "html", "why?", env=env)
+    check("--as html of a cut answer: the page with the answer, and exit code 4",
+          r[0] == 4 and "</html>" in r[1] and "a cut answer" in r[1], r)
+    r = h.ttt("ask", "--as", "html", "--cutoff", "fail", "why?", env=env)
+    check("--as html --cutoff fail: no page, exit code 4", r[0] == 4 and r[1] == "", r)
+    r = h.ttt("ask", "--json", "--text", "a", "--text", "b", env=env)
+    rows = [json.loads(x) for x in r[1].splitlines() if x.strip()]
+    check("two inputs, both cut: both results are there, the run goes on, exit code 4",
+          r[0] == 4 and len(rows) == 2 and all(x.get("result") == "a cut answer" for x in rows), r)
+    r = h.ttt("ask", "--text", "a", "--text", "b", "--cutoff", "fail", env=env)
+    check("two inputs with --cutoff fail: an ERROR line for each, exit code 4",
+          r[0] == 4 and r[1].count("ERROR\t") == 2 and "a cut answer" not in r[1], r)
+    dev.stop()
+
+    whole = FakeDevice(running=[CHAT], reply="a whole answer").start()
+    env = h.legacy(whole, TTT_CHAT_SCOPE="t")
+    for level in ("ok", "warn", "error", "fail"):
+        r = h.ttt("ask", "--cutoff", level, "why?", env=env)
+        check("an answer that is not cut, with --cutoff %s: the answer, exit code 0, no word on stderr" % level,
+              r == (0, "a whole answer\n", ""), r)
+    r = h.ttt("code", "--cutoff", "fail", "x", env=env)
+    check("code --cutoff fail with a whole answer prints it", r[0] == 0 and "a whole answer" in r[1], r)
+    r = h.ttt("ask", "--help", env=env)
+    check("the help of ask names --cutoff and its four levels",
+          "--cutoff" in r[1] and all(w in r[1] for w in ("ok", "warn", "error", "fail")), r)
+    whole.stop()
+
+
+GROUPS = {f.__name__: f for f in (think, tokens, as_, dialog, findings, cutoff)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
