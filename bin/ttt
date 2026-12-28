@@ -2248,6 +2248,10 @@ PYEOF
         terminal) VIA=terminal;;
         *) echo "ttt $cmd: --via takes zenity, terminal, browser or tk, not '$VIA_ARG'" >&2; exit 2;;
       esac
+      # --out FILE: the answer goes to FILE. Checked before the device is asked.
+      if [ -n "$OUT_ARG" ] && [ ! -d "$(dirname -- "$OUT_ARG")" ]; then
+        echo "ttt $cmd: --out: no such folder: $(dirname -- "$OUT_ARG")" >&2; exit 2
+      fi
     elif [ -n "$AS_ARG$VIA_ARG" ]; then
       echo "ttt prompt: --via is for ttt dialog (or ttt prompt --dialog)" >&2; exit 2
     fi
@@ -2277,9 +2281,14 @@ PYEOF
     # refuses to pass off an empty reply from a thinking model as an answer.
     ANSWER="$(device_chat "$FULL" "$cmd")" || exit 1
     show() { printf '%s' "$ANSWER" | "$PY" "$HERE/tiiny-show.py" "$@"; }
-    # A person who reads this terminal sees the layout once; a pipe always gets
-    # the answer as the model wrote it.
-    if [ "$VIA" = terminal ] && [ "$SHOW_AS" = rich ] && [ -t 1 ]; then
+    # The answer is written once. A person who reads this terminal sees the layout
+    # once; a pipe always gets the answer as the model wrote it. When a window
+    # shows the answer, a terminal on stdout gets nothing. With --out FILE (in a
+    # dialog), the file gets the answer and stdout gets it only as the terminal view.
+    if [ -n "$VIA" ] && [ -n "$OUT_ARG" ]; then printf '%s\n' "$ANSWER" > "$OUT_ARG"; fi
+    if [ -n "$VIA" ] && [ "$VIA" != terminal ] && { [ -t 1 ] || [ -n "$OUT_ARG" ]; }; then
+      :
+    elif [ "$VIA" = terminal ] && [ "$SHOW_AS" = rich ] && [ -t 1 ]; then
       show layout --colour || printf '%s' "$ANSWER"; echo
     else
       printf '%s\n' "$ANSWER"
