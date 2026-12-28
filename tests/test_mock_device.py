@@ -193,6 +193,34 @@ def ends():
         check("%s: the temp folder is gone" % sig.name, r.left() == [], r.left())
         if alive(child):
             os.kill(child, signal.SIGKILL)
+    # The kernel can give a signal to any thread. The thread of the device takes it here.
+    import ctypes
+    import platform
+    number = {"x86_64": 234, "aarch64": 131}.get(platform.machine())
+    r = Reader()
+    p = r.start('echo "$$ $TIINY_HOST"; exec sleep 300')
+    words = p.stdout.readline().split()
+    others = [int(t) for t in os.listdir("/proc/%d/task" % p.pid) if int(t) != p.pid]
+    if number is None or len(words) != 2 or not others:
+        check("SIGTERM to another thread of the script: the test can run here", False, (number, words, others))
+        p.kill()
+    else:
+        ctypes.CDLL(None, use_errno=True).syscall(number, p.pid, others[0], int(signal.SIGTERM))
+        try:
+            rc = p.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            rc = None
+            p.kill()
+        check("SIGTERM that another thread of the script takes: the script ends all the same",
+              rc is not None and rc != 0, rc)
+        until = time.time() + 5
+        while alive(int(words[0])) and time.time() < until:
+            time.sleep(0.1)
+        check("…and the command, the device and the temp folder are gone",
+              not alive(int(words[0])) and not listens(words[1]) and r.left() == [], (words, r.left()))
+        if alive(int(words[0])):
+            os.kill(int(words[0]), signal.SIGKILL)
+    p.wait()
     r = Reader()
     out = r.sh('echo "$TIINY_HOST"')
     check("after a command that ends by itself: no device, no temp folder",
