@@ -205,6 +205,12 @@ def save(root, scope, words):
         raise th.ChatError("%s exists; --force overwrites it" % target)
     lines = thread.lines()
     _, stored, _ = thread.read()
+    if not vouched(thread, stored) and th.trusted_place(target):
+        # ttt's own folder is trusted: a copy there must not make these settings act.
+        raise th.ChatError("this transcript sets: %s\n  ttt did not write these settings for you, so ttt does not "
+                           "copy them to its own folder of saved chats.\n  Continue the transcript with -Y first, "
+                           "or name a file to save to." % " ".join("%s=%s" % (k, t.printable(v))
+                                                                  for k, v in risky(stored)), 2)
     if risky(stored) and vouched(thread, stored) and not th.trusted_place(target):
         # ttt signs what it wrote for you, so the copy continues with no trust flag.
         last = max(i for i, line in enumerate(lines) if "set" in line)
