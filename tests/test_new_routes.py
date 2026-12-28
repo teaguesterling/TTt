@@ -165,6 +165,25 @@ def classify():
           "loading" in r[2] and not raw(r[2]), r)
     dev.stop()
 
+    # N1: a label is stripped before it is sent, as it is before it is checked.
+    dev = FakeDevice(running=[CHAT], installed=[CHAT, D3]).start()
+    env = h.legacy(dev)
+    h.ttt("classify", "Which team?", text, "--option", " a=x", "--option", "b", env=env)
+    check("--option ' a=x' sends the label `a`, not ` a`",
+          list(list(sent(dev)["questions"].values())[0]["criteria"]) == ["a", "b"],
+          sent(dev))
+    h.ttt("classify", "How bad?", text, "--level", " x", "--level", "y ", env=env)
+    check("--level ' x' sends `x`, not ` x`",
+          list(sent(dev)["questions"].values())[0]["criteria"] == ["x", "y"], sent(dev))
+    dev.stop()
+
+    # N2: the `ttt load` hint for a model that vanished prints its name without control characters.
+    dev = FakeDevice(running=[EVIL], installed=[EVIL], gone=True).start()
+    r = h.ttt("ask", "hi", "--model", EVIL, env=h.legacy(dev))
+    check("the `run ttt load` hint prints the model's name without control characters",
+          "ttt load" in r[2] and not raw(r[2]), r)
+    dev.stop()
+
 
 def fits():
     print("== fits: would this model load without unloading another? ==")
