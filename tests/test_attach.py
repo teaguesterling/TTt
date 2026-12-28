@@ -11,7 +11,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # `python3 -I` drops the script's directory
 import test_device as td  # noqa: E402
-from fakedevice import CHAT, FakeDevice  # noqa: E402
+import fakedevice  # noqa: E402
+from fakedevice import CHAT, OCR, FakeDevice  # noqa: E402
 from test_device import Home, check  # noqa: E402
 
 NOTES = "milk\neggs\n"
@@ -169,7 +170,143 @@ def at():
     dev.stop()
 
 
-GROUPS = {f.__name__: f for f in (text, at)}
+PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(256))
+VIS = "acme/Vision-1"          # a picture model that is in no role list
+fakedevice.TYPES[VIS] = "Image-Text-to-Text"
+
+
+def raw(h, rel, data):
+    path = os.path.join(h.root, rel)
+    with open(path, "wb") as f:
+        f.write(data)
+    return path
+
+
+def bodies(dev, n):
+    return [q["body"] for q in dev.requests[n:] if q["path"].endswith("/chat/completions")]
+
+
+def url(data, kind="png"):
+    import base64
+    return "data:image/%s;base64,%s" % (kind, base64.b64encode(data).decode())
+
+
+def picture():
+    print("== --attach with a picture ==")
+    h = Home()
+    dev = FakeDevice(running=[OCR]).start()
+    env = h.legacy(dev)
+    png = raw(h, "p.png", PNG)
+    jpg = raw(h, "photo.JPG", b"\xff\xd8\xff" + PNG)
+    notes = h.write("notes.txt", NOTES)
+
+    r, c = sent(h, dev, env, "ask", "-a", png, "what is it?")
+    check("ask -a p.png: the content is a list: the text, then the picture as a data URL",
+          r[0] == 0 and c and c[-1] == [{"type": "text", "text": "what is it?"},
+                                        {"type": "image_url", "image_url": {"url": url(PNG)}}], (r, c))
+    r, c = sent(h, dev, env, "ask", "-a", jpg, "what is it?")
+    check("a .JPG file goes as image/jpeg",
+          r[0] == 0 and c and isinstance(c[-1], list) and len(c[-1]) == 2
+          and c[-1][1]["image_url"]["url"] == url(b"\xff\xd8\xff" + PNG, "jpeg"), (r, c))
+    r, c = sent(h, dev, env, "ask", "-a", notes, "-a", png, "-a", jpg, "compare")
+    check("a text file and two pictures: the block is in the text part, the pictures follow in order",
+          r[0] == 0 and c and isinstance(c[-1], list) and c[-1][0] == {"type": "text", "text": "compare\n\n" + block("notes.txt", NOTES)}
+          and [p["image_url"]["url"] for p in c[-1][1:]] == [url(PNG), url(b"\xff\xd8\xff" + PNG, "jpeg")], (r, c))
+    r, c = sent(h, dev, env, "ask", "what is on @./p.png?")
+    check("@./p.png in the words: the name in the text, and the picture",
+          r[0] == 0 and c and c[-1] == [{"type": "text", "text": "what is on p.png?"},
+                                        {"type": "image_url", "image_url": {"url": url(PNG)}}], (r, c))
+    for cmd in (("prompt",), ("dialog", "--via", "terminal")):
+        r, c = sent(h, dev, env, *cmd, "-a", png, "what is it?")
+        check("%s -a p.png sends the picture as ask does" % cmd[0],
+              r[0] == 0 and c and isinstance(c[-1], list) and c[-1][1:] == [{"type": "image_url", "image_url": {"url": url(PNG)}}],
+              (r, c))
+    r, c = sent(h, dev, env, "ask", "-a", notes, "sum up")
+    check("a call with only a text file still sends the content as one string", r[0] == 0 and c and isinstance(c[-1], str), (r, c))
+    empty = raw(h, "empty.png", b"")
+    os.mkfifo(os.path.join(h.root, "pipe.png"))
+    for name, why in (("missing.png", "no such file"), ("pipe.png", "is not a regular file"), ("empty.png", "is empty")):
+        n = len(dev.requests)
+        r = h.ttt("ask", "-a", os.path.join(h.root, name), "hi", env=env)
+        check("ask -a %s: exit 2, the reason, and the device is not asked" % name,
+              r[0] == 2 and why in r[2] and not posts(dev, n), (r, posts(dev, n)))
+    # The helpers of --code and --librarian get the question on their command line,
+    # which other users of the machine can read. No file content may go there.
+    for argv in (("--code", "-a", png, "hi"), ("--librarian", "-a", notes, "hi"), ("--code", "-a", notes, "hi"),
+                 ("--path", h.root, "-a", notes, "hi"), ("--code", "read @./notes.txt")):
+        n = len(dev.requests)
+        r = h.ttt("ask", *argv, env=env)
+        check("ask %s with an attachment: exit 2, and the device is not asked" % argv[0],
+              r[0] == 2 and "--attach" in r[2] and "--code" in r[2] and "--librarian" in r[2]
+              and not posts(dev, n), (r, posts(dev, n)))
+    dev.errors = {"/v1/chat/completions": "/v1/chat/completions"}
+    r = h.ttt("ask", "-a", png, "hi", env=env)
+    check("the device refuses the request: exit 1, no trace", r[0] == 1 and "Traceback" not in r[2] and r[2].strip(), r)
+    dev.stop()
+
+
+def model():
+    print("== the model for a message with a picture ==")
+    h = Home()
+    png = raw(h, "p.png", PNG)
+    notes = h.write("notes.txt", NOTES)
+
+    def run(running, installed, *argv, setting=None):
+        dev = FakeDevice(running=running, installed=installed).start()
+        env = h.legacy(dev)
+        if setting:
+            h.ttt("config", "set", *setting, env=env)
+        n = len(dev.requests)
+        r = h.ttt(*argv, env=env)
+        if setting:
+            h.ttt("config", "unset", setting[0], env=env)
+        dev.stop()
+        return r, [b["model"] for b in bodies(dev, n)], dev, n
+
+    r, asked, dev, n = run([CHAT], [CHAT, OCR], "ask", "-a", png, "what is it?")
+    check("a text-only model is loaded: the picture model is loaded and asked, and one line names both",
+          r[0] == 0 and asked == [OCR] and dev.running == [OCR] and OCR in r[2] and CHAT in r[2]
+          and len([x for x in r[2].splitlines() if "picture" in x]) == 1, (r, asked, dev.running))
+    r, asked, dev, n = run([CHAT], [CHAT, OCR], "ask", "-q", "-a", png, "what is it?")
+    check("-q hides that line", r[0] == 0 and asked == [OCR] and r[2] == "", (r, asked))
+    r, asked, dev, n = run([OCR], [CHAT, OCR], "ask", "-a", png, "what is it?")
+    check("a picture model is loaded: nothing is started or stopped, and no line",
+          r[0] == 0 and asked == [OCR] and not posts_of(dev, n, "/start") and not posts_of(dev, n, "/stop")
+          and "picture" not in r[2], (r, asked))
+    r, asked, dev, n = run([], [CHAT, VIS], "ask", "-a", png, "what is it?", setting=("ocr.model", VIS))
+    check("no chat model loaded: the picture model of the setting ocr.model is loaded, not the fast model",
+          r[0] == 0 and asked == [VIS] and dev.running == [VIS], (r, asked, dev.running))
+    r, asked, dev, n = run([VIS], [CHAT, VIS], "ask", "-a", png, "what is it?", setting=("ocr.model", VIS))
+    check("the model of the setting ocr.model is loaded: it is asked, and nothing is started",
+          r[0] == 0 and asked == [VIS] and not posts_of(dev, n, "/start"), (r, asked))
+    r, asked, dev, n = run([CHAT], [CHAT, OCR, VIS], "ask", "-m", VIS, "-a", png, "what is it?")
+    check("--model names the model for the picture", r[0] == 0 and asked == [VIS], (r, asked))
+    r, asked, dev, n = run([CHAT], [CHAT, OCR], "ask", "-a", png, "what is it?", setting=("model", CHAT))
+    check("the setting model does not keep a picture on a text-only model", r[0] == 0 and asked == [OCR], (r, asked))
+    r, asked, dev, n = run([CHAT], [CHAT, OCR], "ask", "--fast", "-a", png, "what is it?")
+    b = bodies(dev, n)
+    check("--fast with a picture: the picture model, reasoning off, and no line about the fast model",
+          r[0] == 0 and asked == [OCR] and b and b[-1].get("enable_thinking") is False
+          and "wants the fast model" not in r[2], (r, asked, b))
+    r, asked, dev, n = run([CHAT], [CHAT, OCR], "prompt", "-a", png, "what is it?")
+    check("prompt with a picture swaps as ask does", r[0] == 0 and asked == [OCR] and dev.running == [OCR], (r, asked))
+    r, asked, dev, n = run([], [CHAT, OCR], "prompt", "-a", png, "what is it?")
+    check("prompt with a picture and nothing loaded starts one model only",
+          r[0] == 0 and asked == [OCR] and len(posts_of(dev, n, "/start")) == 1, (r, asked, posts_of(dev, n, "/start")))
+    r, asked, dev, n = run([CHAT], [CHAT], "ask", "-a", png, "what is it?")
+    check("no picture model installed: exit 1, the message names the role ocr, nothing is started or stopped",
+          r[0] == 1 and "no ocr model" in r[2] and not posts_of(dev, n, "/start") and not posts_of(dev, n, "/stop")
+          and dev.running == [CHAT], (r, dev.running))
+    r, asked, dev, n = run([CHAT], [CHAT, OCR], "ask", "-a", notes, "sum up")
+    check("a call with only a text file stays on the loaded model",
+          r[0] == 0 and asked == [CHAT] and not posts_of(dev, n, "/start"), (r, asked))
+
+
+def posts_of(dev, n, verb):
+    return [q["path"] for q in dev.requests[n:] if q["method"] == "POST" and q["path"].endswith(verb)]
+
+
+GROUPS = {f.__name__: f for f in (text, at, picture, model)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
