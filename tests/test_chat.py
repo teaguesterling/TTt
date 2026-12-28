@@ -1239,6 +1239,12 @@ def trust():
         os.environ.pop(n, None) if v is None else os.environ.__setitem__(n, v)
     check("with the no-key mark, ttt does not ask the vendor CLI for a key either: it names -Y and -C",
           why and not asked and "-Y" in why and "-C" in why, (why, asked))
+    with open(os.path.join(k.cwd, "esc.jsonl"), "w") as f:
+        f.write(json.dumps({"ttt_chat": 1, "name": "esc", "scope": "test", "created": "x"}) + "\n"
+                + json.dumps({"set": {"model": "m\x1b]0;TITLE\x07\x1b[31m", "agent": "a\x1b[2Jb", "mcp": ["t\x9bx"]}}) + "\n")
+    r = k.ttt("chat", "-U", "-t", "./esc.jsonl")
+    check("the status of a transcript file prints no control character of its settings",
+          r[0] == 0 and "model: m" in r[1] and not any(c in r[1] for c in "\x1b\x07\x9b"), r)
     uid = os.getuid()
     far = th.scope_now({"TMUX": "/elsewhere/tmux-%d/default,1,0" % uid}, tmux=lambda: "w")["name"]
     near = th.scope_now({"TMUX": "/elsewhere/tmux-%d/default,1,0" % uid, "TMUX_TMPDIR": "/elsewhere"},
