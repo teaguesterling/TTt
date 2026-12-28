@@ -230,7 +230,48 @@ def page():
           all(o["label"] in text and o["detail"] in text for o in mock.DINNER))
 
 
-GROUPS = {g.__name__: g for g in (runs, chat, home, ends, page)}
+PROBE = r"""
+import os, socket, sys, time
+host, port = os.environ["TIINY_HOST"].rsplit(":", 1)
+def talk(data, wait):
+    s = socket.create_connection((host, int(port)), timeout=5)
+    s.sendall(data)
+    s.settimeout(wait)
+    began, got = time.time(), b""
+    try:
+        while True:
+            piece = s.recv(65536)
+            if not piece:
+                break
+            got += piece
+    except socket.timeout:
+        return "open", time.time() - began
+    return got.split(b"\r\n")[0].decode(), time.time() - began
+big = b"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nContent-Length: 99999999\r\n\r\n{}"
+print("big", *talk(big, 8))
+print("slow", *talk(b"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\n", 40))
+print("part", *talk(b"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nContent-Length: 50\r\n\r\n{", 40))
+"""
+
+
+def limits():
+    print("== the mock ends a request that is too large or too slow ==")
+    r = Reader()
+    with open(os.path.join(r.tmp.name, "probe.py"), "w") as f:
+        f.write(PROBE)
+    out = r.mock(sys.executable, os.path.join(r.tmp.name, "probe.py"))
+    got = {line.split()[0]: line.partition(" ")[2] for line in out[1].splitlines() if line.strip()}
+    check("a request that says it has 100 MB gets 413 at once, and the mock reads none of it",
+          got.get("big", "").startswith("HTTP/1.0 413") and float(got["big"].split()[-1]) < 5, (got, out[2]))
+    for name, what in (("slow", "headers that never end"), ("part", "a body that never comes")):
+        said = got.get(name, "open 0")
+        check("%s: the mock closes the connection in about 20 seconds" % what,
+              not said.startswith("open") and 10 < float(said.split()[-1]) < 35, (got, out[2]))
+    out = r.sh('ttt prompt "hello there"')
+    check("a usual request still gets its answer", out[0] == 0 and "canned answer" in out[1], out)
+
+
+GROUPS = {g.__name__: g for g in (runs, chat, home, ends, page, limits)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
