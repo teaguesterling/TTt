@@ -50,6 +50,14 @@ def main():
     check("`say --voice-list --volume x` is bad usage, not a voice list", r[0] == 2 and r[1] == "", r)
     r = h.ttt("say", "--voice-list", env=env)
     check("`say --voice-list` still lists", r[0] == 0 and r[1].strip() != "", r)
+    bad = dict(env, TTT_VOLUME="abc")
+    r = h.ttt("say", "--voice-list", "--play", env=bad)
+    check("a bad TTT_VOLUME in the environment does not stop a list flag",
+          r[0] == 0 and r[1].strip() != "", r)
+    r = h.ttt("say", "--voice-list", "--play", "--volume", "500", env=bad)
+    check("a bad --volume value with a list flag still exits 2", r[0] == 2 and r[1] == "", r)
+    r = h.ttt("say", "--voice-list", "--volume", "50", env=bad)
+    check("--volume without --play with a list flag is still bad usage", r[0] == 2 and r[1] == "", r)
 
     print("\n%d cases: %d passed, %d failed, 0 skipped"
           % (td.passed + td.failed, td.passed, td.failed))

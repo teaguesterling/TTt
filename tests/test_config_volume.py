@@ -357,6 +357,19 @@ def config_fixes():
     check("a different TTT_DEVICE from the shell is still reported",
           r[0] == 0 and "TTT_DEVICE=sym in your shell still wins" in r[2], r)
 
+    # The shell value wins whatever the file held before: warn when it differs from the new default.
+    h.ttt("config", "default", "two", env=env)
+    r = h.ttt("config", "default", "two2", env=dict(env, TTT_DEVICE="two"))
+    check("a shell value equal to the file's old default is still reported",
+          r[0] == 0 and "TTT_DEVICE=two in your shell still wins" in r[2], r)
+    r = h.ttt("config", "default", "--none", env=dict(env, TTT_DEVICE="two"))
+    check("--none reports a shell value that equals the file's old default",
+          r[0] == 0 and "TTT_DEVICE=two in your shell still wins" in r[2], r)
+    h.ttt("config", "default", "two", env=env)
+    r = h.ttt("config", "default", "two2", env=dict(env, TTT_DEVICE="two2"))
+    check("a shell value equal to the new default is not reported",
+          r[0] == 0 and "still wins" not in r[2], r)
+
     # A devices.toml entry with a config that is not text uses no file: remove goes on.
     h.write(".config/ttt/devices.toml", '[[device]]\nname = "odd"\nip = "192.0.2.9"\nconfig = 5\n')
     r = h.ttt("config", "remove", "two2", env=env)

@@ -1014,7 +1014,8 @@ if [ -n "$VOLUME_ARG" ] && [ "$PLAY" = 0 ]; then
   echo "ttt $cmd: --volume goes with --play" >&2; exit 2
 fi
 VOLUME="${VOLUME_ARG:-${TTT_VOLUME:-100}}"; VOLUME="${VOLUME%\%}"
-if [ "$PLAY" = 1 ]; then
+# A list flag plays nothing, so a bad TTT_VOLUME does not stop it; a bad --volume does.
+if [ "$PLAY" = 1 ] && { [ -n "$VOLUME_ARG" ] || [ -z "$LIST_ARG" ]; }; then
   case "$VOLUME" in ""|*[!0-9]*|????*) VOLUME=101;; esac
   if [ "$((10#$VOLUME))" -gt 100 ]; then
     if [ -n "$VOLUME_ARG" ]; then echo "ttt $cmd: --volume takes a number from 0 to 100" >&2
