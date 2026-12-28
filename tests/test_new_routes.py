@@ -100,7 +100,16 @@ def classify():
                       ("a blank question", ["  ", text]),
                       ("the same --option twice", ["Q?", text, "--option", "a", "--option", "a"]),
                       ("the same label with another meaning",
-                       ["Q?", text, "--option", "a=x", "--option", "a=y"])):
+                       ["Q?", text, "--option", "a=x", "--option", "a=y"]),
+                      ("an empty label", ["Q?", text, "--option", "=x", "--option", "b"]),
+                      ("a blank label", ["Q?", text, "--option", " ", "--option", "b"]),
+                      ("labels that differ only by case",
+                       ["Q?", text, "--option", "Yes", "--option", "yes"]),
+                      ("labels that differ only by spaces at the ends",
+                       ["Q?", text, "--option", "a", "--option", " a "]),
+                      ("the same --level twice", ["Q?", text, "--level", "a", "--level", "a"]),
+                      ("a blank --level", ["Q?", text, "--level", "a", "--level", " "]),
+                      ("--level twice, by case", ["Q?", text, "--level", "Low", "--level", "low"])):
         r = h.ttt("classify", *args, env=env)
         check("%s is bad usage (2) in one line, and nothing is sent or loaded" % why,
               r[0] == 2 and len(r[2].strip().splitlines()) == 1 and not dev.requests
@@ -140,6 +149,20 @@ def classify():
     check("with a full NPU the answer comes, d3-lite is unloaded after, and the chat model is "
           "back", r[0] == 0 and sent(dev)["model"] == D3 and dev.running == [CHAT]
           and "unloaded %s; loading %s again" % (D3, CHAT) in r[2], (r, dev.running))
+    dev.stop()
+
+    # F7: the model names the device returns cannot drive the terminal, in the two lines
+    # that did not filter them: the restore failure, and the load notice.
+    dev = FakeDevice(running=[EVIL], installed=[EVIL, D3], npu={EVIL: 95, D3: 10},
+                     refuse=[EVIL]).start()
+    r = h.ttt("classify", "Is it?", text, "-R", env=h.legacy(dev))
+    check("the restore failure prints the evicted model's name without control characters",
+          "could not restore" in r[2] and not raw(r[2]), r)
+    dev.stop()
+    dev = FakeDevice(running=[CHAT], installed=[CHAT, EVIL]).start()
+    r = h.ttt("classify", "Is it?", text, "--model", EVIL, env=h.legacy(dev))
+    check("the load notice prints the model's name without control characters",
+          "loading" in r[2] and not raw(r[2]), r)
     dev.stop()
 
 
