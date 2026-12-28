@@ -328,7 +328,7 @@ device_error("an error event alone keeps the device's message", result, "NPU fel
 result, _ = served(body=b'event: error\ndata: model not loaded\n\n')
 device_error("a named SSE error event keeps its plain-text message", result, "model not loaded")
 result, _ = served(body=piece(text[:10], "length") + DONE)
-device_error("a reply cut off at the token limit is a device error", result, "--smart")
+device_error("a reply cut off at the token limit is a device error", result, "--max-tokens")
 result, _ = served(status=500)
 device_error("HTTP 500 is a device error", result, "500")
 (code, out, err), _ = served(
