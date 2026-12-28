@@ -72,7 +72,7 @@ def text():
     r, c = sent(h, dev, env, "ask", "-a", notes, stdin="from a pipe")
     check("the text from stdin with -a: the block follows it",
           r[0] == 0 and c and c[-1] == "from a pipe\n\n" + block("notes.txt", NOTES), (r, c))
-    for cmd in (("prompt",), ("dialog", "--via", "plain")):
+    for cmd in (("prompt",), ("dialog", "--via", "terminal")):
         r, c = sent(h, dev, env, *cmd, "-a", notes, "sum up")
         check("%s -a FILE sends the same message as ask" % cmd[0],
               r[0] == 0 and c and c[-1] == "sum up\n\n" + block("notes.txt", NOTES), (r, c))
