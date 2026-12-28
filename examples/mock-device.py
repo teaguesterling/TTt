@@ -137,7 +137,11 @@ def main(argv):
             if sys.stdin.isatty():
                 signal.signal(signal.SIGINT, lambda *_: None)  # ctrl-c is for the shell
         child = subprocess.Popen(argv or ["bash"], env=env, cwd=c.cwd)
-        return child.wait()
+        while True:  # in short waits: a signal that another thread took is seen between two of them
+            try:
+                return child.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
     except KeyboardInterrupt:
         return 130
     except OSError as e:
