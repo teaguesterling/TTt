@@ -122,8 +122,9 @@ def status(thread):
     for key in th.KEYS:
         if settings.get(key):
             value = settings[key]
-            out.append("%s: %s" % (key.replace("_", "-"), " ".join(value) if isinstance(value, list)
-                                   else "yes" if value is True else value))
+            # A transcript file is data: its values must not drive the terminal.
+            out.append("%s: %s" % (key.replace("_", "-"), t.printable(
+                " ".join(map(str, value)) if isinstance(value, list) else "yes" if value is True else str(value))))
     out.append("length: %d turn%s" % (turns, "" if turns == 1 else "s"))
     return "\n".join(out)
 
