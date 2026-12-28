@@ -251,6 +251,30 @@ class DeviceError(RuntimeError):
         self.kind, self.status = kind, status
 
 
+def runtime_dir(stable=False):
+    """ttt's own directory for files of one session: only the owner reads it.
+    `stable`: the same directory on every call, or an error; without it, the
+    last resort is a new directory for this call."""
+    import stat
+    import tempfile
+    base = os.environ.get("XDG_RUNTIME_DIR")
+    places = [os.path.join(base, "ttt")] if base and os.path.isdir(base) else []
+    places.append(os.path.join(tempfile.gettempdir(), "ttt-%d" % os.getuid()))
+    for path in places:             # one folder for every page, so old pages can be found
+        try:
+            os.makedirs(path, mode=0o700, exist_ok=True)
+            st = os.lstat(path)
+            if stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid():
+                os.chmod(path, 0o700)
+                return path
+        except OSError:
+            continue
+    if stable:
+        raise DeviceError("no directory of your own to keep files in: XDG_RUNTIME_DIR is not usable, and "
+                          "neither is %s" % places[-1], "config")
+    return tempfile.mkdtemp(prefix="ttt-")
+
+
 def _expand(path):
     return os.path.expanduser(path)
 
@@ -316,7 +340,42 @@ def host_only(addr):
     return addr if addr.count(":") > 1 else addr.split(":")[0]
 
 
+# Matched without regard to case. A floor, not a promise: secrets.scrub adds names.
+SECRET_NAMES = ("TIINY_AUTH_KEY", "*KEY*", "*TOKEN*", "*SECRET*", "*PASSW*", "*PWD*", "*PASSPHRASE*",
+                "*CREDENTIAL*", "*COOKIE*", "*AUTHORIZATION*", "*BEARER*", "*_DSN", "*WEBHOOK*")
+URL_PASSWORD = re.compile(r"(://[^/\s:@]+:)[^/\s@]+@")     # scheme://user:PASSWORD@host
+SECRET_MIN = 8      # a shorter value is not replaced: ordinary words would go
+
+
+def secret_name(name, environ=None):
+    """Is this the name of a variable whose value is a secret? The built-in
+    globs (not for ttt's own TTT_ and TL_ names, which hold paths and numbers),
+    the secrets.scrub setting, and the tools.deny setting."""
+    import fnmatch
+    environ = os.environ if environ is None else environ
+    own = environ.get("TTT_SECRETS_SCRUB", "").split() + environ.get("TTT_TOOLS_DENY", "").split()
+    if any(fnmatch.fnmatchcase(name, p) for p in own):
+        return True
+    return (not name.startswith(("TTT_", "TL_"))
+            and any(fnmatch.fnmatchcase(name.upper(), p) for p in SECRET_NAMES))
+
+
+def scrub(text, environ=None):
+    """The text with each secret value of the environment replaced by [NAME]
+    -> (text, the names replaced)."""
+    environ = os.environ if environ is None else environ
+    found = []
+    for name, value in sorted(environ.items(), key=lambda kv: -len(kv[1])):
+        if len(value) >= SECRET_MIN and value in text and secret_name(name, environ):
+            text = text.replace(value, "[%s]" % name)
+            found.append(name)
+    text, n = URL_PASSWORD.subn(r"\1[password]@", text)
+    return text, sorted(found) + (["a-password-in-a-URL"] if n else [])
+
+
 def _env_key():
+    if os.environ.get("TTT_KEY_NO_ENV") == "1":
+        return None     # ttt chat: a file picked this device, so the key of the environment is not for it
     key = os.environ.get("TIINY_AUTH_KEY")
     return (key, os.environ.get("TTT_KEY_SOURCE") or "TIINY_AUTH_KEY") if key else None
 
@@ -325,6 +384,11 @@ def _vendor_key(path):
     """(key, source) from the vendor CLI. Its output is never echoed: it holds the key."""
     if _env_key():
         return _env_key()
+    if os.environ.get("TTT_KEY_NO_ENV") == "1":
+        # The vendor CLI can answer with the key of your own login for any file. That is not measured, so
+        # ttt does not ask it: a key goes only to a device that you chose.
+        raise DeviceError("a transcript file picked the device of %s, so ttt gives it no key. Accept the file "
+                          "with -Y (--trusted), or give the device yourself with -C." % printable(path), "config")
     argv = ["tiiny", "--config", path, "auth", "key"]
     shown = "`%s`" % " ".join(map(shlex.quote, argv))
     try:
@@ -1092,15 +1156,19 @@ def tools_answer(messages, max_tokens, think=False):
     return done.stdout[:-1] if done.stdout.endswith("\n") else done.stdout
 
 
-def stream_reply(messages, max_tokens, route="", smart=False):
+def stream_reply(messages, max_tokens, route="", smart=False, into=None):
     """For `ttt code/review/judge`: print the reply as it arrives -> finish_reason.
 
     `route` names a woollama route; without one the device is called directly with
     its resident chat model, thinking off unless --smart. With tools nothing is
-    streamed: the answer is printed when the model has it.
+    streamed: the answer is printed when the model has it. `into`: a list that
+    gets the text of the answer, for a caller that keeps it.
     """
     if tools_on() and not route:
-        print(tools_answer(messages, max_tokens, None if smart else False))
+        answer = tools_answer(messages, max_tokens, None if smart else False)
+        print(answer)
+        if into is not None:
+            into.append(answer)
         return "stop"
     device = router() if route else resolve()
     model = route or device.require_chat_model()
@@ -1119,6 +1187,8 @@ def stream_reply(messages, max_tokens, route="", smart=False):
             print()  # keep the error off the end of the partial reply
         raise
     print()
+    if into is not None:
+        into.append("".join(got))
     return finish
 
 

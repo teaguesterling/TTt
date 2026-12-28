@@ -344,6 +344,122 @@ $ ttt dialog --choices Tea --choices Coffee "Which one?"
 Coffee
 ```
 
+### Chat: a conversation that continues
+
+`ttt chat` keeps a conversation between calls. Each call sends the earlier turns of its thread, then the new text, and stores the answer. A turn is one text of yours and the answer to it. The transcript below is from the test device of the test suite, not from a real unit.
+
+```text
+$ ttt chat "what is a list?"
+ttt chat: new thread work-1
+fine
+$ ttt chat "and a tuple?"
+fine
+$ ttt chat
+thread: work-1
+file: /run/user/1000/ttt/chat/threads/work-1.jsonl
+length: 2 turns
+```
+
+- **A thread is one file.** It is a JSON Lines file: a header, the settings, and the messages. You can read it with `cat`.
+- **Each terminal has a current thread.** The terminal is the tmux session when you are in tmux. Otherwise it is the session of the terminal itself. `TTT_CHAT_SCOPE=NAME` names it yourself. With no `-t`, a call continues the current thread.
+- **Threads are temporary.** They are in ttt's run-time directory, which is in memory on most systems. Each `ttt chat` call removes the threads of every terminal that is gone. `ttt chat save` keeps one.
+- **A call that fails stores nothing.** After a device error or a ctrl-c, the thread is as it was.
+- All the words of the command line are the text. `--text`, `--file` and stdin work as on `ttt prompt`; more than one input makes one text.
+- `ttt prompt` has no memory. It did not change.
+
+**Which thread: `-t`**
+
+| Value | Meaning |
+|---|---|
+| none | the current thread; thread 1 when the terminal has none |
+| `3` | thread 3 of this terminal; ttt makes it if it is not there |
+| `+` | a new thread with the next number; a number is not used twice |
+| `+side` | a new thread with the name `side` |
+| `-` | the thread before this one |
+| `work-3` | a thread by its full name, from any terminal |
+| `./notes.jsonl` | a transcript file; ttt never removes it |
+
+When a call makes a thread, ttt prints its name on stderr. `-q` hides that line.
+
+**Settings stay.** `-A`, `-m`, `--smart`, `-M`, `--max-steps`, `-C` and `--device` stay with the thread until a call gives another value. A file value, such as `-A ./helper.md`, is stored with its full path. `-T` shapes one text only.
+
+```text
+$ ttt chat -A terse              # no text: store the setting, send nothing
+$ ttt chat "what does this error mean?"
+$ ttt chat -m smart "think about it again"
+$ ttt chat unset agent           # agent, model, smart, mcp, max-steps, config, device, all
+```
+
+**The other commands**
+
+| Command | What it does |
+|---|---|
+| `ttt chat new [--name=NAME]` | makes a thread and prints its name |
+| `ttt chat list [--all]` | the threads of this terminal, the current one with `*`; `--all` for every terminal |
+| `ttt chat save [THREAD] [FILE]` | copies the thread to FILE and prints the path. With no FILE: `chats/NAME.jsonl` in ttt's state directory (`$XDG_STATE_HOME/ttt`, or `.local/state/ttt` in your home). `--force` writes over a file |
+| `ttt chat rename OLD NEW` | gives the thread a new name |
+| `ttt chat delete [THREAD]` | removes the thread. It refuses a transcript file: use `rm` |
+| `ttt chat clear [THREAD]` | removes the messages and keeps the settings |
+| `ttt chat rewind [N]` | removes the last N turns (1 if not given) |
+| `ttt chat edit [THREAD]` | opens the thread in `$VISUAL`, then `$EDITOR`, then `vi`. ttt takes the result only if each line is valid |
+
+- THREAD is a value that `-t` takes. With none, the command works on the current thread.
+- A command with too many words stops and changes nothing. To send such words as a text, put `--` first: `ttt chat -- clear the cache`.
+- `ttt chat -t ./notes.jsonl "go on"` continues a saved file.
+
+**A transcript file and trust**
+
+A transcript file is data, and it can come from another place, such as a folder that you cloned. Four of its settings matter: `mcp` and `agent` can start programs, and `config` and `device` say where your text goes. ttt lets such a setting act by itself only in these cases:
+
+- It is a bare name, such as `terse` or `kitchen`. A bare name can only come from your own config.
+- ttt wrote it for you. ttt signs the settings that it writes to a transcript file, with a key that is made once in ttt's state directory (`chat-trust.key`, for the owner only). A file from another place cannot have that signature. A key file that other people can read or write signs nothing.
+- The file is in ttt's own folder of saved chats, where `ttt chat save` puts a thread when you name no file.
+- This call gives the setting again: `ttt chat -t ./notes.jsonl -A ./helper.md "go on"`.
+
+In every other case ttt stops, names the settings, and sends nothing (exit code 2).
+
+| Flag | What it does |
+|---|---|
+| `-Y`, `--trusted` | lets the settings act and signs them, so the next call needs no flag |
+| `-U`, `--untrusted` | goes on without the settings of the file; the file keeps them |
+| `--trust VALUE` | `known` (the default, as above), `ask` (a question on the terminal), `warn` (one line, then ttt goes on), `all`, `none`, or a list such as `agent,config` |
+
+- `ttt config set chat.trust VALUE` gives the default policy.
+- A device that a file picked, and that acts only by `warn` or by a list, gets no key: not `TIINY_AUTH_KEY`, and not a key from the vendor CLI. The call stops there. A key goes only to a device that you picked (`-C`) or accepted (`-Y`).
+- With `-Y` or `-C`, your key goes to the address that the config file names. Read a config file from another place before you accept it.
+- The signature covers the settings and the place of the transcript file. A signed line that somebody copies into another file is not trusted there. After you move a file by hand, `-Y` signs it again; `ttt chat save FILE NEW` makes a signed copy.
+- The signature does not cover the turns, or the files that the settings name. It does not say that `./helper.md` is as it was. `-Y` trusts what is at those paths now and later, so do not sign a transcript in a folder that other people can write.
+- `ttt chat clear` keeps the signature.
+- When ttt cannot sign (its state directory is open to other people, or the key file is), it says so, and the next call stops again.
+
+**Secret values stay out**
+
+Before ttt sends or stores a text of a chat, it replaces each value of a secret variable of your environment with the name in brackets, and prints the names:
+
+```text
+$ ttt chat "why does this fail? $(env | grep API)"
+ttt chat: secret values removed from the text: OPENAI_API_KEY
+```
+
+- A variable is secret when its name has one of these in it, in capital or small letters: `KEY`, `TOKEN`, `SECRET`, `PASSW`, `PWD`, `PASSPHRASE`, `CREDENTIAL`, `COOKIE`, `AUTHORIZATION`, `BEARER`, `WEBHOOK`, or `_DSN` at its end. ttt's own `TTT_` and `TL_` names are not on that list.
+- A password inside a URL (`scheme://user:password@host`) is replaced too, also when no variable holds it.
+- This list is a floor. ttt cannot know a secret that is in no variable, a secret in a variable with another name (such as `DATABASE_URL` or `SESSION_ID`), or a changed copy of a value (such as base64). An agent file is sent as it is written.
+- `ttt config set secrets.scrub "NOTES_* MY_ID"` adds names or globs. The names of `tools.deny` count too.
+- A value of less than 8 characters stays, because it could be an ordinary word.
+- The answer is cleaned in the same way before ttt stores it. The terminal shows the answer as the device gave it.
+- A tool server gets a secret variable only when you pass it by its whole name, in `tools.pass` or in the `env` map of the server. A glob such as `MY_*` in `tools.pass` does not pass `MY_API_KEY`, and ttt prints one line that names the variable it kept back.
+- In a chat, the result of a tool is cleaned in the same way before the model gets it. In the other commands a tool result is not cleaned.
+
+**Limits of this version**
+
+- ttt does not shorten a thread. When a thread is too long for the model, the device refuses the request. Use `ttt chat rewind N` or `ttt chat clear`.
+- Of a turn with tools, the thread keeps your text and the final answer. It does not keep the results of the tools.
+- When you give the tmux session a new name, its threads keep the old full names.
+- Two calls on one thread at the same time: the second stops at once. This is also so while `ttt chat edit` has the thread open.
+- An empty answer from the device is an error. ttt does not store that turn.
+- ttt does not read a thread file of more than 64 MiB.
+- `ttt chat fg` and `ttt chat bg` are kept for a later version. They do nothing now.
+
 ## Files and code
 
 `review` is a first-pass review of one file, with line numbers. Treat each finding as unverified.
@@ -993,7 +1109,7 @@ model: fast
 Answer in one word.
 ```
 
-`-A` (or `--agent`) uses it on the eight chat commands: `ask`, `prompt`, `dialog`, `options`, `judge`, `decide`, `code` and `review`. The transcript below is from the test device of the test suite, not from a real unit.
+`-A` (or `--agent`) uses it on the nine chat commands: `ask`, `prompt`, `dialog`, `options`, `judge`, `decide`, `code`, `review` and `chat`. The transcript below is from the test device of the test suite, not from a real unit.
 
 ```
 $ ttt ask --agent-list
@@ -1015,7 +1131,7 @@ Blue.
 
 ### Tools: `-M` and an MCP file
 
-`-M` (or `--mcp`) gives the model tools on the eight chat commands. The tools come from an MCP file: a JSON file with an `mcpServers` map, in the form that other MCP clients read. Each server is a program that ttt starts.
+`-M` (or `--mcp`) gives the model tools on the nine chat commands. The tools come from an MCP file: a JSON file with an `mcpServers` map, in the form that other MCP clients read. Each server is a program that ttt starts.
 
 ```
 {"mcpServers": {"notes": {"command": "python3", "args": ["/home/me/tools/notes_server.py"]}}}
@@ -1034,7 +1150,7 @@ You wrote that the beans go in after the last frost.
 
 - A name, such as `-M notes`, is `mcp/notes.json` in the ttt config directory. A value with a `/` is a file. You can give `-M` more than once, and an agent's `mcp:` files count too. Each server needs a name of its own.
 - **An MCP file starts programs, and an agent file can name an MCP file.** Use them only from a place that you trust. ttt does not ask before it starts a server.
-- **A server does not get the device key.** It gets `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM` and `USER`, the names of the `tools.pass` setting, and the `env` map of its own entry. A name that matches `TIINY_*`, `WOOLLAMA*`, `TTT_*` or `TL_*` never goes, nor a name of the `tools.deny` setting. `tools.pass` and `tools.deny` take a name or a glob, and every line counts: `ttt config set tools.pass "NOTES_DIR MY_*"`.
+- **A server does not get the device key.** It gets `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM` and `USER`, the names of the `tools.pass` setting, and the `env` map of its own entry. A name that matches `TIINY_*`, `WOOLLAMA*`, `TTT_*` or `TL_*` never goes, nor a name of the `tools.deny` setting. `tools.pass` and `tools.deny` take a name or a glob, and every line counts: `ttt config set tools.pass "NOTES_DIR MY_*"`. A glob in `tools.pass` does not pass a secret name (one with `KEY`, `TOKEN`, `SECRET` or `PASSW`, or one of the `secrets.scrub` setting): give that name whole.
 - With tools, the answer is printed when it is complete, not as it arrives. `-v` prints one line for each tool call, with the name and the time, and never the arguments or the result.
 - The model is asked at most 12 times. `--max-steps N` changes that, then `TTT_MAX_STEPS`, then the agent's `max_steps:`, then the `tools.max_steps` setting. With no answer at the limit, ttt prints one line and the exit code is 1. `ttt ask --code` has the same limit and the same exit code; before this version it was exit 0.
 - The model gets at most 8000 characters of one tool result (`TTT_TOOL_CHARS`, then `tools.chars`), and a last line says how much was cut. A picture in a result becomes the line `[image omitted]`.
@@ -1117,8 +1233,8 @@ A flag that takes one of a set has a list flag beside it. A list flag prints the
 |---|---|---|---|
 | `--voice` | `--voice-list` | `say` | no |
 | `--engine` | `--engine-list` | `ocr` | no |
-| `--model` | `--model-list` | `say`, `image`, `embed`, `ocr`, `asr`, `music`, `rerank`, `classify`, and the eight chat commands | yes |
-| `--agent` | `--agent-list` | the eight chat commands | no |
+| `--model` | `--model-list` | `say`, `image`, `embed`, `ocr`, `asr`, `music`, `rerank`, `classify`, and the nine chat commands | yes |
+| `--agent` | `--agent-list` | the nine chat commands | no |
 
 ```text
 $ ttt ocr --engine-list
@@ -1129,7 +1245,7 @@ rapidocr
 - `--model-list` prints the models for that command that are installed on the unit, best first. In a terminal, each line also says "loaded" or "installed". Any other installed model id is accepted too.
 - `--voice-list` prints the voices of `Supertone/supertonic-3`, the default speech model. Another speech model has its own voices; the device refuses a voice that the loaded model does not have.
 - On a command without that choice, a list flag is an error (exit 2).
-- `--model` also works on the eight chat commands: `ask`, `prompt`, `dialog`, `options`, `judge`, `decide`, `code` and `review`. There it names the chat model that answers. If that model is installed and not loaded, ttt loads it and says so; the device unloads other models when there is no room. `-R` does not load them again after one of these commands: ttt prints the `ttt load` line for each model that went. Their `--model-list` prints the chat models that are installed, first the one that the command would use.
+- `--model` also works on the nine chat commands: `ask`, `prompt`, `dialog`, `options`, `judge`, `decide`, `code`, `review` and `chat`. There it names the chat model that answers. If that model is installed and not loaded, ttt loads it and says so; the device unloads other models when there is no room. `-R` does not load them again after one of these commands: ttt prints the `ttt load` line for each model that went. Their `--model-list` prints the chat models that are installed, first the one that the command would use.
 
 ### Flags before the command
 

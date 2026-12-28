@@ -69,6 +69,7 @@ ttt ask    --code [DIR] "<question>"    agentic code intelligence over DIR
 ttt ask    --librarian "<question>"     answer from a tiibrarian corpus (loose)
 ttt prompt ["<text>"] [-T NAME|FILE]    text in, text out: reads stdin, writes stdout
 ttt dialog ["<text>"] [--as rich]       the same for a person: a window, or the terminal
+ttt chat   ["<text>"] [-t THREAD]      a conversation that continues between calls
 ttt options "<question>" [--pick]       the model lays out 2 to 5 choices; pick one
 ttt code   "<prompt>"                   write code
 ttt review <file> …                     first-pass code review
@@ -112,8 +113,8 @@ details. `ttt do` will move to a plugin, so the help no longer lists it.
 | `-C NAME` | Use the device with this name. | every command |
 | `-m ID`, `--smart` | Use this model, by id or role (`fast`, `smart`, `coder`, …). `--model-list` prints the choices. | commands that use a model |
 | `-T NAME\|FILE` | Put the text in a template, at `{{input}}`. | text commands |
-| `-A NAME\|FILE` | Use an agent: a markdown file whose text is the system prompt. | the eight chat commands |
-| `-M NAME\|FILE` | Give the model tools from an MCP file. | the eight chat commands |
+| `-A NAME\|FILE` | Use an agent: a markdown file whose text is the system prompt. | the nine chat commands |
+| `-M NAME\|FILE` | Give the model tools from an MCP file. | the nine chat commands |
 | `--text`, `--file`, `--batch FILE` | Give more than one input. | text commands |
 | `--json`, `--yaml` | One record for each input. | where there is one result for each input |
 | `-R` | Afterwards, load again the models that the device unloaded. | commands that load a model |
