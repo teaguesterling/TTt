@@ -68,7 +68,7 @@ ttt decide "<q>" --option A --option B [--criteria T] [--json]
 ttt classify "<q>" "<text>" … [--option L | --level T] [--batch F] [--json]
 ttt rerank "<query>" <candidate> … | --file F    order candidates by relevance
 ttt duckeye "<request>" [--path DIR] [--dry-run] [--answer]
-ttt image  "<prompt>" [--transparent] [--px N] [--out F] [--via V] [--open] [-R]
+ttt image  "<prompt>" [--size N|WxH] [--steps N] [--transparent] [--sprite N] [--out F] [--via V] [--open] [-R]
 ttt ocr    <image> [--engine tiiny|rapidocr] [--model ID] [--out F]  image → text
 ttt embed  "<text>" … | --file F                 1024-dim local embeddings
 ttt say    "<text>" [--voice F1] [--lang L] [--play [--volume N]] [--out F]   text → speech
@@ -270,7 +270,7 @@ venv-beside-script → venv-one-level-up → system `python3`.
 | `asr` | `ffmpeg`, which converts the input to the raw PCM16 the device expects |
 | `listen` | a recorder — `parecord`, `pw-record` or `arecord` — and `ffmpeg`, since it hands the recording to `asr` |
 | `say --play`, `music --play` | a player: `paplay`, `pw-play`, `aplay` or `ffplay` |
-| `image --transparent`, `image --px` | Pillow, for the chroma-key and the pixel-art downscale |
+| `image --transparent`, `image --sprite` | Pillow, for the chroma-key and the pixel-art downscale |
 | `ocr --engine rapidocr` | `rapidocr_onnxruntime` (`pip install`, CPU-only, no sudo — it prints the exact install line if missing) |
 
 `ocr` has two backends. It is a *feeding* step: `ttt ocr shot.png | ttt ask "…"`.
