@@ -157,7 +157,7 @@ HELP = {
     "dialog": (["ttt dialog [TEXT]"],
                "Like prompt, for a person: it asks when you give no text, and it shows the "
                "answer. The answer is written once: when a window shows it, a terminal "
-               "gets no second copy. A pipe or a file on stdout still gets the answer as "
+               "gets no second copy. A pipe or a file still gets the answer as "
                "the model wrote it, so a dialog also works in a pipe." + FAST, [
                    ("--out FILE", "Also write the answer to FILE. Stdout then gets it only "
                                   "with --via terminal."),
