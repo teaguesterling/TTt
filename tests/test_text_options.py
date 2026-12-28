@@ -319,7 +319,53 @@ def as_():
     bad.stop()
 
 
-GROUPS = {f.__name__: f for f in (think, tokens, as_)}
+def dialog():
+    print("== dialog writes the answer once ==")
+    import test_output_modes as om
+    h = Home()
+    zen = om.stub(h, "zenity", "print('typed question') if '--entry' in sys.argv else None")
+    dev, env = om.unit(h)
+    answer = om.MD.rstrip("\n")
+
+    rc, term, _ = om.on_tty(h, ["dialog", "q"], env)
+    c = om.calls(zen)
+    check("a window and stdout on a terminal: the window has the answer, the terminal has none",
+          rc == 0 and len(c) == 1 and c[0]["stdin"] == answer and "Plan" not in term, (rc, term, c))
+    om.forget(zen)
+    r = h.ttt("dialog", "q", env=env)
+    c = om.calls(zen)
+    check("a window and stdout in a pipe: the window has the answer, and the pipe has it one time",
+          r == (0, om.MD, "") and len(c) == 1 and c[0]["stdin"] == answer, (r, c))
+    om.forget(zen)
+    rc, term, _ = om.on_tty(h, ["dialog", "q", "--out", "a.txt"], env)
+    c = om.calls(zen)
+    got = open(os.path.join(h.root, "a.txt")).read() if os.path.isfile(os.path.join(h.root, "a.txt")) else None
+    check("--out FILE on a terminal: the file has the answer, the window too, the terminal none",
+          rc == 0 and got == om.MD and len(c) == 1 and "Plan" not in term, (rc, term, got, c))
+    om.forget(zen)
+    r = h.ttt("dialog", "q", "--out", "b.txt", env=env)
+    got = open(os.path.join(h.root, "b.txt")).read() if os.path.isfile(os.path.join(h.root, "b.txt")) else None
+    check("--out FILE in a pipe: the file has the answer, and stdout has none",
+          r[0] == 0 and got == om.MD and r[1] == "", (r, got))
+    om.forget(zen)
+    r = h.ttt("prompt", "--dialog", "q", "--out", "c.txt", env=env)
+    got = open(os.path.join(h.root, "c.txt")).read() if os.path.isfile(os.path.join(h.root, "c.txt")) else None
+    check("prompt --dialog --out FILE does the same", r[0] == 0 and got == om.MD and r[1] == "", (r, got))
+    om.forget(zen)
+    n = len(dev.requests)
+    r = h.ttt("dialog", "q", "--out", "no-such-dir/a.txt", env=env)
+    check("--out in a folder that is not there: an error before the device is asked",
+          r[0] != 0 and "no-such-dir" in r[2] and not chats(dev, n) and not om.calls(zen), r)
+    rc, term, _ = om.on_tty(h, ["dialog", "q", "--via", "terminal"], env)
+    check("--via terminal on a terminal: the answer one time, and no window",
+          rc == 0 and term.count("# Plan") == 1 and not om.calls(zen), (rc, term))
+    r = h.ttt("dialog", "--help", env=env)
+    check("the help of dialog says where the answer goes, and names --out",
+          "--out" in r[1] and "terminal" in r[1], r)
+    dev.stop()
+
+
+GROUPS = {f.__name__: f for f in (think, tokens, as_, dialog)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
