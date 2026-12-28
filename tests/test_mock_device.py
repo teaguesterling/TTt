@@ -216,8 +216,9 @@ def ends():
         until = time.time() + 5
         while alive(int(words[0])) and time.time() < until:
             time.sleep(0.1)
-        check("…and the command, the device and the temp folder are gone",
-              not alive(int(words[0])) and not listens(words[1]) and r.left() == [], (words, r.left()))
+        check("…the command that the script started is gone", not alive(int(words[0])), words[0])
+        check("…the device does not listen any more", not listens(words[1]), words[1])
+        check("…the temp folder is gone", r.left() == [], r.left())
         if alive(int(words[0])):
             os.kill(int(words[0]), signal.SIGKILL)
     p.wait()
