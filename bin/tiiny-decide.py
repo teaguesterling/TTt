@@ -7,8 +7,10 @@
 It asks the device's resident chat model. --route (or $ROUTE) names another
 model. With TTT_VIA_WOOLLAMA=1 it goes through the router, which needs a route.
 
-The reply is validated, never repaired: a script can act on the record, so a
-choice that is not one of the options, or a missing score, is an error.
+The reply is validated. One form is read as it was shown: an option that the
+model copied with its JSON quotes is that option. Nothing else is repaired: a
+script can act on the record, so a choice that is not one of the options, or a
+missing score, is an error.
 
 Exit: 0 valid record, 1 device error, 2 bad arguments or bad reply.
 
