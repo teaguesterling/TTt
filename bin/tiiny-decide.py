@@ -211,6 +211,8 @@ def main(argv=None):
                     help="let the model reason, with a longer reply (--smart is the older name)")
     ap.add_argument("--no-think", dest="smart", action="store_const", const=False,
                     help="no reasoning, also when the setting chat.think is on")
+    ap.add_argument("--fast", action="store_true",
+                    help="the fast model and no reasoning, also over the settings model and chat.think")
     ap.add_argument("--json", action="store_true", help="print the record as JSON")
     ap.add_argument("--response", metavar="FILE|-", help="parse this reply; do not call the device")
     ap.add_argument("--model", metavar="ID",
@@ -218,6 +220,11 @@ def main(argv=None):
     ap.add_argument("-T", "--template", metavar="NAME|FILE",
                     help="put the question where the template says {{input}}")
     a = ap.parse_args(argv)
+    four = [w for w in (sys.argv[1:] if argv is None else argv)
+            if w in ("--fast", "--think", "--smart", "--no-think")]
+    a.fast = bool(four) and four[-1] == "--fast"  # the last of the four wins
+    if a.fast:
+        a.smart = False
     if a.smart is None:  # no flag: the setting chat.think
         a.smart = os.environ.get("TTT_CHAT_THINK") == "1"
 
@@ -231,8 +238,8 @@ def main(argv=None):
         if a.model:
             os.environ["TTT_CHAT_MODEL"], os.environ["TTT_MODEL_FLAG"] = a.model, "1"
         elif (os.environ.get("TTT_DEFAULT_MODEL") and not os.environ.get("TTT_CHAT_MODEL")
-              and not a.smart and os.environ.get("TTT_VIA_WOOLLAMA") != "1"):
-            # The model setting: below --model, the agent's model: and --smart.
+              and not a.smart and not a.fast and os.environ.get("TTT_VIA_WOOLLAMA") != "1"):
+            # The model setting: below --model, the agent's model:, --smart and --fast.
             os.environ["TTT_CHAT_MODEL"] = os.environ["TTT_DEFAULT_MODEL"]
             os.environ["TTT_MODEL_SOURCE"] = os.environ.get("TTT_DEFAULT_MODEL_SOURCE", "")
         if not a.question.strip():
