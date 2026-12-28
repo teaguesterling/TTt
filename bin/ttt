@@ -770,6 +770,7 @@ while [ $# -gt 0 ]; do
     --smart) SMART=1; shift;;
     --transparent) TRANSPARENT=1; shift;;
     --out) OUT_ARG="$2"; shift 2;;
+    --sprite|--px|--size|--steps) [ $# -ge 2 ] || { echo "ttt: $1 needs a value" >&2; exit 2; };;&
     --sprite) PX_ARG="${2:-}"; shift 2;;
     --tmp) IMG_TMP=1; shift;;
     --px) PX_ARG="${2:-}"; PX_OLD=1; shift 2;;
@@ -1208,6 +1209,19 @@ PYEOF
     if [ "$IMG_TMP" = 1 ]; then
       [ -z "$OUT_ARG" ] || { echo "ttt image: --tmp writes a temporary file; it does not go with --out" >&2; exit 2; }
       OUT="$(mktemp -t ttt-image-XXXXXX.png)"
+      trap '[ -s "$OUT" ] || rm -f "$OUT"' EXIT   # an error leaves no empty file; the Python does the same
+    elif [ "$OUT_ARG" != "-" ]; then
+      # Checked before the device is asked: a picture takes about 30 s, and it must have a place.
+      case "$OUT" in
+        */) echo "ttt image: there is no folder $OUT (--out)" >&2; exit 2;;
+      esac
+      _dir="$(dirname -- "$OUT")"
+      [ -d "$_dir" ] || { echo "ttt image: there is no folder $_dir (--out)" >&2; exit 2; }
+      [ -w "$_dir" ] || { echo "ttt image: you cannot write to the folder $_dir (--out)" >&2; exit 2; }
+      if [ -z "$OUT_ARG" ] || [ -d "$OUT_ARG" ]; then   # a name that ttt gave: never the name of a file that is there
+        _stem="${OUT%.png}"; _k=2
+        while [ -e "$OUT" ]; do OUT="$_stem-$_k.png"; _k=$((_k+1)); done
+      fi
     fi
     # The size and the steps of the render go to the vendor CLI. With none, it uses its
     # own defaults (512 by 512). A flag wins over the image.size and image.steps settings.
@@ -1263,7 +1277,7 @@ PYEOF
     command -v tiiny >/dev/null || missing "the vendor tiiny CLI" "it renders the picture; put it on PATH"
     PROMPT="${ARGS[0]}" TRANSPARENT="$TRANSPARENT" PX="$PX_ARG" OUT="$OUT" MODEL="$IMG_MODEL" \
       IMG_SIZE="$IMG_SIZE" IMG_STEPS="$IMG_STEPS_ARG" \
-      IMG_VIA="$IMG_VIA" IMG_OPEN="$OPEN" IMG_STDOUT="$IMG_STDOUT" OPENER="$OPENER" SHOW="$HERE/tiiny-show.py" \
+      IMG_VIA="$IMG_VIA" IMG_OPEN="$OPEN" IMG_STDOUT="$IMG_STDOUT" IMG_TMP="$IMG_TMP" OPENER="$OPENER" SHOW="$HERE/tiiny-show.py" \
       tlx - <<'PYEOF'
 import os,shutil,subprocess,sys,tempfile, tiinylib as t
 prompt=os.environ["PROMPT"]; transparent=os.environ.get("TRANSPARENT")=="1"; out=os.environ["OUT"]
@@ -1271,6 +1285,10 @@ if os.environ["IMG_STDOUT"]=="1":      # --out -: the file is ours, and a failed
     import atexit, signal
     atexit.register(lambda: os.path.exists(out) and os.remove(out))
     signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))   # so that atexit runs
+elif os.environ["IMG_TMP"]=="1":       # --tmp: a run that made no picture leaves no empty file
+    import atexit, signal
+    atexit.register(lambda: os.path.exists(out) and not os.path.getsize(out) and os.remove(out))
+    signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))
 model=os.environ["MODEL"]
 # --transparent needs a keyable flat plate; add one if the prompt doesn't ask for a bg
 if transparent and "background" not in prompt.lower():
