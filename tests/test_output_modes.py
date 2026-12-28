@@ -273,6 +273,9 @@ def dialog():
     r = h.ttt("prompt", "hi", "--via", "terminal", env=env)
     check("--via on prompt with no --dialog: exit 2, says it is for dialog",
           r[0] == 2 and "dialog" in r[2] and not chats(dev, n), r)
+    r = h.ttt("prompt", "hi", "--as", "rich", env=env)
+    check("--as rich on prompt with no --dialog: the answer, as written in a pipe, and no window",
+          r[0] == 0 and r[1] == MD and not calls(zen), (r, calls(zen)))
     r = h.ttt("prompt", "hi", "--dialog", "--as", "rich", env=env)
     check("prompt --dialog takes them", r[0] == 0 and len(calls(zen)) == 1, (r, calls(zen)))
     forget(zen)

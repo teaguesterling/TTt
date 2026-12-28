@@ -365,7 +365,100 @@ def dialog():
     dev.stop()
 
 
-GROUPS = {f.__name__: f for f in (think, tokens, as_, dialog)}
+def findings():
+    print("== the findings of the review of pull request 57 ==")
+    import signal
+    import subprocess
+    import time
+    h = Home()
+    dev = FakeDevice(running=[CHAT], reply="# Title\n\nSome *text*.").start()
+    env = h.legacy(dev, TTT_CHAT_SCOPE="t")
+
+    # F2: the words that `config set` takes for chat.think all mean the same.
+    for word, on in (("true", True), ("YES", True), ("on", True), ("1", True),
+                     ("false", False), ("no", False), ("off", False), ("0", False)):
+        got = sent(h, dev, dict(env, TTT_CHAT_THINK=word), "ask", "why?")[1]
+        check("TTT_CHAT_THINK=%s turns reasoning %s" % (word, "on" if on else "off"),
+              len(got) == 1 and reasoning(got[0]) is on, got)
+    n = len(dev.requests)
+    r = h.ttt("ask", "why?", env=dict(env, TTT_CHAT_THINK="abc"))
+    check("TTT_CHAT_THINK=abc: exit 2, the name is in the message, the device is not asked",
+          r[0] == 2 and "TTT_CHAT_THINK" in r[2] and not chats(dev, n), r)
+
+    # F3: the limit is a plain number in a range.
+    for bad in ("99999999999999999999", "1000001", "\u0663", "\uff10\uff10\uff15"):
+        n = len(dev.requests)
+        r = h.ttt("ask", "--max-tokens", bad, "why?", env=env)
+        check("--max-tokens %r: exit 2, the device is not asked" % bad,
+              r[0] == 2 and "--max-tokens" in r[2] and not chats(dev, n), r)
+    got = sent(h, dev, env, "ask", "--max-tokens", "1000000", "why?")[1]
+    check("--max-tokens 1000000 is the largest value", len(got) == 1 and got[0].get("max_tokens") == 1000000, got)
+    for bad in ("abc", "0", "1000001"):
+        n = len(dev.requests)
+        r = h.ttt("ask", "why?", env=dict(env, TTT_CHAT_MAX_TOKENS=bad))
+        check("TTT_CHAT_MAX_TOKENS=%s: exit 2, the name is in the message, the device is not asked" % bad,
+              r[0] == 2 and "TTT_CHAT_MAX_TOKENS" in r[2] and not chats(dev, n), r)
+    r = h.ttt("say", "--help", env=dict(env, TTT_CHAT_MAX_TOKENS="abc"))
+    check("a bad chat.max_tokens does not stop the help of another command", r[0] == 0, r)
+
+    # F4: an --out that cannot be written is found before the model is asked.
+    os.mkdir(os.path.join(h.root, "adir"))
+    h.write("ro.txt", "old\n")
+    os.chmod(os.path.join(h.root, "ro.txt"), 0o444)
+    os.mkdir(os.path.join(h.root, "rodir"))
+    os.chmod(os.path.join(h.root, "rodir"), 0o555)
+    for out in ("adir", "ro.txt", "rodir/a.txt"):
+        n = len(dev.requests)
+        r = h.ttt("dialog", "--via", "terminal", "--out", out, "q", env=env)
+        check("dialog --out %s: exit 2 with the name, no raw shell message, the device is not asked" % out,
+              r[0] == 2 and out.split("/")[0] in r[2] and "line " not in r[2] and not chats(dev, n), r)
+    os.chmod(os.path.join(h.root, "rodir"), 0o755)
+
+    # F1: the second start is this ttt, also when it was started as `bash ttt`.
+    other = os.path.join(h.root, "otherbin")
+    os.mkdir(other)
+    td.script(os.path.join(other, "ttt"), "#!/bin/sh\necho the wrong ttt\nexit 9\n")
+    p = subprocess.run(["bash", "ttt", "ask", "--as", "html", "why?"], cwd=os.path.dirname(td.TTT),
+                       env=dict(env, PATH=other + os.pathsep + env.get("PATH", "/usr/bin:/bin")),
+                       capture_output=True, text=True, timeout=60)
+    check("`bash ttt ask --as html` in the folder of ttt lays out with this ttt, not one on PATH",
+          p.returncode == 0 and "</html>" in p.stdout and "wrong" not in p.stdout, (p.returncode, p.stdout[-200:], p.stderr))
+
+    # --as html keeps the standard input for the call that it lays out.
+    p = subprocess.run([td.TTT, "prompt", "--as", "html"], input="from stdin", cwd=h.root, env=env,
+                       capture_output=True, text=True, timeout=60)
+    last = chats(dev)[-1]["messages"][-1]["content"]
+    check("prompt --as html reads its text from stdin", p.returncode == 0 and "</html>" in p.stdout
+          and "from stdin" in str(last), (p.returncode, p.stderr, last))
+    dev.stop()
+
+    # F10: SIGTERM to the ttt that lays out also ends the ttt that asks.
+    slow = FakeDevice(running=[CHAT], reply="late").start()
+    slow.delay = 20
+    env = h.legacy(slow, TTT_CHAT_SCOPE="t")
+    p = subprocess.Popen([td.TTT, "ask", "--as", "html", "why?"], cwd=h.root, env=env,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    until = time.time() + 15
+    while not chats(slow) and time.time() < until:
+        time.sleep(0.1)
+    asked = bool(chats(slow))
+    p.send_signal(signal.SIGTERM)
+    try:
+        rc = p.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        rc = None
+    time.sleep(1)
+    left = subprocess.run(["pgrep", "-g", str(p.pid)], capture_output=True, text=True).stdout.split()
+    check("SIGTERM to `ttt ask --as html` while the device works: it ends, and no process of it is left",
+          asked and rc not in (None, 0) and left == [], (asked, rc, left))
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except OSError:
+        pass
+    slow.stop()
+
+
+GROUPS = {f.__name__: f for f in (think, tokens, as_, dialog, findings)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
