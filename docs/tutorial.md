@@ -25,14 +25,19 @@ cfg="$XDG_CONFIG_HOME/ttt"       # in the shell that the mock device started
 - The shell has a home, a config directory and a `tiiny` stand-in of its own, all in a temp folder. Your real home and your real ttt config are not read or written.
 - `exit` stops the mock device and removes the temp folder.
 
-**Where the output comes from.** The blocks below ran on the mock device on 2026-12-27, not on a real unit. The answers are the canned text, so yours will differ on a real unit. The lines of `ttt` itself are real. The address of the mock device is replaced with `<unit-ip>`. Paths in the temp folder are replaced with `~`, `<config-dir>`, `<state-dir>` and `<runtime-dir>`. Lines that only show the test set-up are cut.
+**How to read the blocks.** A block with commands has only commands, so you can copy it whole. The block after it has what the commands printed: `[stderr]` starts the lines that went to stderr, and `[exit 2]` is the exit code.
+
+**Where the output comes from.** The commands below ran on the mock device on 2026-12-27, not on a real unit. The answers are the canned text, so yours will differ on a real unit. The lines of `ttt` itself are real. The address of the mock device is replaced with `<unit-ip>`. Paths in the temp folder are replaced with `~`, `<config-dir>`, `<state-dir>` and `<runtime-dir>`. Lines that only show the test set-up are cut.
 
 ## 1. Check the path to the unit
 
 `doctor` checks each hop and names the one that failed. Run it first, and run it again when something breaks.
 
+```bash
+ttt doctor
+```
+
 ```text
-$ ttt doctor
 user                          tester
 device                        <unit-ip> (picked by TIINY_HOST)
 hardware                      Pocket 1.0, serial SN123
@@ -56,13 +61,28 @@ If `/data` is locked, run `ttt unlock`. That is the usual cause when every reque
 
 A name lets you pick the unit with `-C`, and it stays when `tiiny` logs in to another unit.
 
+```bash
+ttt config add kitchen
+```
+
 ```text
-$ ttt config add kitchen
 kitchen is <unit-ip>. Check it:
     ttt -C kitchen doctor
-$ ttt config default kitchen
+```
+
+```bash
+ttt config default kitchen
+```
+
+```text
 kitchen is the default.
-$ ttt config
+```
+
+```bash
+ttt config
+```
+
+```text
 * kitchen
     <unit-ip>
 
@@ -73,15 +93,21 @@ $ ttt config
 
 ## 3. Ask a question
 
+```bash
+ttt ask "why is the sky blue?"
+```
+
 ```text
-$ ttt ask "why is the sky blue?"
 Rayleigh scattering: air scatters blue light more than red light.
 ```
 
 The answer goes to stdout. Progress lines and warnings go to stderr, so a pipe gets only the answer. `-v` shows what `ttt` did:
 
+```bash
+ttt -v ask "why is the sky blue?"
+```
+
 ```text
-$ ttt -v ask "why is the sky blue?"
 Rayleigh scattering: air scatters blue light more than red light.
 [stderr]
 ttt: device kitchen at <unit-ip>, key from TIINY_AUTH_KEY
@@ -96,9 +122,12 @@ ttt: POST /v1/chat/completions 200 1 ms
 
 `prompt` is the form for pipes: text in, text out. A bare argument is the text, `-` or a pipe is stdin, and `--file` names a file.
 
+```bash
+printf '%s\n' "The watchdog restarts the embedder." "It checks every 60 seconds." > notes.md
+(echo "summarise in two bullets:"; cat notes.md) | ttt prompt
+```
+
 ```text
-$ printf '%s\n' "The watchdog restarts the embedder." "It checks every 60 seconds." > notes.md
-$ (echo "summarise in two bullets:"; cat notes.md) | ttt prompt
 - The watchdog restarts the embedder.
 - It checks every 60 seconds.
 ```
@@ -116,11 +145,20 @@ Summarise in two bullets:
 EOF
 ```
 
+```bash
+ttt prompt -T tldr --file notes.md
+```
+
 ```text
-$ ttt prompt -T tldr --file notes.md
 - The watchdog restarts the embedder.
 - It checks every 60 seconds.
-$ cat notes.md | ttt prompt -T tldr
+```
+
+```bash
+cat notes.md | ttt prompt -T tldr
+```
+
+```text
 - The watchdog restarts the embedder.
 - It checks every 60 seconds.
 ```
@@ -144,10 +182,19 @@ Answer in one short sentence. No lists.
 EOF
 ```
 
+```bash
+ttt ask -A terse "why is the sky blue?"
+```
+
 ```text
-$ ttt ask -A terse "why is the sky blue?"
 Air scatters blue light most.
-$ ttt ask --agent-list
+```
+
+```bash
+ttt ask --agent-list
+```
+
+```text
 terse	One short sentence.
 code	Answer a question about the code in a folder, with squackit's tools (the same as ttt ask --code).
 librarian	Answer from the passages that a search of a tiibrarian corpus finds (the same as ttt ask --librarian).
@@ -159,13 +206,22 @@ librarian	Answer from the passages that a search of a tiibrarian corpus finds (t
 
 Give `--text` or `--file` again, or give `--batch FILE` with one input on each line. The command then gives one result for each input.
 
+```bash
+ttt ask --text "Capital of France?" --text "Capital of Italy?"
+```
+
 ```text
-$ ttt ask --text "Capital of France?" --text "Capital of Italy?"
 Paris.
 ---
 Rome.
-$ printf '%s\n' "Capital of France?" "Capital of Italy?" > questions.txt
-$ ttt ask --batch questions.txt --json
+```
+
+```bash
+printf '%s\n' "Capital of France?" "Capital of Italy?" > questions.txt
+ttt ask --batch questions.txt --json
+```
+
+```text
 {"n": 1, "label": "Capital of France?", "text": "Capital of France?", "result": "Paris."}
 {"n": 2, "label": "Capital of Italy?", "text": "Capital of Italy?", "result": "Rome."}
 ```
@@ -188,8 +244,11 @@ This step has no command here: `-M` needs the `fastmcp` package, which is an ext
 
 `options` asks the model for 2 to 5 choices. On the mock device, each question gets these three.
 
+```bash
+ttt options "what should we make for dinner"
+```
+
 ```text
-$ ttt options "what should we make for dinner"
 1	Sheet-pan chicken	40 min, uses the chicken
 2	Lentil soup	30 min, nothing to buy
 3	Fried rice	20 min, uses yesterday's rice
@@ -201,8 +260,11 @@ $ ttt options "what should we make for dinner"
 echo "Give a short recipe for: {{input}}" > "$cfg/templates/recipe.md"
 ```
 
+```bash
+ttt options "what should we make for dinner" --pick | ttt prompt -T recipe
+```
+
 ```text
-$ ttt options "what should we make for dinner" --pick | ttt prompt -T recipe
 what should we make for dinner
   1  Sheet-pan chicken  —  40 min, uses the chicken
   2  Lentil soup  —  30 min, nothing to buy
@@ -215,8 +277,11 @@ With no file `recipe.md`, `-T recipe` is an error (exit 2).
 
 A script that has its own list gets the same pick with `ttt dialog --choices`, and no model is asked:
 
+```bash
+ttt dialog --choices Tea --choices Coffee "Which one?"
+```
+
 ```text
-$ ttt dialog --choices Tea --choices Coffee "Which one?"
 Which one?
   1  Tea
   2  Coffee
@@ -224,14 +289,17 @@ Number (Enter to cancel): 2
 Coffee
 ```
 
-Both blocks are from a terminal with no display. On a desktop, the pick is a window. `ttt dialog "TEXT"` is `prompt` for a person: it asks in a window, or on the terminal, and shows the answer there.
+Both picks are from a terminal with no display. On a desktop, the pick is a window. `ttt dialog "TEXT"` is `prompt` for a person: it asks in a window, or on the terminal, and shows the answer there.
 
 ## 10. Let the model decide
 
 `decide` picks one option, scores all of them, and gives a reason.
 
+```bash
+ttt decide "Where should the nightly backup go?" --option "the same disk" --option "a second disk" --option "an off-site bucket"
+```
+
 ```text
-$ ttt decide "Where should the nightly backup go?" --option "the same disk" --option "a second disk" --option "an off-site bucket"
 choice: an off-site bucket
 
   an off-site bucket   9/10
@@ -249,15 +317,24 @@ A real unit gives its own scores and its own reason. `--criteria TEXT` names wha
 
 `-m` names the chat model: an id, or a role such as `fast` or `smart`. `--model-list` prints the installed chat models. If the named model is not loaded, `ttt` loads it and says so.
 
+```bash
+ttt ask --model-list
+```
+
 ```text
-$ ttt ask --model-list
 Qwen/Qwen3-8B
 Qwen/Qwen3-30B-A3B-Instruct
 Qwen/Qwen3-30B-A3B-Thinking
 Qwen/Qwen3-Coder-30B-A3B-Instruct
 [stderr]
 any installed model id is also accepted (see: ttt models --all)
-$ ttt -m smart ask "why is the sky blue?"
+```
+
+```bash
+ttt -m smart ask "why is the sky blue?"
+```
+
+```text
 Rayleigh scattering: air scatters blue light more than red light.
 [stderr]
 loading Qwen/Qwen3-30B-A3B-Thinking (--model) on the device…
@@ -267,14 +344,23 @@ loading Qwen/Qwen3-30B-A3B-Thinking (--model) on the device…
 
 A model that a command loads stays loaded. `state` prints the set of loaded models, and `state save` saves the set that you like.
 
+```bash
+ttt state
+```
+
 ```text
-$ ttt state
 Qwen/Qwen3-8B
 Qwen/Qwen3-Embedding-0.6B
 Supertone/supertonic-3
 Qwen/Qwen3-Reranker-0.6B
 Qwen/Qwen3-30B-A3B-Thinking
-$ ttt state save
+```
+
+```bash
+ttt state save
+```
+
+```text
 [stderr]
 saved 5 models to <state-dir>/ttt/kitchen.models
 ```
@@ -283,11 +369,20 @@ saved 5 models to <state-dir>/ttt/kitchen.models
 
 ## 12. Speech and pictures
 
+```bash
+ttt say "dinner is ready" --out dinner.wav
+```
+
 ```text
-$ ttt say "dinner is ready" --out dinner.wav
 [stderr]
 wrote dinner.wav
-$ ttt image "a bowl of soup" --out soup.png
+```
+
+```bash
+ttt image "a bowl of soup" --out soup.png
+```
+
+```text
 soup.png
 [stderr]
 loading abenzerps/Qwen-Image-2.1-Uncensored-Quantized on the device…
@@ -298,8 +393,11 @@ On the mock device, the two files are a few bytes: they are not real audio and n
 
 The image model is now loaded too. `state load` goes back to the set that step 11 saved:
 
+```bash
+ttt state load
+```
+
 ```text
-$ ttt state load
 [stderr]
 unloaded abenzerps/Qwen-Image-2.1-Uncensored-Quantized
 ```
@@ -313,14 +411,29 @@ unloaded abenzerps/Qwen-Image-2.1-Uncensored-Quantized
 
 `ttt chat` keeps a conversation between calls. Each call sends the earlier turns of its thread, then the new text, and stores the answer. A turn is one text of yours and the answer to it.
 
+```bash
+ttt chat "what is a list?"
+```
+
 ```text
-$ ttt chat "what is a list?"
 A list is an ordered group of items. You can add and remove items.
 [stderr]
 ttt chat: new thread mock-1
-$ ttt chat "and a tuple?"
+```
+
+```bash
+ttt chat "and a tuple?"
+```
+
+```text
 A tuple is like a list, but it cannot change.
-$ ttt chat
+```
+
+```bash
+ttt chat
+```
+
+```text
 thread: mock-1
 file: <runtime-dir>/ttt/chat/threads/mock-1.jsonl
 length: 2 turns
@@ -333,29 +446,59 @@ length: 2 turns
 
 **Which thread: `-t`.** `-t +NAME` starts a new thread. `-t -` goes to the thread before this one. `ttt chat list` shows the threads of this terminal, the current one with `*`.
 
+```bash
+ttt chat -t +side "why is the sky blue?"
+```
+
 ```text
-$ ttt chat -t +side "why is the sky blue?"
 Rayleigh scattering: air scatters blue light more than red light.
 [stderr]
 ttt chat: new thread side (before: mock-1)
-$ ttt chat -t - "give an example"
+```
+
+```bash
+ttt chat -t - "give an example"
+```
+
+```text
 For example: [1, 2, 3] is a list, and (1, 2, 3) is a tuple.
-$ ttt chat list
+```
+
+```bash
+ttt chat list
+```
+
+```text
 * mock-1  3 turns
   side  1 turn
 ```
 
 **Settings stay.** `-A`, `-m`, `--smart`, `-M` and `-C` stay with the thread until a call gives another value. A call with a setting and no text stores the setting and sends nothing. `rewind` removes the last turn, and `unset` removes a setting.
 
+```bash
+ttt chat -A terse
+ttt chat "why is the sky blue?"
+```
+
 ```text
-$ ttt chat -A terse
-$ ttt chat "why is the sky blue?"
 Air scatters blue light most.
-$ ttt chat rewind
+```
+
+```bash
+ttt chat rewind
+```
+
+```text
 [stderr]
 ttt chat: removed 1 turn from the thread mock-1
-$ ttt chat unset agent
-$ ttt chat
+```
+
+```bash
+ttt chat unset agent
+ttt chat
+```
+
+```text
 thread: mock-1
 file: <runtime-dir>/ttt/chat/threads/mock-1.jsonl
 length: 3 turns
@@ -363,8 +506,11 @@ length: 3 turns
 
 **Keep a thread.** `save` copies a thread to a file that stays. With no file, the copy goes to ttt's state directory, and `ttt` prints the path.
 
+```bash
+ttt chat save
+```
+
 ```text
-$ ttt chat save
 <state-dir>/ttt/chats/mock-1.jsonl
 ```
 
@@ -372,15 +518,30 @@ If `ttt` says that the state directory is not a folder that only you can write, 
 
 **Secret values stay out.** Before `ttt` sends or stores a text of a chat, it replaces each value of a secret variable with the name in brackets. A variable is secret when its name has `KEY`, `TOKEN`, `SECRET` or `PASSW` in it. `ttt` prints the names, not the values.
 
+```bash
+export NOTES_TOKEN=not-a-real-token
+ttt chat "why does this fail? token=$NOTES_TOKEN"
+```
+
 ```text
-$ export NOTES_TOKEN=not-a-real-token
-$ ttt chat "why does this fail? token=$NOTES_TOKEN"
 This is a canned answer of the mock device.
 [stderr]
 ttt chat: secret values removed from the text: NOTES_TOKEN
-$ ttt chat save 1 ./lists.jsonl
+```
+
+```bash
+ttt chat save 1 ./lists.jsonl
+```
+
+```text
 ~/work/lists.jsonl
-$ grep -o 'token=[^"]*' lists.jsonl
+```
+
+```bash
+grep -o 'token=[^"]*' lists.jsonl
+```
+
+```text
 token=[NOTES_TOKEN]
 ```
 
@@ -388,8 +549,11 @@ token=[NOTES_TOKEN]
 
 **A transcript file and trust.** A transcript file is a thread in a file, such as `lists.jsonl`. `-t` with a path continues it:
 
+```bash
+ttt chat -t ./lists.jsonl "give an example"
+```
+
 ```text
-$ ttt chat -t ./lists.jsonl "give an example"
 For example: [1, 2, 3] is a list, and (1, 2, 3) is a tuple.
 ```
 
@@ -403,18 +567,39 @@ cat > shared.jsonl <<EOF
 EOF
 ```
 
+```bash
+ttt chat -t ./shared.jsonl "why is the sky blue?"
+```
+
 ```text
-$ ttt chat -t ./shared.jsonl "why is the sky blue?"
 [stderr]
 ttt chat: this transcript sets: agent=~/work/helper.md
   ttt did not write these settings for you, and they can start programs or send your text to another device.
   Give them yourself (-A, -M, -C, --device), accept them with -Y (--trusted), or go on without them with -U (--untrusted).
 [exit 2]
-$ ttt chat -t ./shared.jsonl -U "why is the sky blue?"
+```
+
+```bash
+ttt chat -t ./shared.jsonl -U "why is the sky blue?"
+```
+
+```text
 Rayleigh scattering: air scatters blue light more than red light.
-$ ttt chat -t ./shared.jsonl -Y "why is the sky blue?"
+```
+
+```bash
+ttt chat -t ./shared.jsonl -Y "why is the sky blue?"
+```
+
+```text
 Air scatters blue light most.
-$ ttt chat -t ./shared.jsonl "give an example"
+```
+
+```bash
+ttt chat -t ./shared.jsonl "give an example"
+```
+
+```text
 For example: [1, 2, 3] is a list, and (1, 2, 3) is a tuple.
 ```
 
@@ -422,11 +607,20 @@ For example: [1, 2, 3] is a list, and (1, 2, 3) is a tuple.
 
 ## 14. Make it yours
 
+```bash
+ttt config set volume 40
+```
+
 ```text
-$ ttt config set volume 40
 [stderr]
 volume = 40  (<config-dir>/ttt/config)
-$ ttt config list
+```
+
+```bash
+ttt config list
+```
+
+```text
 device        kitchen                  file (line 1)
 volume        40                       file (line 2)
 ```
