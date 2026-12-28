@@ -9,11 +9,13 @@ zenity, xdg-open, chafa, jp2a, img2sixel) is a stub on PATH that records its cal
 import json
 import os
 import pty
+import re
 import select
 import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -368,6 +370,27 @@ def image():
     r = h.ttt(*art, "--open", env=env)
     check("--open, in a pipe: the opener gets the file, and no viewer runs",
           r[0] == 0 and used(True) == {"xdg-open": [[out]]}, r)
+    rc, term, piped = on_tty(h, art + ["--open"], env)
+    check("--open, on a terminal: the opener shows the picture, so chafa does not draw it too",
+          rc == 0 and "CHAFA-ART" not in term and used(True) == {"xdg-open": [[out]]}, (rc, term))
+    pics = os.path.join(h.root, "Pictures")
+    os.mkdir(pics)
+    r = h.ttt("-C", "unit-a", "image", "a red apple", "--out", pics, env=env)
+    made = r[1].strip()
+    check("--out FOLDER: the picture goes into that folder under a name that ttt gives it",
+          r[0] == 0 and os.path.dirname(made) == pics and re.fullmatch(r"ttt-image-\d{6}\.png", os.path.basename(made))
+          and os.path.isfile(made) and not [f for f in os.listdir(h.root) if f.startswith("ttt-image-")], r)
+    used()
+    r = h.ttt("-C", "unit-a", "image", "a red apple", "--tmp", "--via", "open", env=env)
+    made = r[1].strip()
+    check("--tmp: the picture is a temporary file only, its path is printed, and the folder you are in gets nothing",
+          r[0] == 0 and made.startswith(tempfile.gettempdir() + os.sep) and os.path.isfile(made)
+          and used(True) == {"xdg-open": [[made]]}
+          and not [f for f in os.listdir(h.root) if f.startswith("ttt-image-")], r)
+    n = len(dev.requests)
+    r = h.ttt("-C", "unit-a", "image", "a red apple", "--tmp", "--out", out, env=env)
+    check("--tmp with --out is refused before the device is asked",
+          r[0] == 2 and "--tmp" in r[2] and len(dev.requests) == n, r)
     r = h.ttt(*art, "--open", "--via", "chafa", env=env)
     check("--open with --via chafa: both", r[0] == 0
           and used(True) == {"chafa": [[out]], "xdg-open": [[out]]}, r)
