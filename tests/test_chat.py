@@ -963,7 +963,148 @@ def complete():
           r[0] == 0 and CHAT in r[1] and r2[0] == 0 and c.sent() == [] and not os.path.exists(c.root), (r, r2))
 
 
-GROUPS = {g.__name__: g for g in (store, scope, select, thread, settings, verbs, safety, complete)}
+def trust():
+    import subprocess
+    import time
+    import test_options as to
+    import tiinylib as tl
+    import tiinythread as th
+    import tiinytools as tools
+    c = Chat()
+    c.u.agent("terse", "Be terse.\n")
+    helper, other = os.path.join(c.cwd, "helper.md"), os.path.join(c.cwd, "other.md")
+    for path, text in ((helper, "Answer in one line.\n"), (other, "Answer in two lines.\n")):
+        with open(path, "w") as f:
+            f.write(text)
+    saved = os.path.join(c.cwd, "saved.jsonl")
+
+    def tfile(settings):
+        with open(saved, "w") as f:
+            f.write(json.dumps({"ttt_chat": 1, "name": "saved", "scope": "test", "created": "x"}) + "\n"
+                    + json.dumps({"set": settings}) + "\n")
+
+    def flines(path=saved):
+        with open(path) as f:
+            return [json.loads(x) for x in f.read().split("\n") if x]
+
+    def system(chat=c):
+        return " ".join(m["content"] for m in to.chats(chat.dev)[-1]["body"]["messages"] if m["role"] == "system")
+
+    tfile({"agent": helper})
+    n = len(c.sent())
+    r = c.ttt("chat", "-t", "./saved.jsonl", "x")
+    check("by default a path setting of a transcript file stops the call: ttt names it and the flags, and sends nothing",
+          r[0] == 2 and "agent=" + helper in r[2] and "--trusted" in r[2] and len(c.sent()) == n
+          and len(flines()) == 2, r)
+    r = c.ttt("chat", "--trust=ask", "-t", "./saved.jsonl", "x")
+    check("--trust=ask with no terminal stops as the default does", r[0] == 2 and len(c.sent()) == n, r)
+    r = c.ttt("chat", "-t", "./saved.jsonl", "-A", helper, "x")
+    check("the same setting, given on the call, acts", r[0] == 0 and "one line" in system(), r)
+    tfile({"agent": "terse", "model": "m", "smart": True})
+    r = c.ttt("chat", "-t", "./saved.jsonl", "x")
+    check("a bare name comes from your own config, and a model is no risk: no stop for them",
+          r[0] != 2 and "this transcript" not in r[2], r)
+    tfile({"agent": helper})
+    r = c.ttt("chat", "-Y", "-t", "./saved.jsonl", "x")
+    signed = any("sig" in line for line in flines())
+    r2 = c.ttt("chat", "-t", "./saved.jsonl", "y")
+    check("-Y lets the settings act and signs them, so the next call needs no flag",
+          r[0] == 0 and signed and r2[0] == 0 and "one line" in system(), (r, r2, flines()))
+    with open(saved) as f:
+        text = f.read()
+    with open(saved, "w") as f:
+        f.write(text.replace(helper, other))
+    r = c.ttt("chat", "-t", "./saved.jsonl", "z")
+    check("a signed line that somebody changed is not trusted", r[0] == 2 and "agent=" + other in r[2], r)
+    tfile({"agent": helper})
+    r = c.ttt("chat", "-U", "-t", "./saved.jsonl", "x")
+    last = [line["set"] for line in flines() if "set" in line][-1]
+    check("-U: the settings of the file do not act, the chat goes on, and the file keeps them unsigned",
+          r[0] == 0 and "one line" not in system() and last == {"agent": helper} and "sig" not in json.dumps(flines()),
+          (r, flines()))
+    tfile({"agent": helper, "config": helper + ".json"})
+    r = c.ttt("chat", "--trust=agent", "-t", "./saved.jsonl", "x")
+    check("--trust=agent lets the agent act and still stops at the config",
+          r[0] == 2 and "config=" in r[2] and "agent=" not in r[2], r)
+    r = c.ttt("chat", "--trust=maybe", "x")
+    check("a value of --trust that ttt does not know is a usage error", r[0] == 2 and "--trust" in r[2], r)
+    tfile({"agent": helper})
+    r = c.ttt("chat", "-t", "./saved.jsonl", "x", TTT_CHAT_TRUST="warn")
+    check("the chat.trust setting gives the policy when no flag does; warn does not sign",
+          r[0] == 0 and "this transcript sets: agent=" + helper in r[2] and "sig" not in json.dumps(flines()), r)
+
+    tfile({"config": helper + ".json"})
+    env = dict(c.u.env, TTT_CHAT_T="./saved.jsonl", TTT_CHAT_T_SET="1", TTT_CHAT_HAS="1")
+    words = [subprocess.run([sys.executable, os.path.join(BIN, "tiiny-thread.py"), "plan"], cwd=c.cwd,
+                            env=dict(env, **more), capture_output=True, text=True).stdout.split("\n")[0].split()
+             for more in ({"TTT_CHAT_TRUST": "warn"}, {"TTT_CHAT_TRUST": "all", "TTT_CHAT_YES": "1"},
+                          {"G_CONFIG": helper + ".json"})]
+    check("a config that a file picked and that acts by policy only does not get TIINY_AUTH_KEY; "
+          "one that you trusted or gave on this call does",
+          words[0][:1] == ["run"] and "nokey" in words[0] and "nokey" not in words[1] and "nokey" not in words[2]
+          and words[1][:1] == ["run"] and words[2][:1] == ["run"], words)
+    keep = {k: os.environ.get(k) for k in ("TIINY_AUTH_KEY", "TTT_KEY_NO_ENV", "TTT_TOOLS_PASS")}
+    os.environ["TIINY_AUTH_KEY"] = "k" * 20
+    os.environ.pop("TTT_KEY_NO_ENV", None)
+    with_key = tl._env_key()
+    os.environ["TTT_KEY_NO_ENV"] = "1"
+    check("with that mark, the key of the environment is not used", with_key is not None and tl._env_key() is None)
+    os.environ["TTT_TOOLS_PASS"] = "MY_* EXACT_TOKEN"
+    got = tools.server_env({"MY_API_KEY": "v1", "MY_DIR": "v2", "EXACT_TOKEN": "v3"}, {"OWN_SECRET": "v4"}, say=False)
+    check("a tool server gets a secret name only when you pass it by name, not by a glob",
+          got == {"MY_DIR": "v2", "EXACT_TOKEN": "v3", "OWN_SECRET": "v4"}, got)
+    for k, v in keep.items():
+        os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+    e = Chat(reply="you said hunter2hunter2")
+    r = e.ttt("chat", "my key is hunter2hunter2 and notes-notes-notes and very-private-value and abc",
+              MY_API_KEY="hunter2hunter2", SHORT_KEY="abc", NOTES_X="notes-notes-notes", PRIVATE_THING="very-private-value",
+              TTT_SECRETS_SCRUB="NOTES_*", TTT_TOOLS_DENY="PRIVATE_THING")
+    with open(e.file()) as f:
+        text = f.read()
+    check("a value of a variable on the scrub list is replaced before the text is sent, and a short value stays",
+          r[0] == 0 and e.sent()[-1][-1] == ("user", "my key is [MY_API_KEY] and [NOTES_X] and [PRIVATE_THING] and abc"),
+          (r, e.sent()))
+    check("the thread file has no such value, also not in the answer; ttt names the variables, not the values",
+          "hunter2" not in text and "notes-notes" not in text and "very-private" not in text
+          and "you said [MY_API_KEY]" in text and "MY_API_KEY" in r[2] and "hunter2" not in r[2], (r, text))
+
+    old = os.umask(0)
+    d = Chat()
+    with open(os.path.join(d.cwd, "helper.md"), "w") as f:
+        f.write("Answer in one line.\n")
+    d.ttt("chat", "-A", "./helper.md")
+    d.ttt("chat", "one")
+    r = d.ttt("chat", "save")
+    os.umask(old)
+    path = r[1].strip()
+    check("the folder of saved chats is for the owner only, also with an open umask",
+          r[0] == 0 and mode(os.path.dirname(path)) == 0o700 and mode(os.path.dirname(os.path.dirname(path))) == 0o700, r)
+    r = d.ttt("chat", "-t", path, "two")
+    check("a chat in ttt's own folder of saved chats continues with its path settings, with no flag",
+          r[0] == 0 and "one line" in system(d), r)
+    r = d.ttt("chat", "save", "1", "./out.jsonl")
+    r2 = d.ttt("chat", "-t", "./out.jsonl", "three")
+    check("a chat that ttt saved to a file of your choice is signed, and continues with no flag",
+          r[0] == 0 and r2[0] == 0 and "one line" in system(d), (r, r2))
+    edits = os.path.join(d.root, "edits")
+    os.makedirs(edits, mode=0o700, exist_ok=True)
+    for name, age in (("old.1.jsonl", 3 * 86400), ("new.2.jsonl", 60)):
+        with open(os.path.join(edits, name), "w") as f:
+            f.write("x")
+        os.utime(os.path.join(edits, name), (time.time() - age,) * 2)
+    d.ttt("chat")
+    check("a copy of an edit that is older than a day is removed; a new one stays",
+          os.listdir(edits) == ["new.2.jsonl"], os.listdir(edits))
+    uid = os.getuid()
+    far = th.scope_now({"TMUX": "/elsewhere/tmux-%d/default,1,0" % uid}, tmux=lambda: "w")["name"]
+    near = th.scope_now({"TMUX": "/elsewhere/tmux-%d/default,1,0" % uid, "TMUX_TMPDIR": "/elsewhere"},
+                        tmux=lambda: "w")["name"]
+    check("a socket named default in another place than the place of this user's tmux is another server",
+          far != "w" and far.startswith("w_") and near == "w", (far, near))
+
+
+GROUPS = {g.__name__: g for g in (store, scope, select, thread, settings, verbs, safety, complete, trust)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
