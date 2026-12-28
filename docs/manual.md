@@ -406,7 +406,43 @@ $ ttt chat unset agent           # agent, model, smart, mcp, max-steps, config, 
 - THREAD is a value that `-t` takes. With none, the command works on the current thread.
 - A command with too many words stops and changes nothing. To send such words as a text, put `--` first: `ttt chat -- clear the cache`.
 - `ttt chat -t ./notes.jsonl "go on"` continues a saved file.
-- **A transcript file can start programs.** Its settings can name MCP files, and an MCP file starts programs. ttt prints the names of those files before it starts them. Its settings can also pick the agent and the device that gets your text; ttt prints those too. Use a transcript file only from a place that you trust.
+
+**A transcript file and trust**
+
+A transcript file is data, and it can come from another place, such as a folder that you cloned. Four of its settings matter: `mcp` and `agent` can start programs, and `config` and `device` say where your text goes. ttt lets such a setting act by itself only in these cases:
+
+- It is a bare name, such as `terse` or `kitchen`. A bare name can only come from your own config.
+- ttt wrote it for you. ttt signs the settings that it writes to a transcript file, with a key that is made once in ttt's state directory (`chat-trust.key`, for the owner only). A file from another place cannot have that signature.
+- The file is in ttt's own folder of saved chats, where `ttt chat save` puts a thread when you name no file.
+- This call gives the setting again: `ttt chat -t ./notes.jsonl -A ./helper.md "go on"`.
+
+In every other case ttt stops, names the settings, and sends nothing (exit code 2).
+
+| Flag | What it does |
+|---|---|
+| `-Y`, `--trusted` | lets the settings act and signs them, so the next call needs no flag |
+| `-U`, `--untrusted` | goes on without the settings of the file; the file keeps them |
+| `--trust VALUE` | `known` (the default, as above), `ask` (a question on the terminal), `warn` (one line, then ttt goes on), `all`, `none`, or a list such as `agent,config` |
+
+- `ttt config set chat.trust VALUE` gives the default policy.
+- A device that a file picked, and that acts only by `warn` or by a list, does not get `TIINY_AUTH_KEY`. The key of your environment goes only to a device that you picked or accepted.
+- The signature covers the settings, not the files that they name. It does not say that `./helper.md` is as it was.
+
+**Secret values stay out**
+
+Before ttt sends or stores a text of a chat, it replaces each value of a secret variable of your environment with the name in brackets, and prints the names:
+
+```text
+$ ttt chat "why does this fail? $(env | grep API)"
+ttt chat: secret values removed from the text: OPENAI_API_KEY
+```
+
+- A variable is secret when its name has `KEY`, `TOKEN`, `SECRET` or `PASSW` in it, or is `TIINY_AUTH_KEY`. ttt's own `TTT_` and `TL_` names are not on that list.
+- `ttt config set secrets.scrub "NOTES_* MY_ID"` adds names or globs. The names of `tools.deny` count too.
+- A value of less than 8 characters stays, because it could be an ordinary word.
+- The answer is cleaned in the same way before ttt stores it. The terminal shows the answer as the device gave it.
+- A tool server gets a secret variable only when you pass it by its whole name, in `tools.pass` or in the `env` map of the server. A glob such as `MY_*` in `tools.pass` does not pass `MY_API_KEY`.
+- ttt does not clean the results of tools.
 
 **Limits of this version**
 
@@ -1116,7 +1152,7 @@ You wrote that the beans go in after the last frost.
 
 - A name, such as `-M notes`, is `mcp/notes.json` in the ttt config directory. A value with a `/` is a file. You can give `-M` more than once, and an agent's `mcp:` files count too. Each server needs a name of its own.
 - **An MCP file starts programs, and an agent file can name an MCP file.** Use them only from a place that you trust. ttt does not ask before it starts a server.
-- **A server does not get the device key.** It gets `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM` and `USER`, the names of the `tools.pass` setting, and the `env` map of its own entry. A name that matches `TIINY_*`, `WOOLLAMA*`, `TTT_*` or `TL_*` never goes, nor a name of the `tools.deny` setting. `tools.pass` and `tools.deny` take a name or a glob, and every line counts: `ttt config set tools.pass "NOTES_DIR MY_*"`.
+- **A server does not get the device key.** It gets `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM` and `USER`, the names of the `tools.pass` setting, and the `env` map of its own entry. A name that matches `TIINY_*`, `WOOLLAMA*`, `TTT_*` or `TL_*` never goes, nor a name of the `tools.deny` setting. `tools.pass` and `tools.deny` take a name or a glob, and every line counts: `ttt config set tools.pass "NOTES_DIR MY_*"`. A glob in `tools.pass` does not pass a secret name (one with `KEY`, `TOKEN`, `SECRET` or `PASSW`, or one of the `secrets.scrub` setting): give that name whole.
 - With tools, the answer is printed when it is complete, not as it arrives. `-v` prints one line for each tool call, with the name and the time, and never the arguments or the result.
 - The model is asked at most 12 times. `--max-steps N` changes that, then `TTT_MAX_STEPS`, then the agent's `max_steps:`, then the `tools.max_steps` setting. With no answer at the limit, ttt prints one line and the exit code is 1. `ttt ask --code` has the same limit and the same exit code; before this version it was exit 0.
 - The model gets at most 8000 characters of one tool result (`TTT_TOOL_CHARS`, then `tools.chars`), and a last line says how much was cut. A picture in a result becomes the line `[image omitted]`.

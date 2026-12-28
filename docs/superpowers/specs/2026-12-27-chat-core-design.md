@@ -310,3 +310,16 @@ A new file `tests/test_chat.py`, with the test device of the suite, in groups:
   sub-verbs, and a `chat)` branch in `bin/ttt`, is the expected shape.
 - The exact words of each message.
 - How `list` and the status print look.
+
+## Addendum, 2026-12-28: trust and secrets (decided after the review of pull request 53)
+
+The first design accepted that a transcript file can start programs, with a warning line. Two reviews and a security screen showed more: a `config` in the file sends the conversation to another address, and with `TIINY_AUTH_KEY` in the environment the key goes too. Teague chose five guards for this pull request, by a page ("Nine Ways Out") and two dialogs.
+
+- **A, trust.** `mcp`, `agent`, `config` and `device` of a transcript file act by themselves only when (1) the value is a bare name of the person's own config, (2) ttt signed the settings line, (3) the file is in ttt's folder of saved chats, or (4) the call gives the setting again. Else the call stops with exit code 2. Flags: `-Y/--trusted` (act and sign), `-U/--untrusted` (go on without them), `--trust=all|none|known|warn|ask|LIST`; setting `chat.trust`; default `known`. Teague's words: signed with a local key, "only needed for save/load or file paths"; files in the run directory or other trusted directories need none.
+- **The signature** is an HMAC-SHA256 of the settings with a random key in ttt's state directory. It is not bound to the file, and it does not cover the files that the settings name. Rejected: a hash of host, user, shell and parent PID, because a person who writes a hostile file can compute it.
+- **B, key.** A device that a file picked, and that acts by policy only (`warn`, a list), does not get `TIINY_AUTH_KEY`.
+- **C, scrub list.** Values of secret variables are replaced by `[NAME]` before a text is sent or stored: names with `KEY`, `TOKEN`, `SECRET`, `PASSW`, plus `secrets.scrub` and `tools.deny`. Not ttt's own `TTT_`/`TL_` names. Not values under 8 characters. Only in `ttt chat` for now; not tool results.
+- **D, one list.** Not a plain merge: many MCP servers need an API key in their `env` map. A secret name reaches a tool server only by its whole name, not by a glob of `tools.pass`.
+- **E.** The save folder is for the owner only; edit copies older than a day are removed.
+- **My call:** only ttt's default save folder is a trusted place. A setting for more trusted folders can follow.
+- **Not tested:** `--trust=ask` on a real terminal (the tests have none).
