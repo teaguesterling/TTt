@@ -768,6 +768,8 @@ ttt ocr: engine=tiiny model=Qwen/Qwen3.6-35B-A3B-Turbo (11 chars)
 
 `--size N` or `--size WxH` sets the size of the picture that the unit renders, in pixels. With none, it is 512 by 512. `--steps N` sets the sampling steps. The settings `image.size` and `image.steps` give defaults. A larger size and more steps take longer; no time is measured yet for them.
 
+`--out` also takes a folder, and ttt names the file in it: `--out ~/Pictures`. `--tmp` writes a temporary file only, which is useful with `--open`. `--open` alone does not draw the picture in the terminal too; add `--via chafa` for both.
+
 `--sprite N` is a different thing: after the render, this computer makes a sprite whose longest side is N pixels, with 16 colours. Its older name `--px` still works.
 
 Other flags: `--transparent` for a clear background (it and `--sprite` need Pillow), and `ocr --engine rapidocr` to read on this computer's CPU instead.
