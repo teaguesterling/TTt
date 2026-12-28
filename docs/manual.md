@@ -269,7 +269,7 @@ def merge(intervals):
 
 Nine commands ask a chat model: `ask`, `prompt`, `dialog`, `options`, `judge`, `decide`, `code`, `review` and `chat`. Each takes the same three options.
 
-**`--think` and `--no-think`.** `--think` lets the model reason before it answers. `--no-think` turns reasoning off for one call. The setting `chat.think` makes `--think` the default; `--no-think` still wins for its call. `--smart` is the older name of `--think` and works as before. On a command that asks no chat model, each of these flags is an error (exit 2).
+**`--think` and `--no-think`.** `--think` lets the model reason before it answers. `--no-think` turns reasoning off for one call. The setting `chat.think` (1, true, yes or on) makes `--think` the default; `--no-think` still wins for its call. `--smart` is the older name of `--think` and works as before. On a command that asks no chat model, each of these flags is an error (exit 2).
 
 ```bash
 ttt ask --think "which of these two plans has the smaller risk?" --file plans.md
@@ -277,7 +277,7 @@ ttt config set chat.think 1          # reasoning for every chat command
 ttt prompt --no-think "one word: yes or no?"
 ```
 
-**`--max-tokens N`.** The limit of one answer, in tokens. With no flag, the setting `chat.max_tokens` gives the limit, else each command has its own (for `ask`, `prompt` and `dialog`: 1200, and 16384 with `--think`). The value is for one call: a chat thread does not store it. ttt does not raise a limit that you give. It can lower one that does not fit in the context of the model. When the limit cuts an answer, stdout has the part that came, and stderr has one line:
+**`--max-tokens N`.** The limit of one answer, in tokens: a number from 1 to 1000000. With no flag, the setting `chat.max_tokens` gives the limit, else each command has its own (for `ask`, `prompt` and `dialog`: 1200, and 16384 with `--think`). The value is for one call: a chat thread does not store it. ttt does not raise a limit that you give. It can lower one that does not fit in the context of the model. When the limit cuts an answer, stdout has the part that came, and stderr has one line:
 
 ```text
 ttt ask: the answer stops at the limit of 300 tokens. Give more with --max-tokens.
