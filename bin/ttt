@@ -30,7 +30,7 @@ case "${1:-}" in
 esac
 # Global flags, accepted before or after the subcommand. Everything after a
 # `tiiny` subcommand belongs to the vendor CLI and is left untouched.
-_args=(); AGENT_ARG=""; AGENT_LIST=0; MCP_ARGS=(); STEPS_ARG=""; STEPS_SET=0; _late=(); _late_raw=()
+_args=(); AGENT_ARG=""; AGENT_LIST=0; MCP_ARGS=(); STEPS_ARG=""; STEPS_SET=0; MAXTOK_ARG=""; MAXTOK_SET=0; _late=(); _late_raw=()
 # The TTT_ names that the environment had at the start, before a flag or the config
 # file set one. `ttt config list` tells an environment value from a file value by it.
 export TTT_ENV_AT_START="${!TTT_@}"
@@ -63,6 +63,17 @@ while [ $# -gt 0 ]; do
            if [ "$1" = --max-steps ]; then STEPS_ARG="$2"; STEPS_SET=1; else MCP_ARGS+=("$2"); fi
            shift 2;;
       esac;;
+    # The limit of an answer. Read here, so `decide`, which has its own parser, takes it too.
+    --max-tokens|--max-tokens=*)
+      case "${_args[0]:-}" in
+        status|top|models) _args+=("$1"); shift; continue;;
+      esac
+      case "$1" in
+        --max-tokens=*) MAXTOK_ARG="${1#*=}"; shift;;
+        *) [ $# -ge 2 ] || { echo "ttt: --max-tokens needs a value" >&2; exit 2; }
+           MAXTOK_ARG="$2"; shift 2;;
+      esac
+      MAXTOK_SET=1;;
     # -m, -T and --smart may stand before the command. One that does is moved
     # behind the command word, so each command's own parser reads it as before.
     # -m is written as --model here, so no parser needs to learn it. The words of
@@ -401,16 +412,17 @@ missing() { echo "ttt $cmd: needs $1 — $2" >&2; exit 3; }
 # One chat round trip: device_chat "<text>" [<caller>] [<max_tokens>] -> answer.
 # Thinking is off, and an empty reply is an error rather than an empty answer.
 device_chat() {
-  FULL="$1" WHO="${2:-prompt}" MAXTOK="${3:-1200}" THINK="$SMART" tlx - <<'PYEOF'
+  FULL="$1" WHO="${2:-prompt}" MAXTOK="${3:-}" THINK="$SMART" tlx - <<'PYEOF'
 import os, tiinylib as t
 
 def go():
     d = t.resolve()
     think = os.environ.get("THINK") == "1"     # --think, or the setting chat.think
+    limit = t.max_tokens(int(os.environ["MAXTOK"] or (16384 if think else 1200)))
     if t.tools_on():     # -M, or an agent with tools: the same question, through the tool loop
         d.require_chat_model()
-        return print(t.tools_answer([{"role": "user", "content": os.environ["FULL"]}], int(os.environ["MAXTOK"]), think))
-    print(d.ask(os.environ["FULL"], d.require_chat_model(), int(os.environ["MAXTOK"]), think=think))
+        return print(t.tools_answer([{"role": "user", "content": os.environ["FULL"]}], limit, think))
+    print(d.ask(os.environ["FULL"], d.require_chat_model(), limit, think=think))
 
 t.run(os.environ["WHO"], go)
 PYEOF
@@ -608,6 +620,17 @@ chat_hint() {
 }
 CHAT_CMD=0
 case "$cmd" in ask|prompt|dialog|options|judge|decide|code|review|chat) CHAT_CMD=1;; esac
+# The limit of an answer is ttt's to set: --max-tokens, else the setting
+# chat.max_tokens, else each command's own. The helpers read TTT_MAX_TOKENS.
+unset TTT_MAX_TOKENS; export TTT_CMD="$cmd"
+if [ "$MAXTOK_SET" = 1 ]; then
+  [ "$CHAT_CMD" = 1 ] || { echo "ttt $cmd: --max-tokens is for a command that asks a chat model" >&2; exit 2; }
+  case "$MAXTOK_ARG" in ""|0*|*[!0-9]*)
+    echo "ttt $cmd: --max-tokens takes a number from 1 up, not '$MAXTOK_ARG'" >&2; exit 2;; esac
+  export TTT_MAX_TOKENS="$MAXTOK_ARG"
+elif [ "$CHAT_CMD" = 1 ]; then
+  case "${TTT_CHAT_MAX_TOKENS:-}" in ""|0*|*[!0-9]*) ;; *) export TTT_MAX_TOKENS="$TTT_CHAT_MAX_TOKENS";; esac
+fi
 if [ -n "$AGENT_ARG" ] || [ "$AGENT_LIST" = 1 ]; then
   [ "$CHAT_CMD" = 1 ] || { echo "ttt $cmd: --agent (-A) is for the chat commands" >&2; exit 2; }
 fi
@@ -874,6 +897,7 @@ if [ "$cmd" = chat ] && [ "${TTT_CHAT_PLANNED:-}" != "$$" ] && [ -z "$LIST_ARG" 
   export TTT_CHAT_PLANNED="$$" TTT_CHAT_FILE="${_plan[1]}" TTT_CHAT_SET="${_plan[2]}"
   _again=(chat); for _w in "${_plan[@]:3}"; do _again+=("$_w"); done
   [ "$NO_THINK" = 0 ] || _again+=(--no-think)
+  [ "$MAXTOK_SET" = 0 ] || _again+=(--max-tokens "$MAXTOK_ARG")
   [ -z "$TEMPLATE_ARG" ] || _again+=(-T "$TEMPLATE_ARG")
   for _w in ${TEXT_ARGS[@]+"${TEXT_ARGS[@]}"}; do _again+=("--text=$_w"); done
   for _w in ${FILE_ARGS[@]+"${FILE_ARGS[@]}"}; do _again+=("--file=$_w"); done
@@ -1193,12 +1217,12 @@ PYEOF
     PROMPT="${ARGS[0]}" ROUTE="$ROUTE" MAXTOK="$MAXTOK" SMART="$SMART" tlx - <<'PYEOF'
 import os, tiinylib as t
 prompt=os.environ["PROMPT"]
-mt=max(2048, min(int(os.environ["MAXTOK"]), 31000-len(prompt)//4))  # fit 32K context
+mt=t.fit_tokens(int(os.environ["MAXTOK"]), 2048, len(prompt))  # fit 32K context
 
 def go():
     finish=t.stream_reply([{"role":"user","content":prompt}], mt,
                           os.environ["ROUTE"], os.environ["SMART"]=="1")
-    if finish=="length": print("[ttt: truncated — retry with a shorter task]")
+    if finish=="length": t.cut_warning(mt)
 
 t.run("code", go)
 PYEOF
@@ -1238,7 +1262,7 @@ sysmsg=("You are a careful reviewer giving a FIRST-PASS review. Look for real "
   "Skip style nits. If you find nothing solid, say so plainly. Be concise.")
 usermsg=t.fill_template(f"Review this file: {os.path.basename(path)}\n\n{numbered}")
 # Clamp so prompt + completion stays under the 32K context window (else 500).
-mt=max(2048, min(int(os.environ["MAXTOK"]), 31000-(len(sysmsg)+len(usermsg))//4))
+mt=t.fit_tokens(int(os.environ["MAXTOK"]), 2048, len(sysmsg)+len(usermsg))
 if truncated: print(f"[ttt review: {os.path.basename(path)} — first {MAXLINES} of {len(src)} lines]\n")
 
 def go():
@@ -1251,7 +1275,7 @@ def go():
             raise t.DeviceError(f"{e} — the Thinking model likely timed out; use fast review "
                                 "or a smaller section", e.kind) from None
         raise
-    if finish=="length": print("[ttt: output truncated — review a smaller section]")
+    if finish=="length": t.cut_warning(mt)
     print("— first-pass review by a small local model; findings are UNVERIFIED and "
           "may be wrong. Confirm each before acting; for subtle systems/protocol code, "
           "re-run with --smart (Thinking).")
@@ -1276,12 +1300,12 @@ sysmsg=("You are a STRICT grader. You get a numbered rubric of expected items an
   "item unless the candidate clearly addresses THAT item (a keyword appearing in "
   "unrelated text or in quoted source code does not count). End with 'SCORE: X/N'.")
 user=t.fill_template(f"RUBRIC (expected items):\n{os.environ['RUBRIC']}\n\nCANDIDATE (text to grade):\n{os.environ['CANDIDATE']}")
-mt=max(1024, min(int(os.environ["MAXTOK"]), 31000-(len(sysmsg)+len(user))//4))  # fit 32K context
+mt=t.fit_tokens(int(os.environ["MAXTOK"]), 1024, len(sysmsg)+len(user))  # fit 32K context
 
 def go():
     finish=t.stream_reply([{"role":"system","content":sysmsg},{"role":"user","content":user}],
                           mt, os.environ["ROUTE"], os.environ["SMART"]=="1")
-    if finish=="length": print("[ttt: truncated — raise --smart budget]")
+    if finish=="length": t.cut_warning(mt)
 
 t.run("judge", go)
 PYEOF

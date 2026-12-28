@@ -15,6 +15,9 @@ SMART = ("--think", "Let the model reason before it answers. When no chat model 
                     "loads a reasoning model (smart). When another chat model is loaded, load one "
                     "first: ttt load smart. --no-think turns reasoning off for this call, also "
                     "when the setting chat.think is on. --smart is the older name of --think.")
+MAXTOKENS = ("--max-tokens N", "The limit of the answer, in tokens. Default: the setting "
+                             "chat.max_tokens, else a limit of the command's own. An answer "
+                             "that the limit cut gives one warning line.")
 JSON = ("--json", "Machine-readable output.")
 OUT = ("--out FILE", "Where to write the result.")
 PLAY = ("--play", "Play the audio when it is ready.")
@@ -99,7 +102,7 @@ HELP = {
                 ("--chars N", "With --librarian: longest passage."),
                 ("--corpus FILE", "With --librarian: tiibrarian's paths file."),
                 ("--raw", "With --librarian: show the passages only."),
-                CHATMODEL, SMART]),
+                CHATMODEL, SMART, MAXTOKENS]),
     "prompt": (["ttt prompt [TEXT]"],
                "Text in, text out, for pipes. Reads stdin when there is no argument." + FAST, [
                    TEMPLATE,
@@ -144,7 +147,7 @@ HELP = {
                   "device that may act. The chat.trust setting gives the default."),
                  ("--all", "With list: the threads of every terminal."),
                  ("--force", "With save: write over a file that exists."),
-                 TEMPLATE, SMART]),
+                 TEMPLATE, SMART, MAXTOKENS]),
     "dialog": (["ttt dialog [TEXT]"],
                "Like prompt, for a person: it asks when you give no text, and it shows the "
                "answer. Stdout still gets the answer as the model wrote it, so a dialog "
@@ -179,13 +182,13 @@ HELP = {
                     ("--json", "The list as JSON objects with label and detail. With --pick, "
                      "the picked object. With more than one input: one JSON object on a "
                      "line for each (n, label, text, result), and the result is the list."),
-                    CHATMODEL, SMART]),
-    "code": (["ttt code TEXT"], "Ask the device to write code. " + STDIN + CODER, [SMART]),
+                    CHATMODEL, SMART, MAXTOKENS]),
+    "code": (["ttt code TEXT"], "Ask the device to write code. " + STDIN + CODER, [SMART, MAXTOKENS]),
     "review": (["ttt review FILE"],
                "A first-pass code review of one file: real defects, with line numbers. "
-               "FILE can be - for stdin." + CODER, [SMART]),
+               "FILE can be - for stdin." + CODER, [SMART, MAXTOKENS]),
     "judge": (["ttt judge RUBRIC CANDIDATE"],
-              "Grade CANDIDATE against each item of RUBRIC." + FAST, [SMART]),
+              "Grade CANDIDATE against each item of RUBRIC." + FAST, [SMART, MAXTOKENS]),
     "decide": (['ttt decide QUESTION --option A --option B'],
                "The device picks one option and scores all of them. Exit code 0: a valid "
                "record. 1: device error. 2: bad reply or bad arguments." + FAST, [
@@ -196,7 +199,7 @@ HELP = {
                                        "the device."),
                    ("--route NAME", "Ask this model, not the loaded one. Needed with "
                                     "TTT_VIA_WOOLLAMA=1."),
-                   SMART]),
+                   SMART, MAXTOKENS]),
     "classify": (["ttt classify QUESTION [TEXT...]"],
                  "Ask a decision model (d3) about TEXT. With no --option or --level the "
                  "answer is yes or no. For one TEXT the first line is the answer; the rest "
@@ -368,7 +371,7 @@ HELP = {
 
 COMMON = ("Any command takes -C NAME|FILE (or --device NAME) to pick the device, "
           "-q to hide progress lines, and -v to show each request. "
-          "-m, -T and --think may stand before the command or behind it. "
+          "-m, -T, --think and --max-tokens may stand before the command or behind it. "
           "Exit codes: 0 ok, 1 failed, 2 bad usage, 3 something is missing.")
 
 

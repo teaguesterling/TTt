@@ -156,7 +156,7 @@ def ask_device(messages, route, max_tokens, smart=False):
     """-> (reply text, the model or route that answered)."""
     # Same clamp as `ttt judge`: prompt plus completion must fit the 32K context.
     prompt_tokens = sum(len(m["content"]) for m in messages) // 4
-    max_tokens = max(1024, min(max_tokens, 31000 - prompt_tokens))
+    max_tokens = tiinylib.fit_tokens(max_tokens, 1024, prompt_tokens * 4)
     via_router = os.environ.get("TTT_VIA_WOOLLAMA") == "1"
     try:
         device = tiinylib.router() if via_router else tiinylib.resolve()
@@ -170,8 +170,8 @@ def ask_device(messages, route, max_tokens, smart=False):
     except tiinylib.DeviceError as e:
         raise DeviceError(str(e)) from None
     if finish == "length":
-        raise DeviceError("the reply was cut off at the token limit; try --smart "
-                          "(a larger limit) or a shorter question")
+        raise DeviceError("the reply stops at the limit of %d tokens, so it is not a whole record. "
+                          "Give more with --max-tokens, or ask a shorter question" % max_tokens)
     if not text:
         raise DeviceError("the device sent no text; retry")
     return text, model

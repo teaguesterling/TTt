@@ -123,6 +123,28 @@ def warn(text):
     print(text, file=sys.stderr, flush=True)
 
 
+def max_tokens(default):
+    """The limit of an answer: --max-tokens, else the setting chat.max_tokens, else `default`."""
+    given = os.environ.get("TTT_MAX_TOKENS")
+    return int(given) if given else default
+
+
+def fit_tokens(default, floor, chars):
+    """The limit of an answer beside a prompt of `chars` characters: both must fit
+    the 32K context. A limit that the person gave is never raised to `floor`."""
+    room = 31000 - chars // 4
+    if os.environ.get("TTT_MAX_TOKENS"):
+        return max(1, min(max_tokens(default), room))
+    return max(floor, min(default, room))
+
+
+def cut_warning(limit):
+    """The one line for an answer that the limit cut, the same for every command."""
+    cmd = os.environ.get("TTT_CMD")
+    warn("ttt%s: the answer stops at the limit of %d tokens. Give more with --max-tokens."
+         % (" " + cmd if cmd else "", limit))
+
+
 def trace(text):
     """What -v shows. Never a key, a header value or a body."""
     if _quiet("TTT_VERBOSE"):
@@ -1009,8 +1031,7 @@ class Device:
         fin = ch.get("finish_reason")
         if out:
             if fin == "length":
-                warn("ttt: the answer was cut off at %d tokens; ask for a shorter one"
-                      % max_tokens)
+                cut_warning(max_tokens)
             return out
         if (msg.get("reasoning_content") or "").strip():
             raise DeviceError(
