@@ -282,6 +282,36 @@ def printable(text):
     return re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", text)
 
 
+PICTURES = {"png": "png", "jpg": "jpeg", "jpeg": "jpeg", "webp": "webp", "gif": "gif", "bmp": "bmp"}
+
+
+def picture_kind(path):
+    """The image type that the ending of a file name means, or "": not a picture."""
+    return PICTURES.get(os.path.splitext(path)[1].lower().lstrip("."), "")
+
+
+def attached_pictures():
+    """The pictures of --attach and @path for this call (bin/ttt checked them)."""
+    if os.environ.get("TTT_PICTURES") != "1":
+        return []
+    return [p for p in json.loads(os.environ.get("TTT_ATTACH") or "[]") if picture_kind(p)]
+
+
+def with_pictures(text):
+    """The content of a user message: the text, or the text and each attached picture."""
+    import base64
+    parts = []
+    for path in attached_pictures():
+        try:
+            with open(path, "rb") as f:
+                data = base64.b64encode(f.read()).decode()
+        except OSError as e:
+            raise DeviceError("cannot read the picture %s: %s" % (printable(path), e.strerror), "config") from None
+        parts.append({"type": "image_url",
+                      "image_url": {"url": "data:image/%s;base64,%s" % (picture_kind(path), data)}})
+    return [{"type": "text", "text": text}] + parts if parts else text
+
+
 def is_service_model(model):
     return bool(SERVICE_RE.search(model))
 DEVICES_TOML = "ttt/devices.toml"
@@ -711,6 +741,8 @@ class Device:
         `image`, `music` and others can take the chat model out for a while and load
         it again, all under the lock. So no model is only final once we had our turn.
         """
+        if role is None and os.environ.get("TTT_PICTURES") == "1":
+            return self.require_picture_model()
         want = os.environ.get("TTT_CHAT_MODEL")     # --model on a chat command
         if want:
             return self._named_chat_model(want)
@@ -736,6 +768,27 @@ class Device:
                             % (model, role)))
             self._start_and_wait(model, lambda: model in self.chat_models())
         return model
+
+    def require_picture_model(self):
+        """The chat model for a message with a picture: --model or the agent's model,
+        else a loaded model that reads pictures, else the setting ocr.model, else the
+        role ocr. A text-only model that is loaded goes, as with `ttt ocr`; one line says so."""
+        want = os.environ.get("TTT_CHAT_MODEL")
+        if want:
+            return self._named_chat_model(want)
+        target = self.resolve_model(os.environ.get("TTT_OCR_MODEL") or "ocr")
+        loaded = self.chat_models()
+        for model in loaded:
+            if model == target or model in ROLES["ocr"]:
+                return model
+        self.require_installed(target)
+        if loaded:
+            note(printable("ttt: a picture needs a model that reads pictures; loading %s in place of %s "
+                           "(about a minute)…" % (target, ", ".join(loaded))))
+        else:
+            note(printable("no chat model loaded; loading %s (ocr) on the device…" % target))
+        self.ensure_chat_model(target)
+        return target
 
     def _named_chat_model(self, name):
         """The chat model that --model names: an id, an alias or a role. If it is

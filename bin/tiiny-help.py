@@ -31,7 +31,9 @@ CUTOFF = ("-x, --cutoff ok|warn|error|fail", "What an answer that the limit cut 
           "still printed. fail: as error, and no answer. -q hides the warning. The setting "
           "chat.cutoff gives the default.")
 ATTACH = ("-a, --attach FILE", "Send FILE with the text. A text file goes into the message "
-          "with its name. Give it more than once for more files. A word of the typed "
+          "with its name. A picture (png, jpg, webp, gif, bmp) goes to a model that reads "
+          "pictures; when a text-only model is loaded, ttt loads a picture model in its "
+          "place and says so. Give it more than once for more files. A word of the typed "
           "text that starts with @./, @../, @/ or @~/ attaches that file too (@path). "
           "Text from stdin, --text, --file or a template is never searched for @path.")
 JSON = ("--json", "Machine-readable output.")

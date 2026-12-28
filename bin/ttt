@@ -476,8 +476,8 @@ def go():
     limit = t.max_tokens(int(os.environ["MAXTOK"] or (16384 if think else 1200)))
     if t.tools_on():     # -M, or an agent with tools: the same question, through the tool loop
         d.require_chat_model()
-        return print(t.tools_answer([{"role": "user", "content": os.environ["FULL"]}], limit, think))
-    print(d.ask(os.environ["FULL"], d.require_chat_model(), limit, think=think))
+        return print(t.tools_answer([{"role": "user", "content": t.with_pictures(os.environ["FULL"])}], limit, think))
+    print(d.ask(t.with_pictures(os.environ["FULL"]), d.require_chat_model(), limit, think=think))
 
 t.run(os.environ["WHO"], go)
 PYEOF
@@ -961,11 +961,20 @@ done
 # here, before the device is asked; each message gets them from attach_text.
 # Only ARGS is searched for @path: text from stdin, --text, --file, --batch or a
 # template never names a file to read.
-unset TTT_ATTACH
+unset TTT_ATTACH TTT_PICTURES
 case "$cmd" in
   ask|prompt|dialog)
     _a=(); for _w in ${ATTACH[@]+"${ATTACH[@]}"}; do _a+=("--attach=$_w"); done
-    TTT_ATTACH="$("$PY" "$HERE/tiiny-attach.py" files "$cmd" ${_a[@]+"${_a[@]}"} -- ${ARGS[@]+"${ARGS[@]}"})" || exit $?
+    _out="$("$PY" "$HERE/tiiny-attach.py" files "$cmd" ${_a[@]+"${_a[@]}"} -- ${ARGS[@]+"${ARGS[@]}"})" || exit $?
+    { IFS= read -r TTT_ATTACH; IFS= read -r _n; } <<<"$_out"
+    # A picture goes to a model that reads pictures (tiinylib.require_picture_model).
+    [ "${_n:-0}" = 0 ] || export TTT_PICTURES=1
+    # The helpers of these three get the question on their command line, which
+    # other users of the machine can read. No content of a file goes there.
+    if [ "$TTT_ATTACH" != "[]" ] && [ "$cmd" = ask ] \
+       && { [ "$CODE" = 1 ] || [ "$PATH_SET" = 1 ] || [ "$LIBRARIAN" = 1 ]; }; then
+      echo "ttt ask: --attach and @path do not go with --code, --path or --librarian" >&2; exit 2
+    fi
     if [ "$TTT_ATTACH" != "[]" ] && [ ${#ARGS[@]} -gt 0 ]; then
       mapfile -d '' -t ARGS < <("$PY" "$HERE/tiiny-attach.py" words "${ARGS[@]}")
     fi
@@ -1190,7 +1199,8 @@ fi
 # woollama it has no effect: the route names the model there.
 if [ "$CHAT_CMD" = 1 ]; then
   if [ -n "$MODEL_ARG" ]; then export TTT_CHAT_MODEL="$MODEL_ARG"
-  elif [ -z "${TTT_CHAT_MODEL:-}" ] && [ "$SMART" != 1 ] && [ "$FAST" != 1 ] && [ -n "${TTT_DEFAULT_MODEL:-}" ] \
+  elif [ -z "${TTT_CHAT_MODEL:-}" ] && [ "$SMART" != 1 ] && [ "$FAST" != 1 ] && [ "${TTT_PICTURES:-0}" != 1 ] \
+      && [ -n "${TTT_DEFAULT_MODEL:-}" ] \
       && ! { [ "${TTT_VIA_WOOLLAMA:-0}" = 1 ] && case "$cmd" in code|review|judge) true;; *) false;; esac; }; then
     export TTT_CHAT_MODEL="$TTT_DEFAULT_MODEL" TTT_MODEL_SOURCE="${TTT_DEFAULT_MODEL_SOURCE:-}"
   fi
@@ -1256,7 +1266,7 @@ esac
 if [ "$SMART" = 1 ] && [ -n "${TTT_CHAT_ROLE:-}" ]; then export TTT_CHAT_ROLE=smart; fi
 if [ "$FAST" = 1 ] && [ -n "${TTT_CHAT_ROLE:-}" ]; then export TTT_CHAT_ROLE=fast; fi
 # --fast stops no model, as --think stops none: a swap takes minutes. It says so.
-if [ "$FAST" = 1 ] && [ -n "$KEY" ] && [ -z "${TTT_CHAT_MODEL:-}" ]; then
+if [ "$FAST" = 1 ] && [ -n "$KEY" ] && [ -z "${TTT_CHAT_MODEL:-}" ] && [ "${TTT_PICTURES:-0}" != 1 ]; then
   case "$cmd" in
     ask|code|review)
       LM="$(require_model "$cmd")" || exit 1
