@@ -192,6 +192,10 @@ def save(root, scope, words):
     thread.read()                       # a file that is no thread is not copied
     if len(words) == 2:
         target = os.path.abspath(words[1])
+        if os.path.islink(target):
+            # The write replaces a link; the checks below must judge the place where the file lands.
+            raise th.ChatError("%s is a link; ttt does not save onto a link" % target, 2)
+        target = os.path.join(os.path.realpath(os.path.dirname(target)), os.path.basename(target))
     else:
         folder = th.chats_dir()
         for part in (th.state_dir(), folder):
@@ -205,12 +209,15 @@ def save(root, scope, words):
         raise th.ChatError("%s exists; --force overwrites it" % target)
     lines = thread.lines()
     _, stored, _ = thread.read()
-    if not vouched(thread, stored) and th.trusted_place(target):
+    # Every settings line counts, not only the last: a rewind makes an older line the current one.
+    loose = [] if not needs_mark(thread) else [
+        pair for line in lines if "set" in line and not th.signed(line) for pair in risky(line["set"])]
+    if th.trusted_place(target) and (loose or not vouched(thread, stored)):
         # ttt's own folder is trusted: a copy there must not make these settings act.
         raise th.ChatError("this transcript sets: %s\n  ttt did not write these settings for you, so ttt does not "
                            "copy them to its own folder of saved chats.\n  Continue the transcript with -Y first, "
                            "or name a file to save to." % " ".join("%s=%s" % (k, t.printable(v))
-                                                                  for k, v in risky(stored)), 2)
+                                                                  for k, v in (loose or risky(stored))), 2)
     if risky(stored) and vouched(thread, stored) and not th.trusted_place(target):
         # ttt signs what it wrote for you, so the copy continues with no trust flag.
         last = max(i for i, line in enumerate(lines) if "set" in line)
