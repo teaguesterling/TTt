@@ -63,14 +63,20 @@ def new_header(name, scope):
 
 def set_line(settings, turn=False, sig=False):
     """The whole set of settings from here on. `turn`: a call with a message wrote
-    it, so a rewind of that turn takes it away too. `sig`: sign it, so ttt knows
-    later that it wrote these settings for this person."""
+    it, so a rewind of that turn takes it away too. `sig`: the path of the thread
+    file to sign the line for, so ttt knows later that it wrote these settings for
+    this person and for that file."""
     line = {"set": {k: v for k, v in settings.items() if k in KEYS and v not in (None, False, [], "")},
             "at": now()}
     if turn:
         line["turn"] = True
     if sig:
-        line["sig"] = signature(line["set"])
+        mark = signature(line["set"], sig)
+        if mark:
+            line["sig"] = mark
+        else:
+            tiinylib.warn("ttt chat: cannot sign these settings: %s must hold a key file that only you can read, "
+                          "in a folder that only you can write. The next call asks again." % state_dir())
     return line
 
 
@@ -112,7 +118,8 @@ def _trust_key(make):
         try:
             with open(path, "rb") as f:
                 key = f.read().strip()
-            if len(key) >= 32 and os.stat(path).st_uid == os.getuid():
+            st = os.stat(path)
+            if len(key) >= 32 and st.st_uid == os.getuid() and not st.st_mode & 0o077:
                 return key
             return None
         except OSError:
@@ -130,19 +137,23 @@ def _trust_key(make):
     return None
 
 
-def signature(settings, make=True):
+def signature(settings, path, make=True):
+    """The mark of these settings in the thread file `path`. It holds the settings
+    and the place of the file. It does not hold the turns, or the content of a file
+    that a setting names."""
     import hashlib
     import hmac
     key = _trust_key(make)
     if key is None:
         return ""
-    return hmac.new(key, json.dumps(settings, sort_keys=True).encode("utf-8"), hashlib.sha256).hexdigest()
+    text = json.dumps([settings, os.path.realpath(path)], sort_keys=True)
+    return hmac.new(key, text.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-def signed(line):
-    """Did ttt write this set line for this person, and is it as ttt wrote it?"""
+def signed(line, path):
+    """Did ttt write this set line for this person and this file, and is it as ttt wrote it?"""
     import hmac
-    want = signature(line.get("set") or {}, make=False)
+    want = signature(line.get("set") or {}, path, make=False)
     got = line.get("sig")
     return bool(want) and isinstance(got, str) and hmac.compare_digest(want, got)
 
@@ -308,7 +319,9 @@ class Thread:
 
     def clear(self):
         head, settings, _ = self.read()
-        _write(self.path, [head] + ([set_line(settings)] if settings else []))
+        last = self.last_set()
+        ours = last is not None and signed(last, self.path)       # a signed line stays signed
+        _write(self.path, [head] + ([set_line(settings, sig=ours and self.path)] if settings else []))
 
     @contextlib.contextmanager
     def locked(self):

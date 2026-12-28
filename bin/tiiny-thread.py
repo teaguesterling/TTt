@@ -97,7 +97,7 @@ def vouched(thread, stored):
     if not needs_mark(thread) or not risky(stored):
         return True
     last = thread.last_set()
-    return last is not None and th.signed(last)
+    return last is not None and th.signed(last, thread.path)
 
 
 def say_yes(what):
@@ -141,7 +141,7 @@ def unset(root, scope, words):
         _, stored, _ = thread.read()
         left = {} if "all" in words else {k: v for k, v in stored.items() if k not in [UNSET[w] for w in words]}
         if left != stored:
-            thread.append(th.set_line(left, sig=needs_mark(thread) and vouched(thread, stored)))
+            thread.append(th.set_line(left, sig=needs_mark(thread) and vouched(thread, stored) and thread.path))
 
 
 def words_error(word, takes, words):
@@ -211,17 +211,20 @@ def save(root, scope, words):
     _, stored, _ = thread.read()
     # Every settings line counts, not only the last: a rewind makes an older line the current one.
     loose = [] if not needs_mark(thread) else [
-        pair for line in lines if "set" in line and not th.signed(line) for pair in risky(line["set"])]
+        pair for line in lines if "set" in line and not th.signed(line, thread.path) for pair in risky(line["set"])]
     if th.trusted_place(target) and (loose or not vouched(thread, stored)):
         # ttt's own folder is trusted: a copy there must not make these settings act.
         raise th.ChatError("this transcript sets: %s\n  ttt did not write these settings for you, so ttt does not "
                            "copy them to its own folder of saved chats.\n  Continue the transcript with -Y first, "
                            "or name a file to save to." % " ".join("%s=%s" % (k, t.printable(v))
                                                                   for k, v in (loose or risky(stored))), 2)
-    if risky(stored) and vouched(thread, stored) and not th.trusted_place(target):
-        # ttt signs what it wrote for you, so the copy continues with no trust flag.
-        last = max(i for i, line in enumerate(lines) if "set" in line)
-        lines[last] = dict(lines[last], sig=th.signature(lines[last]["set"]))
+    if not th.trusted_place(target):
+        # ttt signs what it wrote for you, so the copy continues with no trust flag. A signature
+        # is for one file, so each line that was ttt's work gets the signature of the new file.
+        for i, line in enumerate(lines):
+            if "set" in line and risky(line["set"]) and (not needs_mark(thread) or th.signed(line, thread.path)):
+                mark = th.signature(line["set"], target)
+                lines[i] = dict({k: v for k, v in line.items() if k != "sig"}, **({"sig": mark} if mark else {}))
     try:
         th._write(target, lines)
     except OSError as e:
@@ -397,7 +400,7 @@ def plan():
     elif new:                   # a call with settings and no message: store them, send nothing
         if settings != stored:
             with thread.locked():
-                thread.append(th.set_line(settings, sig=needs_mark(thread) and ours))
+                thread.append(th.set_line(settings, sig=needs_mark(thread) and ours and thread.path))
     else:
         print(status(thread))
 
@@ -439,7 +442,7 @@ def send():
             marks = os.environ.get("TTT_CHAT_MARKS", "").split()
             lines = []
             if settings != stored or "resign" in marks:
-                lines = [th.set_line(settings, turn=settings != stored, sig="sign" in marks)]
+                lines = [th.set_line(settings, turn=settings != stored, sig="sign" in marks and thread.path)]
             lines += [{"role": "user", "content": said},
                       {"role": "assistant", "content": clean("".join(got)), "finish": finish}]
             try:
