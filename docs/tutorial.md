@@ -29,6 +29,8 @@ cfg="$XDG_CONFIG_HOME/ttt"       # in the shell that the mock device started
 
 **Where the output comes from.** The commands below ran on the mock device on 2026-12-27, not on a real unit. The answers are the canned text, so yours will differ on a real unit. The lines of `ttt` itself are real. The address of the mock device is replaced with `<unit-ip>`. Paths in the temp folder are replaced with `~`, `<config-dir>`, `<state-dir>` and `<runtime-dir>`. Lines that only show the test set-up are cut.
 
+**A terminal can show more.** The output below is what a pipe or a file gets. On a terminal, some commands lay the same result out for a person: `--model-list` marks the loaded models, `ttt options` prints a table, and `ttt image` can draw the picture or say that it cannot.
+
 ## 1. Check the path to the unit
 
 `doctor` checks each hop and names the one that failed. Run it first, and run it again when something breaks.
@@ -516,7 +518,7 @@ ttt chat save
 
 If `ttt` says that the state directory is not a folder that only you can write, run `chmod 700` on that folder.
 
-**Secret values stay out.** Before `ttt` sends or stores a text of a chat, it replaces each value of a secret variable with the name in brackets. A variable is secret when its name has `KEY`, `TOKEN`, `SECRET` or `PASSW` in it. `ttt` prints the names, not the values.
+**Secret values stay out.** Before `ttt` sends or stores a text of a chat, it replaces each value of a secret variable with the name in brackets. A variable is secret when its name has a word such as `KEY`, `TOKEN`, `SECRET` or `PASSW` in it. [Chat](manual.md#chat-a-conversation-that-continues) in the manual has the full list. `ttt` prints the names, not the values.
 
 ```bash
 export NOTES_TOKEN=not-a-real-token
