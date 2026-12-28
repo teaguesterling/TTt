@@ -1147,6 +1147,98 @@ def trust():
     r = g.ttt("chat", "save", "./hostile.jsonl", link, "--force")
     check("a save onto a link in ttt's own folder does not put the transcript there",
           r[0] == 2 and os.path.islink(link), (r, os.path.islink(link)))
+    # Round 3 of the review: what a signature holds, the key file, the scrub list, the vendor CLI.
+    import contextlib
+    import io
+    k = Chat()
+    khelper, ksaved = os.path.join(k.cwd, "helper.md"), os.path.join(k.cwd, "saved.jsonl")
+    with open(khelper, "w") as f:
+        f.write("Answer in one line.\n")
+
+    def kfile(chat=k):
+        with open(os.path.join(chat.cwd, "saved.jsonl"), "w") as f:
+            f.write(json.dumps({"ttt_chat": 1, "name": "saved", "scope": "test", "created": "x"}) + "\n"
+                    + json.dumps({"set": {"agent": os.path.join(chat.cwd, "helper.md")}}) + "\n")
+
+    kfile()
+    r0 = k.ttt("chat", "-Y", "-t", "./saved.jsonl", "x")
+    r = k.ttt("chat", "-t", "./saved.jsonl", "clear")
+    r2 = k.ttt("chat", "-t", "./saved.jsonl", "y")
+    check("clear keeps the signature of a transcript that ttt signed: the next call needs no flag",
+          r0[0] == 0 and r[0] == 0 and r2[0] == 0 and "one line" in system(k), (r0, r, r2))
+    kfile()
+    r = k.ttt("chat", "-t", "./saved.jsonl", "clear")
+    r2 = k.ttt("chat", "-t", "./saved.jsonl", "y")
+    check("clear does not sign settings that ttt did not write", r[0] == 0 and r2[0] == 2, (r, r2))
+    kfile()
+    k.ttt("chat", "-Y", "-t", "./saved.jsonl", "x")
+    shutil.copy(ksaved, os.path.join(k.cwd, "moved.jsonl"))
+    r = k.ttt("chat", "-t", "./moved.jsonl", "y")
+    r2 = k.ttt("chat", "-t", "./saved.jsonl", "y")
+    check("a signed settings line that somebody copies into another file is not trusted there",
+          r[0] == 2 and "agent=" in r[2] and r2[0] == 0, (r, r2))
+    key = os.path.join(k.u.h.root, "state", "ttt", "chat-trust.key")
+    os.chmod(key, 0o666)
+    r = k.ttt("chat", "-t", "./saved.jsonl", "y")
+    os.chmod(key, 0o600)
+    r2 = k.ttt("chat", "-t", "./saved.jsonl", "y")
+    check("a key file that other people can read or write signs nothing", r[0] == 2 and r2[0] == 0, (r, r2))
+    w = Chat()
+    with open(os.path.join(w.cwd, "helper.md"), "w") as f:
+        f.write("Answer in one line.\n")
+    kfile(w)
+    state = os.path.join(w.u.h.root, "state", "ttt")
+    os.makedirs(state, exist_ok=True)
+    os.chmod(state, 0o777)
+    r = w.ttt("chat", "-Y", "-t", "./saved.jsonl", "x")
+    with open(os.path.join(w.cwd, "saved.jsonl")) as f:
+        text = f.read()
+    os.chmod(state, 0o700)
+    check("when ttt cannot sign, it says so, and it writes no empty signature",
+          r[0] == 0 and "cannot sign" in r[2] and '"sig"' not in text, (r, text))
+
+    secrets = {"gh_token": "lowercase-value-1", "MYSQL_PWD": "mysql-pass-word", "GPG_PASSPHRASE": "gpg-phrase-value",
+               "SESSION_COOKIE": "cookie-value-12", "SENTRY_DSN": "dsn-value-12345", "HTTP_AUTHORIZATION": "Basic abcdefgh",
+               "APP_CREDENTIALS": "creds-value-123", "SSH_AUTH_SOCK": "/tmp/ssh-agent-sock", "TTT_API_KEY_DIR": "/a/long/folder"}
+    got = tl.scrub(" ".join(secrets.values()), secrets)
+    check("the scrub list knows lowercase names and the names of passwords, pass phrases, cookies, "
+          "credentials, DSNs and authorization headers; a socket and ttt's own names stay",
+          got[1] == sorted(set(secrets) - {"SSH_AUTH_SOCK", "TTT_API_KEY_DIR"})
+          and got[0].endswith("/tmp/ssh-agent-sock /a/long/folder"), got)
+    got = tl.scrub("db at postgres://bob:s3cretpw@db.example/x and https://plain.example/a:b@c", {})
+    check("a password inside a URL is removed, also when no variable holds it",
+          got[0] == "db at postgres://bob:[password]@db.example/x and https://plain.example/a:b@c" and got[1], got)
+    check("in a chat, the result of a tool is scrubbed before the model gets it; in other commands it is as before",
+          hasattr(tools, "sent_result")
+          and tools.sent_result("out hunter2hunter2", {"TTT_CHAT_FILE": "x", "MY_API_KEY": "hunter2hunter2"})
+          == "out [MY_API_KEY]"
+          and tools.sent_result("out hunter2hunter2", {"MY_API_KEY": "hunter2hunter2"}) == "out hunter2hunter2")
+    keep = {n: os.environ.get(n) for n in ("TTT_KEY_NO_ENV", "TTT_TOOLS_PASS", "TIINY_AUTH_KEY")}
+    os.environ["TTT_TOOLS_PASS"] = "MY_*"
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        got = tools.server_env({"MY_API_KEY": "value-one", "MY_DIR": "v2"}, {}, say=True)
+    check("when a glob of tools.pass matches a secret name, ttt says that the name is withheld, without the value",
+          got == {"MY_DIR": "v2"} and "MY_API_KEY" in err.getvalue() and "value-one" not in err.getvalue(),
+          (got, err.getvalue()))
+    asked, run = [], tl.subprocess.run
+
+    def no_cli(*a, **kw):
+        asked.append(a)
+        raise FileNotFoundError("tiiny")
+    tl.subprocess.run = no_cli
+    os.environ["TTT_KEY_NO_ENV"] = "1"
+    os.environ["TIINY_AUTH_KEY"] = "k" * 20
+    try:
+        tl._vendor_key("/elsewhere/hostile.json")
+        why = ""
+    except tl.DeviceError as e:
+        why = str(e)
+    tl.subprocess.run = run
+    for n, v in keep.items():
+        os.environ.pop(n, None) if v is None else os.environ.__setitem__(n, v)
+    check("with the no-key mark, ttt does not ask the vendor CLI for a key either: it names -Y and -C",
+          why and not asked and "-Y" in why and "-C" in why, (why, asked))
     uid = os.getuid()
     far = th.scope_now({"TMUX": "/elsewhere/tmux-%d/default,1,0" % uid}, tmux=lambda: "w")["name"]
     near = th.scope_now({"TMUX": "/elsewhere/tmux-%d/default,1,0" % uid, "TMUX_TMPDIR": "/elsewhere"},
