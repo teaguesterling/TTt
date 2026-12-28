@@ -18,6 +18,11 @@ SMART = ("--think", "Let the model reason before it answers. When no chat model 
 MAXTOKENS = ("--max-tokens N", "The limit of the answer, in tokens. Default: the setting "
                              "chat.max_tokens, else a limit of the command's own. An answer "
                              "that the limit cut gives one warning line.")
+AS = ("--as plain|rich|html|json", "How the text looks. plain (the default): as written. rich: "
+                                  "laid out for a terminal; into a pipe or a file it is plain. "
+                                  "html: one whole page on stdout. json: the command's --json, "
+                                  "else one object with the text in result. rich and html take "
+                                  "one input.")
 JSON = ("--json", "Machine-readable output.")
 OUT = ("--out FILE", "Where to write the result.")
 PLAY = ("--play", "Play the audio when it is ready.")
@@ -102,11 +107,12 @@ HELP = {
                 ("--chars N", "With --librarian: longest passage."),
                 ("--corpus FILE", "With --librarian: tiibrarian's paths file."),
                 ("--raw", "With --librarian: show the passages only."),
-                CHATMODEL, SMART, MAXTOKENS]),
+                CHATMODEL, SMART, MAXTOKENS, AS]),
     "prompt": (["ttt prompt [TEXT]"],
                "Text in, text out, for pipes. Reads stdin when there is no argument." + FAST, [
                    TEMPLATE,
                    ("--dialog", "Ask and answer as ttt dialog does, with its --as and --via."),
+                   AS,
                    ("--as plain|rich", "With --dialog: see ttt dialog."),
                    ("--via zenity|terminal|browser|tk", "With --dialog: see ttt dialog."),
                    CHATMODEL]),
@@ -147,7 +153,7 @@ HELP = {
                   "device that may act. The chat.trust setting gives the default."),
                  ("--all", "With list: the threads of every terminal."),
                  ("--force", "With save: write over a file that exists."),
-                 TEMPLATE, SMART, MAXTOKENS]),
+                 TEMPLATE, SMART, MAXTOKENS, AS]),
     "dialog": (["ttt dialog [TEXT]"],
                "Like prompt, for a person: it asks when you give no text, and it shows the "
                "answer. Stdout still gets the answer as the model wrote it, so a dialog "
@@ -182,13 +188,13 @@ HELP = {
                     ("--json", "The list as JSON objects with label and detail. With --pick, "
                      "the picked object. With more than one input: one JSON object on a "
                      "line for each (n, label, text, result), and the result is the list."),
-                    CHATMODEL, SMART, MAXTOKENS]),
-    "code": (["ttt code TEXT"], "Ask the device to write code. " + STDIN + CODER, [SMART, MAXTOKENS]),
+                    CHATMODEL, SMART, MAXTOKENS, AS]),
+    "code": (["ttt code TEXT"], "Ask the device to write code. " + STDIN + CODER, [SMART, MAXTOKENS, AS]),
     "review": (["ttt review FILE"],
                "A first-pass code review of one file: real defects, with line numbers. "
-               "FILE can be - for stdin." + CODER, [SMART, MAXTOKENS]),
+               "FILE can be - for stdin." + CODER, [SMART, MAXTOKENS, AS]),
     "judge": (["ttt judge RUBRIC CANDIDATE"],
-              "Grade CANDIDATE against each item of RUBRIC." + FAST, [SMART, MAXTOKENS]),
+              "Grade CANDIDATE against each item of RUBRIC." + FAST, [SMART, MAXTOKENS, AS]),
     "decide": (['ttt decide QUESTION --option A --option B'],
                "The device picks one option and scores all of them. Exit code 0: a valid "
                "record. 1: device error. 2: bad reply or bad arguments." + FAST, [
@@ -199,7 +205,7 @@ HELP = {
                                        "the device."),
                    ("--route NAME", "Ask this model, not the loaded one. Needed with "
                                     "TTT_VIA_WOOLLAMA=1."),
-                   SMART, MAXTOKENS]),
+                   SMART, MAXTOKENS, AS]),
     "classify": (["ttt classify QUESTION [TEXT...]"],
                  "Ask a decision model (d3) about TEXT. With no --option or --level the "
                  "answer is yes or no. For one TEXT the first line is the answer; the rest "
@@ -376,6 +382,9 @@ COMMON = ("Any command takes -C NAME|FILE (or --device NAME) to pick the device,
 
 
 # Short examples under a command's flags. Keep each line short: it must fit a phone.
+for _c in ("ocr", "asr", "listen", "duckeye"):
+    HELP[_c][2].append(AS)
+
 EXAMPLES = {
     "ask": ['ttt ask "why is the sky blue?"',
             'echo "2+2?" | ttt ask -',

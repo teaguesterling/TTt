@@ -28,6 +28,24 @@ case "${1:-}" in
   __complete) exec "$PY" "$HERE/tiiny-help.py" --complete "${@:2}";;
   completion) exec "$PY" "$HERE/tiiny-help.py" --completion "${@:2}";;
 esac
+# --as html, --as rich, and --as json on a command with no --json of its own: ttt
+# runs the same call again as a child that prints the text as written, then lays
+# that text out. The child knows itself by the process ID of this start. A call
+# that fails prints nothing on stdout and keeps its exit code.
+ORIG_ARGV=("$@")
+AS_CHILD=0; [ "${TTT_AS_PARENT:-}" != "$PPID" ] || AS_CHILD=1
+as_wrap() {
+  local out rc=0
+  out="$(TTT_AS_PARENT=$$ exec "$0" ${ORIG_ARGV[@]+"${ORIG_ARGV[@]}"})" || rc=$?
+  [ "$rc" = 0 ] || exit "$rc"
+  if [ "$1" = rich ]; then set -- rich --colour; fi
+  printf '%s\n' "$out" | "$PY" "$HERE/tiiny-show.py" as "$@"
+  exit $?
+}
+as_check() {   # as_check FORM: exit 2 for a form that --as does not have
+  case "$1" in plain|rich|html|json) ;;
+    *) echo "ttt $cmd: --as takes plain, rich, html or json, not '$1'" >&2; exit 2;; esac
+}
 # Global flags, accepted before or after the subcommand. Everything after a
 # `tiiny` subcommand belongs to the vendor CLI and is left untouched.
 _args=(); AGENT_ARG=""; AGENT_LIST=0; MCP_ARGS=(); STEPS_ARG=""; STEPS_SET=0; MAXTOK_ARG=""; MAXTOK_SET=0; _late=(); _late_raw=()
@@ -727,6 +745,31 @@ if [ "$cmd" = decide ]; then
     fi
     need_device; tlx "$HERE/tiinylib.py" model-list chat;;
   esac
+  # --as: json is --json; html and rich lay out the text of the plain run.
+  _d=(); _as=""; _has=0; _take=0; _raw=0
+  for _w in "$@"; do
+    if [ "$_take" = 1 ]; then _as="$_w"; _take=0; continue; fi
+    if [ "$_raw" = 0 ]; then
+      case "$_w" in
+        --) _raw=1;;
+        --as) _take=1; _has=1; continue;;
+        --as=*) _as="${_w#*=}"; _has=1; continue;;
+      esac
+    fi
+    _d+=("$_w")
+  done
+  if [ "$_has" = 1 ]; then
+    [ -n "$_as" ] || { echo "ttt decide: --as needs a value" >&2; exit 2; }
+    as_check "$_as"
+    set -- ${_d[@]+"${_d[@]}"}
+    if [ "$AS_CHILD" = 0 ]; then
+      case "$_as" in
+        json) set -- --json "$@";;
+        html) as_wrap html;;
+        rich) [ ! -t 1 ] || as_wrap rich;;
+      esac
+    fi
+  fi
   # Before the person's own words, so a -T of theirs comes later and wins.
   [ -z "$AGENT_TEMPLATE" ] || set -- --template "$AGENT_TEMPLATE" "$@"
   exec "$PY" "$HERE/tiiny-decide.py" "$@"
@@ -859,6 +902,28 @@ if [ -n "$THINK_FLAG" ] && [ "$CHAT_CMD" = 0 ]; then
     *) echo "ttt $cmd: $THINK_FLAG is for a command that asks a chat model" >&2; exit 2;; esac
 fi
 
+# --as FORM says how the text of a command looks: plain (as written), rich (laid
+# out for a terminal; into a pipe it is plain), html (one page) or json. A dialog
+# keeps its own --as (plain or rich in a window).
+AS_WRAP=""
+case "$cmd" in ask|prompt|options|judge|code|review|chat|ocr|asr|listen|duckeye)
+  if [ -n "$AS_ARG" ] && ! { [ "$cmd" = prompt ] && [ "$DIALOG" = 1 ]; }; then
+    as_check "$AS_ARG"
+    [ "$cmd" != options ] || [ "$PICK" = 0 ] || {
+      echo "ttt options: --pick shows the choices to a person; --as lays out text" >&2; exit 2; }
+    if [ "$AS_CHILD" = 1 ]; then
+      case "$AS_ARG" in html|rich) AS_WRAP="$AS_ARG";; esac
+    else
+      case "$AS_ARG" in
+        json) case "$cmd" in ask|prompt|code|review|options) JSON=1;; *) as_wrap json;; esac;;
+        html) as_wrap html;;
+        rich) [ ! -t 1 ] || as_wrap rich;;
+      esac
+    fi
+    AS_ARG=""
+  fi;;
+esac
+
 # ttt chat starts twice. This first start finds the thread and puts its stored
 # settings, as flags, in front of what this call gave; then ttt starts again
 # with them, so the flag parser above reads a stored agent or device as it reads
@@ -920,7 +985,8 @@ case "$cmd" in
     if [ -n "$AS_ARG" ]; then ARGS+=(--as "$AS_ARG"); AS_ARG=""; fi
     if [ -n "$VIA_ARG" ]; then ARGS+=(--via "$VIA_ARG"); VIA_ARG=""; fi
     if [ "$OPEN" = 1 ]; then ARGS+=(--open); OPEN=0; fi;;
-  *) [ -z "$AS_ARG$VIA_ARG" ] || { echo "ttt $cmd: --as and --via are for ttt dialog and ttt image" >&2; exit 2; };;
+  *) [ -z "$AS_ARG" ] || { echo "ttt $cmd: --as is for a command that prints text" >&2; exit 2; }
+     [ -z "$VIA_ARG" ] || { echo "ttt $cmd: --via is for ttt dialog and ttt image" >&2; exit 2; };;
 esac
 [ "$OPEN" = 0 ] || [ "$cmd" = image ] || { echo "ttt $cmd: --open is for ttt image" >&2; exit 2; }
 # A template that a command does not use was once dropped without a word.
@@ -1357,7 +1423,7 @@ PYEOF
     [ "$PX_OLD" = 0 ] || echo "ttt image: --px is now --sprite; --px still works" >&2
     # How the picture is shown. All of this is checked before the device is asked:
     # a load can unload your chat model, and a picture takes about 30 s.
-    [ -z "$AS_ARG" ] || { echo "ttt image: --as is for ttt dialog; a picture takes --via" >&2; exit 2; }
+    [ -z "$AS_ARG" ] || { echo "ttt image: --as is for a command that prints text; a picture takes --via" >&2; exit 2; }
     OPENER="${TTT_OPENER:-xdg-open}"; IMG_VIA="$VIA_ARG"; IMG_STDOUT=0
     if [ "$OUT_ARG" = "-" ]; then
       [ -z "$VIA_ARG" ] && [ "$OPEN" = 0 ] \
@@ -2118,7 +2184,6 @@ PYEOF
     OARGS=()
     if [ -n "$N_ARG" ]; then OARGS+=(-n "$N_ARG"); fi
     if [ -n "$TEMPLATE_ARG" ]; then OARGS+=(--template "$TEMPLATE_ARG"); fi
-    [ -z "$AS_ARG" ] || { echo "ttt options: --as is for ttt dialog" >&2; exit 2; }
     if [ "$PICK" = 0 ]; then
       [ "$PICK_OTHER" = 0 ] && [ -z "$VIA_ARG" ] \
         || { echo "ttt options: --other and --via go with --pick" >&2; exit 2; }
@@ -2160,6 +2225,7 @@ PYEOF
     VIA=""; SHOW_AS="${AS_ARG:-plain}"
     if [ "$cmd" = "dialog" ] || [ "$DIALOG" = 1 ]; then
       case "$SHOW_AS" in plain|rich) ;;
+        html|json) echo "ttt $cmd: a dialog shows plain or rich; for $SHOW_AS, use ttt prompt --as $SHOW_AS" >&2; exit 2;;
         *) echo "ttt $cmd: --as takes plain or rich, not '$SHOW_AS'" >&2; exit 2;; esac
       _display="${DISPLAY:-}${WAYLAND_DISPLAY:-}"
       OPENER="${TTT_OPENER:-xdg-open}"
@@ -2183,7 +2249,7 @@ PYEOF
         *) echo "ttt $cmd: --via takes zenity, terminal, browser or tk, not '$VIA_ARG'" >&2; exit 2;;
       esac
     elif [ -n "$AS_ARG$VIA_ARG" ]; then
-      echo "ttt prompt: --as and --via are for ttt dialog (or ttt prompt --dialog)" >&2; exit 2
+      echo "ttt prompt: --via is for ttt dialog (or ttt prompt --dialog)" >&2; exit 2
     fi
     # --template is its OWN flag, not --file: the template and the payload are
     # independent, so `ttt prompt --template ./card.md --file question.txt` and
@@ -2474,6 +2540,8 @@ for _w in ${FILE_ARGS[@]+"${FILE_ARGS[@]}"}; do _i+=("--file=$_w"); done
 [ "$cmd" != review ] || _i+=(--files)
 N_ITEMS="$("$PY" "$HERE/tiiny-items.py" "${_i[@]}" -- ${WORDS[@]+"${WORDS[@]}"})" || exit $?
 [ "$N_ITEMS" -gt 1 ] || [ "$cmd" != options ] || [ "$RECORD" != json ] || RECORD=""
+[ -z "$AS_WRAP" ] || [ "$N_ITEMS" -le 1 ] || {
+  echo "ttt $cmd: --as $AS_WRAP lays out one answer; $N_ITEMS inputs need --as json or --as plain" >&2; exit 2; }
 case "$cmd:$OUT_ARG" in image:-|say:-|music:-)
   [ "$N_ITEMS" -le 1 ] || { echo "ttt $cmd: --out - takes one input; $N_ITEMS inputs each need a file" >&2; exit 2; };;
 esac
