@@ -158,8 +158,9 @@ def server_env(environ, own, say=True):
     pattern matches. A name that goes from `own` gets one line, without its value."""
     config = tool_config()
     deny = list(DENY) + config["deny"]
+    exact = [p for p in config["pass"] if not any(c in p for c in "*?[")]
     out = {n: v for n, v in environ.items()
-           if any(fnmatch.fnmatchcase(n, p) for p in config["pass"])}
+           if n in exact or (any(fnmatch.fnmatchcase(n, p) for p in config["pass"]) and not t.secret_name(n))}
     out.update(own)
     for name in sorted(out):
         if any(fnmatch.fnmatchcase(name, p) for p in deny):

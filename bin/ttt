@@ -34,6 +34,8 @@ _args=(); AGENT_ARG=""; AGENT_LIST=0; MCP_ARGS=(); STEPS_ARG=""; STEPS_SET=0; _l
 # The TTT_ names that the environment had at the start, before a flag or the config
 # file set one. `ttt config list` tells an environment value from a file value by it.
 export TTT_ENV_AT_START="${!TTT_@}"
+# Marks that only the first start of `ttt chat` gives to the second one.
+[ "${TTT_CHAT_PLANNED:-}" = "$$" ] || unset TTT_CHAT_YES TTT_KEY_NO_ENV TTT_CHAT_MARKS
 while [ $# -gt 0 ]; do
   case "$1" in
     # An agent is read before the command's role is set, so its flag is global.
@@ -727,6 +729,15 @@ while [ $# -gt 0 ]; do
       THREAD_ARG="$2"; THREAD_SET=1; shift 2; continue;;
     chat:--thread=*) THREAD_ARG="${1#*=}"; THREAD_SET=1; shift; continue;;
     chat:-t?*) THREAD_ARG="${1#-t}"; THREAD_SET=1; shift; continue;;
+    # The trust policy for the settings of a transcript file (the chat.trust setting).
+    chat:-Y|chat:--trusted) export TTT_CHAT_TRUST=all TTT_CHAT_YES=1; shift; continue;;
+    chat:-U|chat:--untrusted) export TTT_CHAT_TRUST=none; unset TTT_CHAT_YES; shift; continue;;
+    chat:--trust=*) export TTT_CHAT_TRUST="${1#*=}"; unset TTT_CHAT_YES
+      [ "$TTT_CHAT_TRUST" != all ] || export TTT_CHAT_YES=1; shift; continue;;
+    chat:--trust)
+      [ $# -ge 2 ] || { echo "ttt chat: --trust needs a value: all, none, known, warn, ask, or a list such as agent,config" >&2; exit 2; }
+      export TTT_CHAT_TRUST="$2"; unset TTT_CHAT_YES
+      [ "$TTT_CHAT_TRUST" != all ] || export TTT_CHAT_YES=1; shift 2; continue;;
   esac
   # status, top and models hand their words to the vendor CLI. The flags that
   # came with `ttt options` are not ours there: the word stays, and its value
@@ -843,7 +854,9 @@ if [ "$cmd" = chat ] && [ "${TTT_CHAT_PLANNED:-}" != "$$" ] && [ -z "$LIST_ARG" 
   fi
   _out="$("$PY" "$HERE/tiiny-thread.py" plan)" || exit $?
   mapfile -t _plan <<<"$_out"
-  [ "${_plan[0]:-}" = run ] || { [ -z "$_out" ] || printf '%s\n' "$_out"; exit 0; }
+  [ "${_plan[0]%% *}" = run ] || { [ -z "$_out" ] || printf '%s\n' "$_out"; exit 0; }
+  export TTT_CHAT_MARKS="${_plan[0]#run}"
+  case " $TTT_CHAT_MARKS " in *" nokey "*) export TTT_KEY_NO_ENV=1;; esac
   export TTT_CHAT_PLANNED="$$" TTT_CHAT_FILE="${_plan[1]}" TTT_CHAT_SET="${_plan[2]}"
   _again=(chat); for _w in "${_plan[@]:3}"; do _again+=("$_w"); done
   [ -z "$TEMPLATE_ARG" ] || _again+=(-T "$TEMPLATE_ARG")

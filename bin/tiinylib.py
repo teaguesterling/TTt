@@ -340,7 +340,37 @@ def host_only(addr):
     return addr if addr.count(":") > 1 else addr.split(":")[0]
 
 
+SECRET_NAMES = ("TIINY_AUTH_KEY", "*KEY*", "*TOKEN*", "*SECRET*", "*PASSW*")
+SECRET_MIN = 8      # a shorter value is not replaced: ordinary words would go
+
+
+def secret_name(name, environ=None):
+    """Is this the name of a variable whose value is a secret? The built-in
+    globs (not for ttt's own TTT_ and TL_ names, which hold paths and numbers),
+    the secrets.scrub setting, and the tools.deny setting."""
+    import fnmatch
+    environ = os.environ if environ is None else environ
+    own = environ.get("TTT_SECRETS_SCRUB", "").split() + environ.get("TTT_TOOLS_DENY", "").split()
+    if any(fnmatch.fnmatchcase(name, p) for p in own):
+        return True
+    return not name.startswith(("TTT_", "TL_")) and any(fnmatch.fnmatchcase(name, p) for p in SECRET_NAMES)
+
+
+def scrub(text, environ=None):
+    """The text with each secret value of the environment replaced by [NAME]
+    -> (text, the names replaced)."""
+    environ = os.environ if environ is None else environ
+    found = []
+    for name, value in sorted(environ.items(), key=lambda kv: -len(kv[1])):
+        if len(value) >= SECRET_MIN and value in text and secret_name(name, environ):
+            text = text.replace(value, "[%s]" % name)
+            found.append(name)
+    return text, sorted(found)
+
+
 def _env_key():
+    if os.environ.get("TTT_KEY_NO_ENV") == "1":
+        return None     # ttt chat: a file picked this device, so the key of the environment is not for it
     key = os.environ.get("TIINY_AUTH_KEY")
     return (key, os.environ.get("TTT_KEY_SOURCE") or "TIINY_AUTH_KEY") if key else None
 

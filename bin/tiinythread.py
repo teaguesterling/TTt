@@ -61,14 +61,105 @@ def new_header(name, scope):
     return {"ttt_chat": 1, "name": name, "scope": scope, "created": now()}
 
 
-def set_line(settings, turn=False):
+def set_line(settings, turn=False, sig=False):
     """The whole set of settings from here on. `turn`: a call with a message wrote
-    it, so a rewind of that turn takes it away too."""
+    it, so a rewind of that turn takes it away too. `sig`: sign it, so ttt knows
+    later that it wrote these settings for this person."""
     line = {"set": {k: v for k, v in settings.items() if k in KEYS and v not in (None, False, [], "")},
             "at": now()}
     if turn:
         line["turn"] = True
+    if sig:
+        line["sig"] = signature(line["set"])
     return line
+
+
+def state_dir():
+    return os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"),
+                        "ttt")
+
+
+def own_dir(path):
+    """Make the folder if it is not there -> it is ours and nobody else can write it."""
+    if not os.path.isdir(path):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(path, 0o700)
+            os.chmod(path, 0o700)       # the umask does not decide this one
+    st = os.stat(path)
+    return st.st_uid == os.getuid() and not st.st_mode & 0o022
+
+
+def chats_dir():
+    """Where `ttt chat save` puts a thread when no file is named."""
+    return os.path.join(state_dir(), "chats")
+
+
+def trusted_place(path):
+    """Is the file in ttt's own folder of saved chats? Only ttt and its owner write there."""
+    folder = os.path.dirname(os.path.realpath(path))
+    try:
+        st = os.stat(folder)
+    except OSError:
+        return False
+    return (folder == os.path.realpath(chats_dir()) and st.st_uid == os.getuid() and not st.st_mode & 0o022)
+
+
+def _trust_key(make):
+    """The key that signs settings lines: random, made once, for the owner only."""
+    path = os.path.join(state_dir(), "chat-trust.key")
+    for _ in range(2):
+        try:
+            with open(path, "rb") as f:
+                key = f.read().strip()
+            if len(key) >= 32 and os.stat(path).st_uid == os.getuid():
+                return key
+            return None
+        except OSError:
+            if not make:
+                return None
+        import secrets
+        if not own_dir(state_dir()):
+            return None
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except OSError:
+            continue
+        with os.fdopen(fd, "wb") as f:
+            f.write(secrets.token_hex(32).encode())
+    return None
+
+
+def signature(settings, make=True):
+    import hashlib
+    import hmac
+    key = _trust_key(make)
+    if key is None:
+        return ""
+    return hmac.new(key, json.dumps(settings, sort_keys=True).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def signed(line):
+    """Did ttt write this set line for this person, and is it as ttt wrote it?"""
+    import hmac
+    want = signature(line.get("set") or {}, make=False)
+    got = line.get("sig")
+    return bool(want) and isinstance(got, str) and hmac.compare_digest(want, got)
+
+
+def sweep_edits(root, age=86400):
+    """Remove the copies that `ttt chat edit` left more than a day ago."""
+    import time
+    folder = os.path.join(root, "edits")
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for name in names:
+        path = os.path.join(folder, name)
+        with contextlib.suppress(OSError):
+            if time.time() - os.lstat(path).st_mtime > age:
+                os.unlink(path)
 
 
 def _set_ok(settings):
@@ -158,6 +249,14 @@ class Thread:
         if not out:
             raise ChatError("%s: line 1 is not the header of a ttt chat (the file is empty)" % self.path)
         return out
+
+    def last_set(self):
+        """The set line that holds now, or None."""
+        found = None
+        for line in self.lines()[1:]:
+            if "set" in line:
+                found = line
+        return found
 
     def read(self):
         """-> (header, settings, messages)."""
@@ -275,7 +374,8 @@ def scope_now(env, tmux=_tmux_name, started=_start_time):
             if not name[0].isalpha() or not name[0].isascii():
                 name = "s" + name
             socket = env["TMUX"].split(",")[0]
-            if os.path.basename(socket) != "default":       # another tmux server can have the same session name
+            usual = os.path.join(env.get("TMUX_TMPDIR") or "/tmp", "tmux-%d" % os.getuid(), "default")
+            if socket != usual:         # another tmux server can have the same session name
                 import hashlib
                 name += "_" + hashlib.sha1(socket.encode("utf-8", "replace")).hexdigest()[:6]
             return {"name": name, "kind": "tmux", "tmux": session, "socket": socket, "pid": None, "start": None}

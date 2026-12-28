@@ -61,6 +61,56 @@ def merge(stored, new, cwd):
     return th.set_line(out)["set"]
 
 
+RISKY = ("agent", "mcp", "config", "device")     # these start programs or say where the text goes
+POLICIES = ("all", "none", "known", "warn", "ask")
+NAME = __import__("re").compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*\Z")
+
+
+def policy():
+    """The trust policy for a transcript file -> (mode, the keys that may act anyway)."""
+    raw = os.environ.get("TTT_CHAT_TRUST") or "known"
+    if raw in POLICIES:
+        return raw, ()
+    keys = [k for k in raw.split(",") if k]
+    if keys and all(k in RISKY for k in keys):
+        return "known", tuple(keys)
+    raise th.ChatError("--trust (or the chat.trust setting) is '%s'; it takes %s, or a list of %s with commas"
+                       % (t.printable(raw), ", ".join(POLICIES), ", ".join(RISKY)), 2)
+
+
+def risky(settings):
+    """The settings that are a path -> [(key, value)]. A bare name can only come
+    from the person's own config, so it is no risk."""
+    def path(value):
+        return not NAME.match(value) or value.endswith((".json", ".md"))
+    out = [(k, settings[k]) for k in ("agent", "config", "device") if settings.get(k) and path(settings[k])]
+    return out + [("mcp", m) for m in settings.get("mcp") or [] if path(m)]
+
+
+def needs_mark(thread):
+    """Does this thread need a signature? Not in ttt's store, not in its folder of saved chats."""
+    return thread.is_file and not th.trusted_place(thread.path)
+
+
+def vouched(thread, stored):
+    """Are the stored settings ttt's own work for this person, or free of risk?"""
+    if not needs_mark(thread) or not risky(stored):
+        return True
+    last = thread.last_set()
+    return last is not None and th.signed(last)
+
+
+def say_yes(what):
+    """--trust=ask: one question on the terminal -> yes or no. No terminal: no."""
+    try:
+        with open("/dev/tty", "r+") as tty:
+            tty.write("ttt chat: this transcript sets: %s\nLet them act? [y/N] " % what)
+            tty.flush()
+            return tty.readline().strip().lower() in ("y", "yes")
+    except OSError:
+        return False
+
+
 UNSET = {"agent": "agent", "model": "model", "smart": "smart", "mcp": "mcp", "max-steps": "max_steps",
          "config": "config", "device": "device"}
 
@@ -91,7 +141,7 @@ def unset(root, scope, words):
         _, stored, _ = thread.read()
         left = {} if "all" in words else {k: v for k, v in stored.items() if k not in [UNSET[w] for w in words]}
         if left != stored:
-            thread.append(th.set_line(left))
+            thread.append(th.set_line(left, sig=needs_mark(thread) and vouched(thread, stored)))
 
 
 def words_error(word, takes, words):
@@ -143,23 +193,26 @@ def save(root, scope, words):
     if len(words) == 2:
         target = os.path.abspath(words[1])
     else:
-        base = os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state")
-        folder = os.path.join(base, "ttt", "chats")
-        os.makedirs(folder, mode=0o700, exist_ok=True)
+        folder = th.chats_dir()
+        for part in (th.state_dir(), folder):
+            if not th.own_dir(part):
+                raise th.ChatError("%s is not a folder that only you can write; ttt does not save there" % part)
         title = os.path.splitext(os.path.basename(thread.path))[0]
         target = os.path.join(folder, title + ".jsonl")
     if os.path.realpath(target) == os.path.realpath(thread.path):
         raise th.ChatError("%s is the thread itself" % target, 2)
     if os.path.lexists(target) and not force:
         raise th.ChatError("%s exists; --force overwrites it" % target)
-    with open(thread.path, "rb") as f:
-        data = f.read()
+    lines = thread.lines()
+    _, stored, _ = thread.read()
+    if risky(stored) and vouched(thread, stored) and not th.trusted_place(target):
+        # ttt signs what it wrote for you, so the copy continues with no trust flag.
+        last = max(i for i, line in enumerate(lines) if "set" in line)
+        lines[last] = dict(lines[last], sig=th.signature(lines[last]["set"]))
     try:
-        fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        th._write(target, lines)
     except OSError as e:
         raise th.ChatError("cannot write %s: %s" % (target, e.strerror)) from None
-    with os.fdopen(fd, "wb") as f:
-        f.write(data)
     print(target)
 
 
@@ -254,6 +307,7 @@ VERBS = {"unset": unset, "new": new, "list": listed, "save": save, "rename": ren
 def verb(argv):
     root = th.store()
     th.wipe(root)
+    th.sweep_edits(root)
     scope = th.scope_now(os.environ)
     VERBS[argv[0]](root, scope, argv[1:])
 
@@ -278,6 +332,9 @@ def flags(settings):
 def plan():
     root = th.store()
     th.wipe(root)
+    th.sweep_edits(root)
+    mode, allowed = policy()
+    yes = os.environ.get("TTT_CHAT_YES") == "1"       # -Y or --trust=all on this call
     scope = th.scope_now(os.environ)
     before = th.current(root, scope)
     new, has_text = given(), os.environ.get("TTT_CHAT_HAS", "1") != "0"
@@ -289,22 +346,45 @@ def plan():
         t.note("ttt chat: new thread %s%s" % (shown(thread), " (before: %s)" % shown(before) if before else ""))
     _, stored, _ = thread.read()
     settings = merge(stored, new, os.getcwd())
-    if has_text and thread.is_file and stored.get("mcp"):
-        # An MCP file starts programs, and this one was named by a file, not by the person now.
-        t.warn("ttt chat: this transcript starts tools from: %s" % " ".join(t.printable(m) for m in stored["mcp"]))
-    if has_text and thread.is_file:
-        # The same for what picks the unit and the agent: an agent file can name MCP files,
-        # and a config or a device says where the text goes.
-        picked = ["%s=%s" % (k, t.printable(stored[k])) for k in ("agent", "config", "device")
-                  if stored.get(k) and k not in new and settings.get(k) == stored[k]]
-        if picked:
-            t.warn("ttt chat: this transcript sets: %s" % " ".join(picked))
+    # A transcript file is data, and it can come from another place. Its settings
+    # that start programs (mcp, agent) or say where the text goes (config, device)
+    # act by themselves only when ttt wrote them for this person, when they are
+    # bare names of the person's own config, or when this call gives them again.
+    marks, run = [], settings
+    ours = vouched(thread, stored)
+    loose = [] if ours else [(k, v) for k, v in risky(stored) if k not in new]
+    if mode == "none" and needs_mark(thread):
+        run = merge({}, new, os.getcwd())           # the settings of the file stay in it, and do not act
+    elif has_text and loose:
+        ask = [(k, v) for k, v in loose if k not in allowed]
+        shown_ask = " ".join("%s=%s" % (k, t.printable(v)) for k, v in ask)
+        if ask and mode == "ask" and say_yes(shown_ask):
+            yes = True
+        elif ask and mode == "warn":
+            tools = [v for k, v in ask if k == "mcp"]
+            rest = ["%s=%s" % (k, t.printable(v)) for k, v in ask if k != "mcp"]
+            if tools:
+                t.warn("ttt chat: this transcript starts tools from: %s" % " ".join(t.printable(m) for m in tools))
+            if rest:
+                t.warn("ttt chat: this transcript sets: %s" % " ".join(rest))
+        elif ask and not (mode == "all" or yes):
+            raise th.ChatError("this transcript sets: %s\n  ttt did not write these settings for you, and they can start "
+                               "programs or send your text to another device.\n  Give them yourself (-A, -M, -C, "
+                               "--device), accept them with -Y (--trusted), or go on without them with -U "
+                               "(--untrusted)." % shown_ask, 2)
+        if not yes and any(k in ("config", "device") for k, _ in loose):
+            marks.append("nokey")       # the key of the environment is not for a device that a file picked
+    sign = needs_mark(thread) and mode != "none" and (ours or not loose or yes)
+    if sign:
+        marks.append("sign")
+        if not ours:
+            marks.append("resign")      # the settings were not signed: write the line also when nothing changed
     if has_text:
-        print("\n".join(["run", thread.path, json.dumps(settings)] + flags(settings)))
+        print("\n".join([" ".join(["run"] + marks), thread.path, json.dumps(settings)] + flags(run)))
     elif new:                   # a call with settings and no message: store them, send nothing
         if settings != stored:
             with thread.locked():
-                thread.append(th.set_line(settings))
+                thread.append(th.set_line(settings, sig=needs_mark(thread) and ours))
     else:
         print(status(thread))
 
@@ -319,8 +399,17 @@ def send():
     def go():
         with thread.locked():
             _, stored, messages = thread.read()
-            ask = [{"role": m["role"], "content": m["content"]} for m in messages]
-            ask.append({"role": "user", "content": text})
+            hidden = set()
+
+            def clean(value):
+                value, names = t.scrub(value)
+                hidden.update(names)
+                return value
+            said = clean(text)
+            ask = [{"role": m["role"], "content": clean(m["content"])} for m in messages]
+            ask.append({"role": "user", "content": said})
+            if hidden:
+                t.warn("ttt chat: secret values removed from the text: %s" % " ".join(sorted(hidden)))
             got = []
             try:
                 finish = t.stream_reply(ask, int(os.environ.get("MAXTOK") or 4096),
@@ -334,9 +423,12 @@ def send():
             if not "".join(got).strip():
                 # An empty assistant message in the thread would go to the device in each later call.
                 raise th.ChatError("the device gave an empty answer; the thread %s is unchanged" % shown(thread))
-            lines = [th.set_line(settings, turn=True)] if settings != stored else []
-            lines += [{"role": "user", "content": text},
-                      {"role": "assistant", "content": "".join(got), "finish": finish}]
+            marks = os.environ.get("TTT_CHAT_MARKS", "").split()
+            lines = []
+            if settings != stored or "resign" in marks:
+                lines = [th.set_line(settings, turn=settings != stored, sig="sign" in marks)]
+            lines += [{"role": "user", "content": said},
+                      {"role": "assistant", "content": clean("".join(got)), "finish": finish}]
             try:
                 thread.append(*lines)
             except th.ChatError:
