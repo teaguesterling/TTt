@@ -825,7 +825,7 @@ class Device:
             return False
         self.require_installed(model)
         self._no_room_notice(model)
-        note("loading %s on the device…" % model)
+        note(printable("loading %s on the device…" % model))
         self._start_and_wait(model, lambda: model in self.running())
         return True
 
@@ -882,7 +882,7 @@ class Device:
                 self._start_and_wait(m, lambda: m in loaded())
                 note(printable("loaded %s again" % m))
         except DeviceError as e:
-            raise DeviceError("could not restore every model (%s). Run: %s" % (e, how),
+            raise DeviceError(printable("could not restore every model (%s). Run: %s" % (e, how)),
                               e.kind) from None
 
     # --- ttt state ------------------------------------------------------------
