@@ -67,7 +67,7 @@ while [ $# -gt 0 ]; do
     # behind the command word, so each command's own parser reads it as before.
     # -m is written as --model here, so no parser needs to learn it. The words of
     # status, top and models are the vendor CLI's and stay as typed.
-    -m|--model|--model=*|--model-list|-T|--template|--template=*|--smart)
+    -m|--model|--model=*|--model-list|-T|--template|--template=*|--smart|--think|--no-think)
       case "${_args[0]:-}" in
         status|top|models) _args+=("$1"); shift; continue;;
       esac
@@ -123,7 +123,8 @@ if [ ${#_late[@]} -gt 0 ]; then
           config:--model*|changes:--model*|state:--model*) _m="--model (-m) is for a command that uses a model";;
           config:-T|config:--template*|changes:-T|changes:--template*|state:-T|state:--template*|classify:-T|classify:--template*)
             _m="--template (-T) is for a command that takes a text";;
-          config:--smart|changes:--smart|state:--smart|classify:--smart) _m="--smart is for a command that asks a chat model";;
+          config:--smart|changes:--smart|state:--smart|classify:--smart|config:--think|changes:--think|state:--think|classify:--think|config:--no-think|changes:--no-think|state:--no-think|classify:--no-think)
+            _m="$_w is for a command that asks a chat model";;
         esac
         [ -z "$_m" ] || { echo "ttt ${_args[0]}: $_m" >&2; exit 2; }
       done
@@ -400,15 +401,16 @@ missing() { echo "ttt $cmd: needs $1 — $2" >&2; exit 3; }
 # One chat round trip: device_chat "<text>" [<caller>] [<max_tokens>] -> answer.
 # Thinking is off, and an empty reply is an error rather than an empty answer.
 device_chat() {
-  FULL="$1" WHO="${2:-prompt}" MAXTOK="${3:-1200}" tlx - <<'PYEOF'
+  FULL="$1" WHO="${2:-prompt}" MAXTOK="${3:-1200}" THINK="$SMART" tlx - <<'PYEOF'
 import os, tiinylib as t
 
 def go():
     d = t.resolve()
+    think = os.environ.get("THINK") == "1"     # --think, or the setting chat.think
     if t.tools_on():     # -M, or an agent with tools: the same question, through the tool loop
         d.require_chat_model()
-        return print(t.tools_answer([{"role": "user", "content": os.environ["FULL"]}], int(os.environ["MAXTOK"])))
-    print(d.ask(os.environ["FULL"], d.require_chat_model(), int(os.environ["MAXTOK"])))
+        return print(t.tools_answer([{"role": "user", "content": os.environ["FULL"]}], int(os.environ["MAXTOK"]), think))
+    print(d.ask(os.environ["FULL"], d.require_chat_model(), int(os.environ["MAXTOK"]), think=think))
 
 t.run(os.environ["WHO"], go)
 PYEOF
@@ -693,7 +695,7 @@ if [ "$cmd" = decide ]; then
     _m=""; _s=0; _p=""
     for _w in "$@"; do
       [ "$_p" != --model ] || _m="$_w"
-      case "$_w" in --model=*) _m="${_w#*=}";; --smart) _s=1;; esac
+      case "$_w" in --model=*) _m="${_w#*=}";; --smart|--think) _s=1;; --no-think) _s=0;; esac
       _p="$_w"
     done
     if [ -n "$_m" ]; then export TTT_CHAT_MODEL="$_m"
@@ -715,7 +717,7 @@ if [ "$cmd" = classify ]; then
 fi
 
 # collect optional flags
-PATH_ARG="$PWD"; SMART=0; TRANSPARENT=0; OUT_ARG=""; PX_ARG=""; PX_OLD=0; IMG_TMP=0; SIZE_ARG=""; SIZE_SET=0; IMG_STEPS_ARG=""; IMG_STEPS_SET=0; FILE_ARG=""; ALL=0; ENGINE_ARG=""; MODEL_ARG=""; STAMPS=0; ARGS=(); LIST_ARG=""
+PATH_ARG="$PWD"; SMART=0; THINK_FLAG=""; NO_THINK=0; TRANSPARENT=0; OUT_ARG=""; PX_ARG=""; PX_OLD=0; IMG_TMP=0; SIZE_ARG=""; SIZE_SET=0; IMG_STEPS_ARG=""; IMG_STEPS_SET=0; FILE_ARG=""; ALL=0; ENGINE_ARG=""; MODEL_ARG=""; STAMPS=0; ARGS=(); LIST_ARG=""
 ERRORS=0; N_ARG=""; POST_ARG=""; SESSION_ARG=""; VOICE_ARG=""; LANG_ARG=""; PLAY=0; VOLUME_ARG=""; SECS_ARG=""; DIALOG=0; TEXT_ARG=""; TEMPLATE_ARG=""; FULL=0; DRYRUN=0; ANSWER=0; ALLOWWHERE=0
 CHOICES=(); PICK_OTHER=0; PICK=0
 TEXT_ARGS=(); FILE_ARGS=(); BATCH_ARG=""; BATCH_FORMAT=""; YAML=0
@@ -793,7 +795,8 @@ while [ $# -gt 0 ]; do
     --code) CODE=1
             if [ -n "${2:-}" ] && [ -d "$2" ]; then PATH_ARG="$2"; PATH_SET=1; shift 2; else shift; fi;;
     --code=*) CODE=1; PATH_ARG="${1#*=}"; PATH_SET=1; shift;;
-    --smart) SMART=1; shift;;
+    --smart|--think) SMART=1; THINK_FLAG="$1"; NO_THINK=0; shift;;
+    --no-think) SMART=0; THINK_FLAG="$1"; NO_THINK=1; shift;;
     --transparent) TRANSPARENT=1; shift;;
     --out) OUT_ARG="$2"; shift 2;;
     --sprite|--px|--size|--steps) [ $# -ge 2 ] || { echo "ttt: $1 needs a value" >&2; exit 2; };;&
@@ -826,6 +829,12 @@ while [ $# -gt 0 ]; do
     *) ARGS+=("$1"); shift;;
   esac
 done
+# --think and --no-think belong to the commands that ask a chat model. On another
+# command the flag was once taken without a word, so say it.
+if [ -n "$THINK_FLAG" ] && [ "$CHAT_CMD" = 0 ]; then
+  case "$cmd" in status|top|models) ;;
+    *) echo "ttt $cmd: $THINK_FLAG is for a command that asks a chat model" >&2; exit 2;; esac
+fi
 
 # ttt chat starts twice. This first start finds the thread and puts its stored
 # settings, as flags, in front of what this call gave; then ttt starts again
@@ -864,6 +873,7 @@ if [ "$cmd" = chat ] && [ "${TTT_CHAT_PLANNED:-}" != "$$" ] && [ -z "$LIST_ARG" 
   case " $TTT_CHAT_MARKS " in *" nokey "*) export TTT_KEY_NO_ENV=1;; esac
   export TTT_CHAT_PLANNED="$$" TTT_CHAT_FILE="${_plan[1]}" TTT_CHAT_SET="${_plan[2]}"
   _again=(chat); for _w in "${_plan[@]:3}"; do _again+=("$_w"); done
+  [ "$NO_THINK" = 0 ] || _again+=(--no-think)
   [ -z "$TEMPLATE_ARG" ] || _again+=(-T "$TEMPLATE_ARG")
   for _w in ${TEXT_ARGS[@]+"${TEXT_ARGS[@]}"}; do _again+=("--text=$_w"); done
   for _w in ${FILE_ARGS[@]+"${FILE_ARGS[@]}"}; do _again+=("--file=$_w"); done
@@ -873,6 +883,8 @@ if [ "$cmd" = chat ] && [ "${TTT_CHAT_PLANNED:-}" != "$$" ] && [ -z "$LIST_ARG" 
   if [ "$CHAT_HAS" = 2 ]; then exec "$0" "${_again[@]}" <<<"$CHAT_STDIN"; fi
   exec "$0" "${_again[@]}"
 fi
+# The setting chat.think turns reasoning on when no flag of the call said yes or no.
+if [ -z "$THINK_FLAG" ] && [ "$CHAT_CMD" = 1 ] && [ "${TTT_CHAT_THINK:-0}" = 1 ]; then SMART=1; fi
 # All the words of a chat call are one message.
 if [ "$cmd" = chat ] && [ ${#ARGS[@]} -gt 1 ]; then ARGS=("${ARGS[*]}"); fi
 
@@ -1072,7 +1084,7 @@ if [ "$SMART" = 1 ] && [ -n "$KEY" ]; then
       # Not silenced: this can load a model, and that takes minutes.
       LM="$(require_model "$cmd")" || exit 1
       if [ -n "$LM" ] && ! is_thinking "$LM"; then
-        echo "note: --smart wants reasoning, but the device has '$LM' loaded (Instruct)." >&2
+        echo "note: ${THINK_FLAG:---think} wants reasoning, but the device has '$LM' loaded (Instruct)." >&2
         echo "      run 'ttt load smart' first for real reasoning; proceeding on the loaded model." >&2
       fi
       ;;

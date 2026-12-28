@@ -111,7 +111,8 @@ def say_yes(what):
         return False
 
 
-UNSET = {"agent": "agent", "model": "model", "smart": "smart", "mcp": "mcp", "max-steps": "max_steps",
+UNSET = {"agent": "agent", "model": "model", "smart": "smart", "think": "smart", "mcp": "mcp",
+         "max-steps": "max_steps",
          "config": "config", "device": "device"}
 
 
@@ -339,7 +340,7 @@ def flags(settings):
     for m in settings.get("mcp") or []:
         out += ["-M", m]
     if settings.get("smart"):
-        out.append("--smart")
+        out.append("--think")
     for word in out:
         if "\n" in word:
             raise th.ChatError("a setting of the thread has a line break in it: %s" % t.printable(word))

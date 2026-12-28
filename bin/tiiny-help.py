@@ -11,8 +11,10 @@ import shutil
 import sys
 import textwrap
 
-SMART = ("--smart", "Use a reasoning model. When no chat model is loaded, it loads one "
-                    "(smart). When another chat model is loaded, load one first: ttt load smart")
+SMART = ("--think", "Let the model reason before it answers. When no chat model is loaded, it "
+                    "loads a reasoning model (smart). When another chat model is loaded, load one "
+                    "first: ttt load smart. --no-think turns reasoning off for this call, also "
+                    "when the setting chat.think is on. --smart is the older name of --think.")
 JSON = ("--json", "Machine-readable output.")
 OUT = ("--out FILE", "Where to write the result.")
 PLAY = ("--play", "Play the audio when it is ready.")
@@ -112,7 +114,7 @@ HELP = {
              "A conversation that continues: each call sends the earlier turns of its thread "
              "and stores the new one. Each terminal (the tmux session, else the terminal's own "
              "session) has a current thread; with no -t, a call continues it. A thread keeps "
-             "its settings: -A, -m, --smart, -M, --max-steps, -C and --device stay until a "
+             "its settings: -A, -m, --think, -M, --max-steps, -C and --device stay until a "
              "call gives another value, and unset clears them (agent, model, smart, mcp, "
              "max-steps, config, device, all). A call with settings and no text stores them "
              "and sends nothing; ttt chat alone prints the thread. Threads are temporary: "
@@ -366,7 +368,7 @@ HELP = {
 
 COMMON = ("Any command takes -C NAME|FILE (or --device NAME) to pick the device, "
           "-q to hide progress lines, and -v to show each request. "
-          "-m, -T and --smart may stand before the command or behind it. "
+          "-m, -T and --think may stand before the command or behind it. "
           "Exit codes: 0 ok, 1 failed, 2 bad usage, 3 something is missing.")
 
 
@@ -374,7 +376,7 @@ COMMON = ("Any command takes -C NAME|FILE (or --device NAME) to pick the device,
 EXAMPLES = {
     "ask": ['ttt ask "why is the sky blue?"',
             'echo "2+2?" | ttt ask -',
-            'ttt ask --smart "plan a trip"'],
+            'ttt ask --think "plan a trip"'],
 }
 
 

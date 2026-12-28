@@ -207,8 +207,10 @@ def main(argv=None):
     ap.add_argument("--option", action="append", default=[], help="repeat; 2-10, unique")
     ap.add_argument("--criteria", action="append", default=[], help="repeat; optional")
     ap.add_argument("--route", help="model or route to ask; default the resident chat model")
-    ap.add_argument("--smart", action="store_true",
-                    help="allow thinking and a longer reply")
+    ap.add_argument("--think", "--smart", dest="smart", action="store_const", const=True,
+                    help="let the model reason, with a longer reply (--smart is the older name)")
+    ap.add_argument("--no-think", dest="smart", action="store_const", const=False,
+                    help="no reasoning, also when the setting chat.think is on")
     ap.add_argument("--json", action="store_true", help="print the record as JSON")
     ap.add_argument("--response", metavar="FILE|-", help="parse this reply; do not call the device")
     ap.add_argument("--model", metavar="ID",
@@ -216,6 +218,8 @@ def main(argv=None):
     ap.add_argument("-T", "--template", metavar="NAME|FILE",
                     help="put the question where the template says {{input}}")
     a = ap.parse_args(argv)
+    if a.smart is None:  # no flag: the setting chat.think
+        a.smart = os.environ.get("TTT_CHAT_THINK") == "1"
 
     route = a.route or os.environ.get("ROUTE") or ""
     max_tokens = 16384 if a.smart else 2048
