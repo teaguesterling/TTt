@@ -1284,11 +1284,13 @@ prompt=os.environ["PROMPT"]; transparent=os.environ.get("TRANSPARENT")=="1"; out
 if os.environ["IMG_STDOUT"]=="1":      # --out -: the file is ours, and a failed run leaves none
     import atexit, signal
     atexit.register(lambda: os.path.exists(out) and os.remove(out))
-    signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))   # so that atexit runs
+    for _s in (signal.SIGTERM, signal.SIGHUP):                 # so that atexit runs
+        signal.signal(_s, lambda n, *a: sys.exit(128 + n))
 elif os.environ["IMG_TMP"]=="1":       # --tmp: a run that made no picture leaves no empty file
     import atexit, signal
     atexit.register(lambda: os.path.exists(out) and not os.path.getsize(out) and os.remove(out))
-    signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))
+    for _s in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(_s, lambda n, *a: sys.exit(128 + n))
 model=os.environ["MODEL"]
 # --transparent needs a keyable flat plate; add one if the prompt doesn't ask for a bg
 if transparent and "background" not in prompt.lower():
