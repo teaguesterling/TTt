@@ -667,7 +667,73 @@ def big():
     dev.stop()
 
 
-GROUPS = {f.__name__: f for f in (big, text, at, picture, model, words, trust, picture_checks, ocr_same)}
+def deny4():
+    print("== the deny list: links at ~/.claude.json*, TTT_SELECT_CONFIG paths, more names, the vendor configs ==")
+    h = Work()
+    dev = FakeDevice(running=[CHAT]).start()
+    env = h.legacy(dev)
+    # F2 (a): a home entry that matches the prefix and is a link.
+    for name in (".claude.json", ".claude.json.bak"):
+        target = h.write("elsewhere/cj-" + name.strip("."), "fake\n")
+        os.symlink(target, os.path.join(h.root, name))
+        refused(h, dev, env, "~/%s is a link: -a on the link is exit 2" % name, "~/.claude.json", "ask", "-a", os.path.join(h.root, name), "hi")
+        refused(h, dev, env, "~/%s is a link: -a on its target is exit 2" % name, "~/.claude.json", "ask", "-a", target, "hi")
+    # F2 (b): one rule for "is a path", in tiinylib, and the deny list uses it.
+    is_path = getattr(tiinylib_mod(), "is_config_path", None)
+    check("tiinylib.is_config_path: a/b, /x and c.json are paths; a bare name is not",
+          is_path is not None and [is_path(v) for v in ("a/b", "/x", "c.json", "work")] == [True, True, True, False],
+          is_path)
+    t = scanner()
+    scratch = os.path.join(h.root, "sel")
+    os.makedirs(scratch)
+    cfg = h.write("sel/c.json", "fake\n")
+    saved, cwd = os.environ.get("TTT_SELECT_CONFIG"), os.getcwd()
+    os.environ["TTT_SELECT_CONFIG"] = "c.json"
+    os.chdir(scratch)
+    try:
+        got = t.deny_rule(os.path.realpath(cfg), "/home/u")
+    finally:
+        os.chdir(cwd)
+        if saved is None:
+            del os.environ["TTT_SELECT_CONFIG"]
+        else:
+            os.environ["TTT_SELECT_CONFIG"] = saved
+    check("TTT_SELECT_CONFIG=c.json (ends in .json) denies that file in the current folder", bool(got), got)
+    # F3: more names.
+    names = (".env.local", ".env.production", ".envrc", "credentials", "credentials.json", "service-account.json",
+             "service-account-prod.json", "kubeconfig", ".pgpass", ".my.cnf", ".htpasswd", "oauth.json",
+             "terraform.tfvars", "a.jks", "a.keystore", "a.ppk")
+    for name in names:
+        got = t.deny_rule("/home/u/work/" + name, "/home/u")
+        check("deny_rule(%s) names a rule" % name, bool(got), got)
+    for name in ("environment.md", "credentials-notes.md", "service-notes.json", "notes.md"):
+        got = t.deny_rule("/home/u/work/" + name, "/home/u")
+        check("deny_rule(%s) is None" % name, got is None, got)
+    for name in ("credentials.json", "kubeconfig", "oauth.json", "service-account.json"):
+        h.write("work/" + name, "fake\n")
+        refused(h, dev, env, "@./%s: exit 2" % name, "deny list", "ask", "read @./" + name)
+    # F3: a vendor config that devices.toml names, outside ~/.local/tiiny.
+    out = h.write("data/unit-key.json", '{"authKey": "fake-key"}\n')
+    other = h.write("data/other.json", '{"authKey": "fake-two"}\n')
+    h.write(".config/ttt/devices.toml", '[[device]]\nname = "u1"\nip = "192.0.2.9"\nconfig = "%s"\n'
+            '[[device]]\nname = "u2"\nconfig = "%s"\n' % (out, other))
+    refused(h, dev, env, "-a on the config= file of a devices.toml entry: exit 2", "vendor config", "ask", "-a", out, "hi")
+    refused(h, dev, env, "-a on the config= file of a second entry: exit 2", "vendor config", "ask", "-a", other, "hi")
+    link = os.path.join(h.work, "cfg-link.md")
+    os.symlink(out, link)
+    refused(h, dev, env, "-a through a link to that file: exit 2", "vendor config", "ask", "-a", link, "hi")
+    r, c = sent(h, dev, env, "ask", "-a", h.write("data/fine.md", "ok\n"), "read")
+    check("control: another file is attached with the registry in place", r[0] == 0 and c, (r, c))
+    dev.stop()
+
+
+def tiinylib_mod():
+    sys.path.insert(0, os.path.join(os.path.dirname(HERE), "bin"))
+    import tiinylib
+    return tiinylib
+
+
+GROUPS = {f.__name__: f for f in (big, deny4, text, at, picture, model, words, trust, picture_checks, ocr_same)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
