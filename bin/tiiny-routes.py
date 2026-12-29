@@ -57,9 +57,11 @@ def classify_args(argv):
         p.error("use --option or --level, not both")
     if not a.question.strip():
         refuse("the question is empty")
-    labels = [o.partition("=")[0] for o in a.option]
-    if len(set(labels)) < len(labels):
-        refuse("each --option needs its own label")
+    labels = [o.partition("=")[0].strip() for o in a.option] or [x.strip() for x in a.level]
+    if not all(labels):
+        refuse("a label is empty")
+    if len({x.casefold() for x in labels}) < len(labels):
+        refuse("each --option and --level needs its own label (case does not count)")
     if len(a.option) == 1:
         p.error("give --option at least twice")
     if a.level and not 2 <= len(a.level) <= 10:
@@ -85,10 +87,11 @@ def question(a):
         q["criteria"] = {}
         for o in a.option:
             label, _, meaning = o.partition("=")
+            label = label.strip()
             q["criteria"][label] = meaning or label
     elif a.level:
         q["type"] = "score"
-        q["criteria"] = a.level
+        q["criteria"] = [x.strip() for x in a.level]
     return q
 
 
