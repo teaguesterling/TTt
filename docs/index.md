@@ -69,7 +69,7 @@ ttt ask    --code [DIR] "<question>"    agentic code intelligence over DIR
 ttt ask    --librarian "<question>"     answer from a tiibrarian corpus (loose)
 ttt prompt ["<text>"] [-T NAME|FILE]    text in, text out: reads stdin, writes stdout
 ttt dialog ["<text>"] [--as rich]       the same for a person: a window, or the terminal
-ttt chat   ["<text>"] [-t THREAD]      a conversation that continues between calls
+ttt chat   ["<text>"] [-t THREAD]       a conversation that continues between calls
 ttt options "<question>" [--pick]       the model lays out 2 to 5 choices; pick one
 ttt code   "<prompt>"                   write code
 ttt review <file> …                     first-pass code review
@@ -99,6 +99,7 @@ ttt api    <PATH> [--post JSON]         anything the wrappers don't cover
 ttt tiiny  <args>                       the vendor CLI, on the device that ttt selected
 ttt unlock                              unlock /data after a reboot
 ttt completion bash                     Tab completion
+ttt tutorial [next|prev|N]              a guided first session, one step at a time
 ttt do     "<intent>" [--path DIR]      read-only file task (lackpy); see below
 ```
 
@@ -111,7 +112,11 @@ details. `ttt do` will move to a plugin, so the help no longer lists it.
 | Flag | What it does | Where |
 |---|---|---|
 | `-C NAME` | Use the device with this name. | every command |
-| `-m ID`, `--think` | Use this model, by id or role (`fast`, `smart`, `coder`, …). `--model-list` prints the choices. | commands that use a model |
+| `-m ID` | Use this model, by id or role (`fast`, `smart`, `coder`, …). `--model-list` prints the choices. | commands that use a model |
+| `--think` | Let the model reason before it answers (`--no-think` turns it off). | the nine chat commands |
+| `--max-tokens N` | The limit of an answer, in tokens. | the nine chat commands |
+| `-x LEVEL`, `--cutoff LEVEL` | What a cut answer does: `ok`, `warn`, `error` (the default, exit code 4) or `fail`. | the nine chat commands |
+| `--as plain\|rich\|html\|json` | How the text looks. | the nine chat commands, `ocr`, `asr`, `listen`, `duckeye` |
 | `-T NAME\|FILE` | Put the text in a template, at `{{input}}`. | text commands |
 | `-A NAME\|FILE` | Use an agent: a markdown file whose text is the system prompt. | the nine chat commands |
 | `-M NAME\|FILE` | Give the model tools from an MCP file. | the nine chat commands |

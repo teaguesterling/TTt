@@ -8,7 +8,7 @@ You can do every step with your unit, or with no unit: the mock device.
 
 ```bash
 tiiny scan && tiiny connect && tiiny login
-git clone https://github.com/teaguesterling/TTt.git ~/tiiny-tools
+git clone <repo-url> ~/tiiny-tools
 export PATH="$HOME/tiiny-tools/bin:$PATH"
 cfg=<config-dir>/ttt       # $XDG_CONFIG_HOME/ttt, or .config/ttt in your home
 ```
@@ -16,7 +16,7 @@ cfg=<config-dir>/ttt       # $XDG_CONFIG_HOME/ttt, or .config/ttt in your home
 **With no unit: the mock device.** You need only this repository. One command starts a shell that talks to a mock device on your own computer:
 
 ```bash
-git clone https://github.com/teaguesterling/TTt.git ~/tiiny-tools
+git clone <repo-url> ~/tiiny-tools
 python3 ~/tiiny-tools/examples/mock-device.py
 cfg="$XDG_CONFIG_HOME/ttt"       # in the shell that the mock device started
 ```
@@ -25,9 +25,11 @@ cfg="$XDG_CONFIG_HOME/ttt"       # in the shell that the mock device started
 - The shell has a home, a config directory and a `tiiny` stand-in of its own, all in a temp folder. Your real home and your real ttt config are not read or written.
 - `exit` stops the mock device and removes the temp folder.
 
+`<repo-url>` is the clone address of the TTt repository. `ttt tutorial` shows the steps of this page in the terminal, one at a time, and keeps your place. `ttt tutorial --mock` does the same inside the shell of the mock device.
+
 **How to read the blocks.** A block with commands has only commands, so you can copy it whole. The block after it has what the commands printed: `[stderr]` starts the lines that went to stderr, and `[exit 2]` is the exit code.
 
-**Where the output comes from.** The commands below ran on the mock device on 2026-12-27, not on a real unit. The answers are the canned text, so yours will differ on a real unit. The lines of `ttt` itself are real. The address of the mock device is replaced with `<unit-ip>`. Paths in the temp folder are replaced with `~`, `<config-dir>`, `<state-dir>` and `<runtime-dir>`. Lines that only show the test set-up are cut.
+**Where the output comes from.** The commands below ran on the mock device on 2026-12-28, not on a real unit. The answers are the canned text, so yours will differ on a real unit. The lines of `ttt` itself are real. The address of the mock device is replaced with `<unit-ip>`. Paths in the temp folder are replaced with `~`, `<config-dir>`, `<state-dir>` and `<runtime-dir>`. Lines that only show the test set-up are cut.
 
 **A terminal can show more.** The output below is what a pipe or a file gets. On a terminal, some commands lay the same result out for a person: `--model-list` marks the loaded models, `ttt options` prints a table, and `ttt image` can draw the picture or say that it cannot.
 
@@ -55,7 +57,7 @@ woollama 127.0.0.1:47600      down (optional — only needed if you route throug
 all checks passed.
 ```
 
-The first four lines say who you are, which unit `ttt` uses, and where the key came from. The key is never shown. With your unit, these lines name your account and your unit.
+The first four lines say who you are, which unit `ttt` uses, and where the key came from. The key is never shown. With your unit, these lines name your account and your unit. The `hardware`, `NPU` and `models loaded` lines are your unit's own: its models and its NPU figures will differ from these.
 
 If `/data` is locked, run `ttt unlock`. That is the usual cause when every request gives a 502.
 
@@ -118,7 +120,7 @@ ttt: model Qwen/Qwen3-8B (the loaded chat model)
 ttt: POST /v1/chat/completions 200 1 ms
 ```
 
-`-q` hides the progress lines. `ttt ask` has no memory: each call is a new question. Step 13 has the command that continues.
+`-q` hides the progress lines. The times and the model id are your unit's own, and a real unit takes longer to answer than the mock device. `ttt ask` has no memory: each call is a new question. Step 14 has the command that continues.
 
 ## 4. Put it in a pipe
 
@@ -332,6 +334,8 @@ Qwen/Qwen3-Coder-30B-A3B-Instruct
 any installed model id is also accepted (see: ttt models --all)
 ```
 
+A real unit lists its own models, so your list will differ.
+
 ```bash
 ttt -m smart ask "why is the sky blue?"
 ```
@@ -342,7 +346,9 @@ Rayleigh scattering: air scatters blue light more than red light.
 loading Qwen/Qwen3-30B-A3B-Thinking (--model) on the device…
 ```
 
-`--think` lets the model reason before it answers. `-m`, `-T` and `--think` can stand before the command or behind it.
+On a real unit, this line waits while the unit loads the model, and the unit can unload another model to make room.
+
+`--think` lets the model reason before it answers: step 12 has it. `-m`, `-T` and `--think` can stand before the command or behind it.
 
 A model that a command loads stays loaded. `state` prints the set of loaded models, and `state save` saves the set that you like.
 
@@ -369,7 +375,44 @@ saved 5 models to <state-dir>/ttt/kitchen.models
 
 `ttt models` shows what is loaded, and `ttt fits NAME` says if a model would fit. `ttt load NAME` and `ttt unload NAME` change one model. On the mock device, `models`, `load` and `unload` reach only the `tiiny` stand-in, which does nothing.
 
-## 12. Speech and pictures
+## 12. Limit and shape an answer
+
+`--max-tokens N` sets the limit of an answer, in tokens. `--as` sets how the text looks: `plain` (the default), `rich`, `html` or `json`. `--think`, `--max-tokens` and `--as` work on the nine chat commands.
+
+```bash
+ttt ask --max-tokens 200 "why is the sky blue?"
+```
+
+```text
+Rayleigh scattering: air scatters blue light more than red light.
+```
+
+```bash
+ttt ask --as json "why is the sky blue?"
+```
+
+```text
+{"n": 1, "label": "why is the sky blue?", "text": "why is the sky blue?", "result": "Rayleigh scattering: air scatters blue light more than red light."}
+```
+
+```bash
+ttt ask --think "why is the sky blue?"
+```
+
+```text
+Rayleigh scattering: air scatters blue light more than red light.
+[stderr]
+note: --think wants reasoning, but the device has 'Qwen/Qwen3-8B' loaded (Instruct).
+      run 'ttt load smart' first for real reasoning; proceeding on the loaded model.
+```
+
+- When the limit cuts an answer, `ttt` prints one warning line and exits with code 4. The answer is still printed. `-x LEVEL` (`--cutoff`) changes that: `ok` and `warn` exit with 0, `error` is the default, and `fail` prints no answer.
+- The mock device never cuts an answer, so you cannot see the warning there. On a real unit, try `--max-tokens 5`.
+- `--as rich` lays the answer out for a terminal, and `--as html` gives one page. Into a pipe, `rich` is plain text.
+- `--think` lets the model reason first. It needs a reasoning model, and step 11 loaded one with `-m smart`. The mock device does not really load it, so it prints a note here. `--no-think` turns reasoning off for one call.
+- `chat.max_tokens`, `chat.cutoff` and `chat.think` are settings for these options: step 15 shows how a setting works. [Text options](manual.md#text-options-think-max-tokens-cutoff-as) in the manual has the rules.
+
+## 13. Speech and pictures
 
 ```bash
 ttt say "dinner is ready" --out dinner.wav
@@ -391,7 +434,7 @@ loading abenzerps/Qwen-Image-2.1-Uncensored-Quantized on the device…
 generating 512x512 with abenzerps/Qwen-Image-2.1-Uncensored-Quantized (about 30s)…
 ```
 
-On the mock device, the two files are a few bytes: they are not real audio and not a real picture.
+On the mock device, the two files are a few bytes: they are not real audio and not a real picture. On a real unit, the image takes longer, and the time that `ttt` prints is for your unit.
 
 The image model is now loaded too. `state load` goes back to the set that step 11 saved:
 
@@ -409,7 +452,7 @@ unloaded abenzerps/Qwen-Image-2.1-Uncensored-Quantized
 - The other direction is `ttt asr FILE` for a recording and `ttt listen` for the microphone. `ttt ocr IMAGE` reads the text in a picture.
 - The mock device has no model for `asr`, `listen` and `ocr`, so these three give an error there.
 
-## 13. Have a conversation that continues
+## 14. Have a conversation that continues
 
 `ttt chat` keeps a conversation between calls. Each call sends the earlier turns of its thread, then the new text, and stores the answer. A turn is one text of yours and the answer to it.
 
@@ -607,7 +650,7 @@ For example: [1, 2, 3] is a list, and (1, 2, 3) is a tuple.
 
 `-U` goes on without the settings of the file. `-Y` lets them act and signs them, so the last call needs no flag. [Chat](manual.md#chat-a-conversation-that-continues) in the manual has the other commands, the trust policy and the limits.
 
-## 14. Make it yours
+## 15. Make it yours
 
 ```bash
 ttt config set volume 40
