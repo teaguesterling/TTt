@@ -304,10 +304,34 @@ def picture_matches(path, head):
     return True
 
 
-def data_url(path, kind=""):
-    """The data URL of a picture file. kind: the image type; by default the one of the file name."""
+class Changed(Exception):
+    """A file that was checked is not that file now."""
+
+
+def open_regular(path, size=None):
+    """The open file of a regular file, and its stat. O_NONBLOCK: a FIFO that took the file's place
+    cannot hang us. size: what the first read saw; another size is Changed."""
+    import stat
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError as e:
+        if size is None:
+            raise
+        raise Changed("%s changed since it was checked (%s)" % (printable(path), e.strerror)) from None
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode) or (size is not None and st.st_size != size):
+        os.close(fd)
+        raise Changed("%s changed since it was checked" % printable(path)) if size is not None \
+            else OSError("%s is not a regular file" % printable(path))
+    return os.fdopen(fd, "rb"), st
+
+
+def data_url(path, kind="", size=None):
+    """The data URL of a picture file. kind: the image type; by default the one of the file name.
+    size: what the check saw; a file that is not that file now is Changed."""
     import base64
-    with open(path, "rb") as f:
+    f, _ = open_regular(path, size)
+    with f:
         data = base64.b64encode(f.read()).decode()
     return "data:image/%s;base64,%s" % (kind or picture_kind(path), data)
 
@@ -322,9 +346,13 @@ def attached_pictures():
 def with_pictures(text):
     """The content of a user message: the text, or the text and each attached picture."""
     parts = []
+    sizes = dict(zip(json.loads(os.environ.get("TTT_ATTACH") or "[]"), json.loads(os.environ.get("TTT_ATTACH_SIZES") or "[]")))
     for path in attached_pictures():
         try:
-            parts.append({"type": "image_url", "image_url": {"url": data_url(path)}})
+            parts.append({"type": "image_url", "image_url": {"url": data_url(path, size=sizes.get(path))}})
+        except Changed as e:
+            print("ttt: --attach: %s" % e, file=sys.stderr)
+            sys.exit(2)
         except OSError as e:
             raise DeviceError("cannot read the picture %s: %s" % (printable(path), e.strerror), "config") from None
     return [{"type": "text", "text": text}] + parts if parts else text
