@@ -1396,12 +1396,24 @@ This transcript is from a test home with one named device and no real device beh
 | `ocr.engine` | `TTT_OCR_ENGINE` | tiiny (a vision model on the device) or rapidocr (this computer). Default tiiny. |
 | `ocr.model` | `TTT_OCR_MODEL` | The vision model for ttt ocr. |
 | `image.model` | `TTT_IMAGE_MODEL` | The model for ttt image. |
+| `image.size` | `TTT_IMAGE_SIZE` | The size of a picture of ttt image: N or WxH in pixels. Default: 512. |
+| `image.steps` | `TTT_IMAGE_STEPS` | The sampling steps of ttt image. Default: the vendor CLI default. |
 | `embed.model` | `TTT_EMBED_MODEL` | The model for ttt embed. |
 | `tts.model` | `TTT_TTS_MODEL` | The model for ttt say. |
 | `asr.model` | `TTT_ASR_MODEL` | The model for ttt asr and ttt listen. |
 | `rerank.model` | `TTT_RERANK_MODEL` | The model for ttt rerank. |
 | `music.model` | `TTT_MUSIC_MODEL` | The model for ttt music. |
 | `changes.dir` | `TTT_CHANGES_DIR` | The folder for the log of model changes. Default: no log. |
+| `tools.pass` | `TTT_TOOLS_PASS` | Variables that a tool server gets: a name or a glob. Every line counts. |
+| `tools.deny` | `TTT_TOOLS_DENY` | Variables that a tool server never gets. `TIINY_*`, `WOOLLAMA*`, `TTT_*` and `TL_*` are always among them. |
+| `secrets.scrub` | `TTT_SECRETS_SCRUB` | Variables whose values never go in a text that ttt chat sends or stores: a name or a glob. Every line counts. Not for one device. |
+| `chat.think` | `TTT_CHAT_THINK` | 1 lets the model reason on the chat commands, as --think does. --no-think turns it off for one call. Default 0. |
+| `chat.max_tokens` | `TTT_CHAT_MAX_TOKENS` | The limit of an answer of the chat commands, in tokens, as --max-tokens gives it. Default: each command has its own. |
+| `chat.cutoff` | `TTT_CHAT_CUTOFF` | What an answer that the limit cut does, as --cutoff gives it: ok, warn, error or fail. Default error. |
+| `chat.trust` | `TTT_CHAT_TRUST` | What the settings of a transcript file may do: known (default), ask, warn, all, none, or a list such as agent,config. Not for one device. |
+| `tools.max_steps` | `TTT_MAX_STEPS` | How many times the model is asked in a run with tools. Default: 12. |
+| `tools.chars` | `TTT_TOOL_CHARS` | How many characters of a tool result the model gets. Default: 8000. |
+| `tools.timeout` | `TTT_TOOL_TIMEOUT` | The seconds that one tool call can take. Default: 120. |
 
 **Older lines.** A line with an environment name in upper case, such as `TTT_VOLUME=40`, is exported as it stands, as before. `TTT_VOLUME` and `volume` are one key.
 

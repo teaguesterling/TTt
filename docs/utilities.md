@@ -55,15 +55,16 @@ The main entry point. Offloads real work to the device instead of spending
 cloud tokens.
 
 ```
-ttt ask    "<question>" [--smart]                ask the device (general; default)
+ttt ask    "<question>" [--think]                ask the device (general; default)
 ttt ask    --code [DIR] "<question>"             agentic code-intelligence
 ttt ask    --librarian "<question>" [--raw]      answer from a tiibrarian corpus
 ttt prompt ["<text>"] [-T NAME|FILE]             ask the device; text in, text out
 ttt dialog ["<text>"] [--as plain|rich] [--via zenity|terminal|browser|tk]
+ttt chat   ["<text>"] [-t THREAD]                a conversation that continues between calls
 ttt options "<question>" [-n N] [--pick [--other]] [--json]
-ttt code   "<prompt>"   [--smart]                write code
-ttt review <file> …     [--smart]                first-pass code review
-ttt judge  <rubric> <candidate> [--smart]        grade candidate against rubric
+ttt code   "<prompt>"   [--think]                write code
+ttt review <file> …     [--think]                first-pass code review
+ttt judge  <rubric> <candidate> [--think]        grade candidate against rubric
 ttt decide "<q>" --option A --option B [--criteria T] [--json]
 ttt classify "<q>" "<text>" … [--option L | --level T] [--batch F] [--json]
 ttt rerank "<query>" <candidate> … | --file F    order candidates by relevance
@@ -91,14 +92,17 @@ ttt api    <PATH> [--post JSON]                  raw authenticated API call
 ttt tiiny  <args>                                the vendor CLI on the selected device
 ttt unlock                                       unlock /data after a reboot
 ttt completion bash                              Tab completion
+ttt tutorial [next|prev|explain|restart|N]       a guided first session, one step at a time
 ttt do     "<intent>"   [--path DIR]             read-only file task via lackpy
 ```
 
 `ttt do` will move to a plugin, so `ttt --help` no longer lists it.
 
 **Flags that many commands share.** `-C NAME` picks the device, on every
-command. `-m ID` (or `--model`) and `--smart` pick the model. `-T NAME|FILE`
-puts the text in a template. On the nine chat commands (`ask`, `prompt`,
+command. `-m ID` (or `--model`) picks the model, and `--think` lets a chat model
+reason (`--smart` is the older name). `--max-tokens N` limits an answer, `-x LEVEL`
+(`--cutoff`) says what a cut answer does, and `--as plain|rich|html|json` says how
+the text looks. `-T NAME|FILE` puts the text in a template. On the nine chat commands (`ask`, `prompt`,
 `dialog`, `options`, `judge`, `decide`, `code`, `review`, `chat`), `-A NAME|FILE` gives
 a system prompt from an agent file, and `-M NAME|FILE` gives the model the tools
 of an MCP file. `-q` hides the progress lines and `-v` shows each request. The
@@ -185,7 +189,7 @@ loads them again afterwards.
 command. `-R` (`--restore`) on one command, or `TTT_RESTORE=1` for all of them,
 unloads it afterwards and loads again what the device unloaded for it. A chat
 command with no chat model loaded loads one: `fast`, or `coder` for `code` and
-`review`, or `smart` with `--smart`. `ttt state save` writes the set of loaded
+`review`, or `smart` with `--think`. `ttt state save` writes the set of loaded
 models to a file for the device, and `ttt state load` returns to it.
 
 **`rerank` uses the device's `/v1/rerank` when a reranker is installed.**
@@ -248,7 +252,7 @@ request carries your key; for the USB link, set `TIINY_LOGS_BASE`. If none answe
 so rather than returning an empty log, which is the failure this whole command
 exists to avoid.
 
-`--smart` selects the Thinking/35B route. It only means something if a
+`--think` (older name: `--smart`) selects the Thinking/35B route. It only means something if a
 reasoning model is actually loaded. The device can hold several models at once
 (bounded by NPU RAM), but the chat route uses whichever chat model is resident —
 so `ttt load smart` first. The CLI warns rather than silently no-op'ing.

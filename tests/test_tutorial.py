@@ -125,7 +125,7 @@ def files():
         f.write(moved)
     out = r2.run("tutorial")
     check("a step that moved is found again by its title",
-          out[0] == 0 and "Step 7 of 15: " + title in out[1], out)
+          out[0] == 0 and "Step 7 of 16: " + title in out[1], out)
     with open(os.path.join(t.name, "docs", "tutorial.md"), "w") as f:
         f.write(text)
     r2.run("tutorial", "6")
@@ -142,8 +142,8 @@ def files():
 
 def page():
     r, S = Reader(), steps()
-    check("the step count equals the '## N.' headings of the real page (14 today)",
-          len(S) == 14 and [n for n, _ in S] == [str(i) for i in range(1, 15)], S)
+    check("the step count equals the '## N.' headings of the real page (15 today)",
+          len(S) == 15 and [n for n, _ in S] == [str(i) for i in range(1, 16)], S)
     shown, explained = "", ""
     for n in range(1, len(S) + 1):
         shown += r.run("tutorial", str(n))[1]
@@ -151,7 +151,7 @@ def page():
     with open(PAGE) as f:
         inside = f.read().split("\n## 1. ", 1)[1]
     lost = [b for b in re.findall(r"^```bash\n(.*?)^```$", inside, re.M | re.S) if b not in shown]
-    check("every command block of the 14 steps is shown whole by some step", not lost, lost[:1])
+    check("every command block of the 15 steps is shown whole by some step", not lost, lost[:1])
     check("no sample-output block is on a step screen",
           not any(b in shown for b in blocks("text") if b not in "".join(blocks("bash")) and len(b) > 80), None)
     out = r.run("tutorial", "3")
