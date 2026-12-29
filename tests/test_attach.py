@@ -509,7 +509,46 @@ def picture_checks():
     dev.stop()
 
 
-GROUPS = {f.__name__: f for f in (text, at, picture, model, words, trust, picture_checks)}
+def ocr_same():
+    print("== ttt ocr and --attach do not drift (L2) ==")
+    h = Work()
+    png = raw(h, "p.png", PNG)
+    src = open(os.path.join(os.path.dirname(HERE), "bin", "ttt")).read()
+    ocr = src[src.index("# OCR is a feeding step"):]
+    ocr = ocr[:ocr.index("PYEOF", ocr.index("PYEOF") + 1)]
+    check("ttt ocr has no picture type table of its own: it uses tiinylib.picture_kind and data_url",
+          "mime=" not in ocr and "picture_kind" in ocr and "data_url" in ocr, ocr[-900:])
+
+    def run(running, installed, *argv, setting=None):
+        dev = FakeDevice(running=running, installed=installed).start()
+        env = h.legacy(dev)
+        if setting:
+            h.ttt("config", "set", *setting, env=env)
+        n = len(dev.requests)
+        r = h.ttt(*argv, env=env)
+        got = [(b["model"], b["messages"][-1]["content"]) for b in bodies(dev, n)]
+        loaded = list(dev.running)
+        dev.stop()
+        return r, got, loaded
+
+    r, got, _ = run([OCR], [CHAT, OCR], "ocr", png)
+    a, b, _ = run([OCR], [CHAT, OCR], "ask", "-a", png, "x")
+    img = lambda g: [p for g_ in g for p in (g_[1] if isinstance(g_[1], list) else []) if p.get("type") == "image_url"]
+    check("the same picture: the same data URL in both", r[0] == 0 and img(got) and img(got) == img(b), (r, got, b))
+    for running, installed, name in (([CHAT], [CHAT, OCR], "a text-only model is loaded"), ([], [CHAT, OCR], "nothing is loaded"),
+                                      ([OCR], [CHAT, OCR], "a picture model is loaded")):
+        r, got, loaded = run(running, installed, "ocr", png)
+        r2, got2, loaded2 = run(running, installed, "ask", "-a", png, "x")
+        check("%s: ocr and ask -a use the same model and leave the same one loaded" % name,
+              r[0] == 0 and r2[0] == 0 and [m for m, _ in got] == [m for m, _ in got2] and loaded == loaded2,
+              (r, r2, got, got2, loaded, loaded2))
+    r, got, loaded = run([CHAT], [CHAT], "ocr", png)
+    r2, got2, loaded2 = run([CHAT], [CHAT], "ask", "-a", png, "x")
+    check("no picture model installed: both are exit 1 and neither changes the loaded model",
+          r[0] == 1 and r2[0] == 1 and loaded == loaded2 == [CHAT], (r, r2, loaded, loaded2))
+
+
+GROUPS = {f.__name__: f for f in (text, at, picture, model, words, trust, picture_checks, ocr_same)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
