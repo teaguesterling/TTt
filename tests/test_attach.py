@@ -419,21 +419,37 @@ def trust():
     refused(h, dev, env, "--text hello @~/a.md: the same folder rule", "-a FILE", "ask", "--text", "hello", "@~/a.md")
 
     # The deny list: -a and @path, on the resolved name, with HOME set to a scratch folder.
-    for sub in (".ssh", ".config", ".codex", ".pi", ".gnupg"):
+    for sub in (".ssh", ".config", ".codex", ".pi", ".gnupg", ".claude", ".aws", ".kube", ".docker", ".local/tiiny",
+                ".local/share/tiiny-pcsvr"):
         f = h.write("%s/note.md" % sub, "fake\n")
-        link = os.path.join(h.work, "l-%s.md" % sub.strip("."))
+        link = os.path.join(h.work, "l-%s.md" % sub.strip(".").replace("/", "_"))
         os.symlink(f, link)
         refused(h, dev, env, "-a through a link to ~/%s: exit 2, the rule names ~/%s" % (sub, sub), "~/" + sub, "ask", "-a", link, "hi")
         refused(h, dev, env, "-a ~/%s/note.md itself: exit 2" % sub, "~/" + sub, "ask", "-a", f, "hi")
     names = (("a.env", "ends in .env"), ("k.pem", "ends in .pem"), ("k.key", "ends in .key"), ("token.txt", "starts with token"),
              ("secret-1", "starts with secret"), ("id_rsa.pub", "starts with id_rsa"), ("auth.json", "is auth.json"),
-             ("models.json", "is models.json"))
+             ("models.json", "is models.json"), ("id_ed25519", "starts with id_ed25519"), ("id_ecdsa.pub", "starts with id_ecdsa"),
+             ("id_dsa", "starts with id_dsa"), ("c.p12", "ends in .p12"), ("c.pfx", "ends in .pfx"), ("db.kdbx", "ends in .kdbx"))
     for name, why in names:
         f = h.write("data/" + name, "fake\n")
         refused(h, dev, env, "-a %s: exit 2, the rule says: %s" % (name, why), why, "ask", "-a", f, "hi")
         link = os.path.join(h.work, "n-" + name.replace(".", "_") + ".md")
         os.symlink(f, link)
         refused(h, dev, env, "-a through a link to %s: the rule is checked on the target" % name, why, "ask", "-a", link, "hi")
+    for name in (".netrc", ".git-credentials", ".npmrc", ".pypirc"):
+        f = h.write(name, "fake\n")
+        link = os.path.join(h.work, "f-%s.md" % name.strip("."))
+        os.symlink(f, link)
+        refused(h, dev, env, "-a through a link to ~/%s: exit 2, the rule names the file" % name, "the file ~/" + name, "ask", "-a", link, "hi")
+    # A folder or a file that an environment variable names, when it is set.
+    for var, sub, why in (("XDG_CONFIG_HOME", "xdgconf", "under $XDG_CONFIG_HOME"), ("TIINY_AUTH_DIR", "authdir", "under $TIINY_AUTH_DIR"),
+                          ("TTT_SELECT_CONFIG", "sel/c.json", "the file $TTT_SELECT_CONFIG")):
+        f = h.write("data/%s/note.md" % sub, "fake\n") if var != "TTT_SELECT_CONFIG" else h.vendor("data/" + sub, dev.addr, dev.key)
+        link = os.path.join(h.work, "v-%s.md" % var)
+        os.symlink(f, link)
+        target = os.path.join(h.root, "data", sub) if var != "TTT_SELECT_CONFIG" else f
+        refused(h, dev, dict(env, **{var: target}), "-a through a link into the place $%s names: exit 2, the rule names it" % var, why,
+                "ask", "-a", link, "hi")
     ok = h.write("data/notes.json", "fine\n")
     r, c = sent(h, dev, env, "ask", "-a", ok, "read")
     check("a name that no rule matches is attached", r[0] == 0 and c, (r, c))
@@ -441,7 +457,8 @@ def trust():
     # The rules for /root, /etc/borgmatic.d and /etc/shadow are checked by path; those files are not read.
     t = scanner()
     deny_rule = getattr(t, "deny_rule", lambda *a: "no deny_rule function")
-    for path, why in (("/root/x.md", "/root"), ("/root", "/root"), ("/etc/borgmatic.d/a.yaml", "/etc/borgmatic.d"),
+    for path, why in (("/home/u/.claude/x", "~/.claude"), ("/home/u/.aws/credentials", "~/.aws"), ("/home/u/.netrc", "~/.netrc"),
+                      ("/home/u/.local/tiiny/c.json", "~/.local/tiiny"), ("/root/x.md", "/root"), ("/root", "/root"), ("/etc/borgmatic.d/a.yaml", "/etc/borgmatic.d"),
                       ("/etc/shadow", "/etc/shadow"), ("/home/u/.ssh/k", "~/.ssh"), ("/home/u/.pi/agent/m", "~/.pi")):
         got = deny_rule(path, "/home/u")
         check("deny_rule(%s) names %s" % (path, why), bool(got) and why in got, got)
