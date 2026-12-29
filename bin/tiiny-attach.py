@@ -29,11 +29,13 @@ import tiinylib  # noqa: E402
 AT = re.compile(r"@(?:\./|\.\./|/|~/)\S*\Z")
 MARKS = ".,;:!?)]}'\""          # after a path in a sentence; not part of it
 MAX_TEXT = 96 * 1024            # all text attachments of one message; the message goes in one environment string
-SECRET_DIRS = (".ssh", ".config", ".codex", ".pi", ".gnupg")      # under the home folder
+SECRET_DIRS = (".ssh", ".config", ".codex", ".pi", ".gnupg", ".claude", ".aws", ".kube", ".docker",
+               ".local/tiiny", ".local/share/tiiny-pcsvr")      # under the home folder
+SECRET_HOME_FILES = (".netrc", ".git-credentials", ".npmrc", ".pypirc")
 SECRET_TREES = ("/root", "/etc/borgmatic.d")
 SECRET_FILES = ("/etc/shadow",)
-SECRET_ENDS = (".env", ".pem", ".key")
-SECRET_STARTS = ("token", "secret", "id_rsa")
+SECRET_ENDS = (".env", ".pem", ".key", ".p12", ".pfx", ".kdbx")
+SECRET_STARTS = ("token", "secret", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")
 SECRET_NAMES = ("auth.json", "models.json")
 
 
@@ -63,17 +65,32 @@ def under(path, folder):
     return path == folder or path.startswith(folder.rstrip("/") + "/")
 
 
+def env_places():
+    """(variable, path, is a folder) for each place that an environment variable names and the ttt code reads."""
+    for var, path, folder in (("XDG_CONFIG_HOME", os.environ.get("XDG_CONFIG_HOME"), True),
+                              ("TIINY_AUTH_DIR", os.environ.get("TIINY_AUTH_DIR"), True),
+                              ("TTT_SELECT_CONFIG", os.environ.get("TTT_SELECT_CONFIG"), False)):
+        if path:
+            yield var, os.path.realpath(os.path.expanduser(path)), folder
+
+
 def deny_rule(real, home):
     """The rule of the deny list that a resolved path matches, or None. Reads nothing."""
     homes = {home, os.path.realpath(home)}
     for d in SECRET_DIRS:
         if any(under(real, os.path.join(h, d)) for h in homes):
             return "under ~/" + d
+    for f in SECRET_HOME_FILES:
+        if any(real == os.path.join(h, f) for h in homes):
+            return "the file ~/" + f
     for tree in SECRET_TREES:
         if under(real, tree):
             return "under " + tree
     if real in SECRET_FILES:
         return "the file " + real
+    for var, path, folder in env_places():
+        if (under(real, path) if folder else real == path):
+            return ("under $" if folder else "the file $") + var
     name = os.path.basename(real).lower()
     for end in SECRET_ENDS:
         if name.endswith(end):
