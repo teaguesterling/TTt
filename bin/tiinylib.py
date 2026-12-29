@@ -1406,10 +1406,15 @@ def _from_vendor_file(path, name=""):
     return Device(addr, key, source, name, vendor_config=path, selected=True)
 
 
+def is_config_path(value):
+    """Is a TTT_SELECT_CONFIG value a path (it has a separator or ends in .json), not a device name?"""
+    return bool(value) and (os.sep in value or value.endswith(".json"))
+
+
 def selected_vendor_config():
     """The vendor config file for the selected device; "" when nothing is selected."""
     sel, name = os.environ.get("TTT_SELECT_CONFIG"), os.environ.get("TTT_DEVICE")
-    if sel and (os.sep in sel or sel.endswith(".json")):
+    if is_config_path(sel):
         path = os.path.abspath(_expand(sel))
         if not os.path.isfile(path):
             raise DeviceError("--config: no such file: %s" % path, "config")

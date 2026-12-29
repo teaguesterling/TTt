@@ -35,9 +35,10 @@ SECRET_HOME_FILES = (".netrc", ".git-credentials", ".npmrc", ".pypirc")
 SECRET_HOME_PREFIXES = (".claude.json",)      # the file and its backups
 SECRET_TREES = ("/root", "/etc/borgmatic.d")
 SECRET_FILES = ("/etc/shadow",)
-SECRET_ENDS = (".env", ".pem", ".key", ".p12", ".pfx", ".kdbx")
-SECRET_STARTS = ("token", "secret", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")
-SECRET_NAMES = ("auth.json", "models.json")
+SECRET_ENDS = (".env", ".pem", ".key", ".p12", ".pfx", ".kdbx", ".tfvars", ".jks", ".keystore", ".ppk")
+SECRET_STARTS = ("token", "secret", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", ".env", "service-account")
+SECRET_NAMES = ("auth.json", "models.json", "credentials", "credentials.json", "kubeconfig", ".pgpass", ".my.cnf",
+                ".htpasswd", "oauth.json")
 
 
 class Refused(Exception):
@@ -72,7 +73,7 @@ def env_places():
                               ("TIINY_AUTH_DIR", os.environ.get("TIINY_AUTH_DIR"), True),
                               ("TIINY_TOKEN_FILE", os.environ.get("TIINY_TOKEN_FILE"), False),
                               ("TTT_SELECT_CONFIG", os.environ.get("TTT_SELECT_CONFIG"), False)):
-        if path and (var != "TTT_SELECT_CONFIG" or "/" in path):      # a bare name is not a path
+        if path and (var != "TTT_SELECT_CONFIG" or tiinylib.is_config_path(path)):      # a bare name is not a path
             yield var, os.path.realpath(os.path.expanduser(path)), folder
 
 
@@ -80,6 +81,17 @@ def places(homes, entry):
     """Where an entry of the home folder is: by its name, and where a link at that name leads."""
     named = {os.path.join(h, entry) for h in homes}
     return named | {os.path.realpath(p) for p in named}
+
+
+def vendor_configs():
+    """The real path of each vendor config that devices.toml names, and of the selected one."""
+    found = set()
+    try:
+        found |= {tiinylib._expand(e["config"]) for e in tiinylib._registry().values() if e.get("config")}
+        found.add(tiinylib.selected_vendor_config())
+    except tiinylib.DeviceError:
+        pass
+    return {os.path.realpath(p) for p in found if p}
 
 
 def deny_rule(real, home):
@@ -93,8 +105,15 @@ def deny_rule(real, home):
             return "the file ~/" + f
     name_home = os.path.basename(real)
     for pre in SECRET_HOME_PREFIXES:
-        if os.path.dirname(real) in homes and name_home.startswith(pre):
+        if name_home.startswith(pre) and os.path.dirname(real) in homes:
             return "the file ~/%s*" % pre
+        for h in homes:     # an entry of the home folder that is a link: the file behind it
+            try:
+                entries = [e for e in os.listdir(h) if e.startswith(pre)]
+            except OSError:
+                continue
+            if any(real == os.path.realpath(os.path.join(h, e)) for e in entries):
+                return "the file ~/%s*" % pre
     for tree in SECRET_TREES:
         if under(real, tree):
             return "under " + tree
@@ -103,6 +122,8 @@ def deny_rule(real, home):
     for var, path, folder in env_places():
         if (under(real, path) if folder else real == path):
             return ("under $" if folder else "the file $") + var
+    if real in vendor_configs():
+        return "a vendor config of a device"
     name = os.path.basename(real).lower()
     for end in SECRET_ENDS:
         if name.endswith(end):
