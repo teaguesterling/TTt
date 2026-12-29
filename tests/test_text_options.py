@@ -556,6 +556,9 @@ def fast():
     r, b = sent(h, dev, env, "decide", "which?", "--option", "a", "--option", "b", "--fast")
     check("decide --fast turns reasoning off, also with the setting chat.think=1",
           r[0] == 0 and b and not reasoning(b[-1]), (r, b))
+    r, b = sent(h, dev, env, "decide", "--option", "a", "--option", "b", "--think", "--", "--fast")
+    check("decide: the question word --fast after -- is no flag, so --think stays",
+          r[0] == 0 and b and reasoning(b[-1]), (r, b))
     dev.reply = "hello from the fake device"
     h.ttt("config", "unset", "chat.think", env=env)
     r, b = sent(h, dev, env, "--fast", "ask", "why?")
@@ -597,6 +600,15 @@ def fast():
     check("ask --fast wins over the setting model", r[0] == 0 and run == [CHAT], (r, run))
     r, run = loaded("ask", "--fast", "--model", think_model, "why?")
     check("--model wins over --fast", r[0] == 0 and run == [think_model], (r, run))
+    agent = os.path.join(h.root, ".config", "ttt", "agents", "thinker.md")
+    os.makedirs(os.path.dirname(agent), exist_ok=True)
+    with open(agent, "w") as f:
+        f.write("---\nmodel: %s\n---\nYou think.\n" % think_model)
+    r, run = loaded("ask", "--agent", "thinker", "why?")
+    check("an agent's model: loads that model (the base of the next case)",
+          r[0] == 0 and run == [think_model], (r, run))
+    r, run = loaded("ask", "--agent", "thinker", "--fast", "why?")
+    check("an agent's model wins over --fast", r[0] == 0 and run == [think_model], (r, run))
 
     dev = FakeDevice(running=[think_model], installed=roles).start()
     env = h.legacy(dev)
