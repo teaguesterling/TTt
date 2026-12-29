@@ -112,7 +112,7 @@ def text():
     with open(os.path.join(h.root, "latin.txt"), "wb") as f:
         f.write(b"caf\xe9\n")
     for name, why in (("missing.txt", "no such file"), (".", "is a folder"), ("pipe.txt", "is not a regular file"),
-                      ("nul.bin", "is not text"), ("latin.txt", "is not text"), ("big.txt", "1 MiB")):
+                      ("nul.bin", "is not text"), ("latin.txt", "is not text"), ("big.txt", "96 KiB")):
         n = len(dev.requests)
         r = h.ttt("ask", "-a", os.path.join(h.root, name), "hi", env=env)      # a read of the FIFO would time out
         check("ask -a %s: exit 2, the reason, and the device is not asked" % name,
@@ -213,12 +213,14 @@ def url(data, kind="png"):
 
 def picture():
     print("== --attach with a picture ==")
-    h = Home()
+    h = Work()
     dev = FakeDevice(running=[OCR]).start()
     env = h.legacy(dev)
     png = raw(h, "p.png", PNG)
     jpg = raw(h, "photo.JPG", b"\xff\xd8\xff" + PNG)
     notes = h.write("notes.txt", NOTES)
+    raw(h, "work/p.png", PNG)
+    h.write("work/notes.txt", NOTES)
 
     r, c = sent(h, dev, env, "ask", "-a", png, "what is it?")
     check("ask -a p.png: the content is a list: the text, then the picture as a data URL",
@@ -382,7 +384,7 @@ def trust():
     check("-a still reads a file outside the current folder", r[0] == 0 and c and c[-1] == "read\n\n" + block("out.md", "outside\n"), (r, c))
     r, c = sent(h, dev, env, "ask", "-a", os.path.join(h.work, "link-in.md"), "read")
     check("-a follows a link; the rules of -a are the deny list only",
-          r[0] == 0 and c and c[-1] == "read\n\n" + block("a.md", "alpha\n"), (r, c))
+          r[0] == 0 and c and c[-1] == "read\n\n" + block("link-in.md", "alpha\n"), (r, c))
 
     # @path is not read when the current folder is $HOME or /.
     n = len(dev.requests)
