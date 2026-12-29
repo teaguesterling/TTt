@@ -285,8 +285,8 @@ venv-beside-script → venv-one-level-up → system `python3`.
   chat model** (NPU memory, not a one-model limit — the device holds several
   models at once, but a second chat model of that size does not fit beside
   the first) and it needs a device token.
-  Default model `Qwen/Qwen3.6-35B-A3B-turbo` (vision-enabled; MoE, 3B active →
-  fast). Override per-call with `--model ID`. Not every vision-capable model
+  Default model `Qwen/Qwen4-35B-A3B` (Image-Text-to-Text; on-device vision is not
+  tested here — `Qwen/Qwen3.6-35B-A3B-turbo` is the tested one). Override per-call with `--model ID`. Not every vision-capable model
   serves images here — `google/gemma-4-26B-A4B-it` does not — so stay on the
   default unless you have tested the one you want.
 - **`--engine rapidocr`** — host CPU (RapidOCR/ONNX): ~1s, free, no device, no

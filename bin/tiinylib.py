@@ -55,21 +55,22 @@ NO_CHAT_MODEL = "no chat model loaded — run 'ttt load fast'"
 # What each role means, best first: the first one installed on the device wins.
 # The Qwen3-30B family comes last: it has failed to serve on a unit.
 _Q36, _Q36T = "Qwen/Qwen3.6-35B-A3B", "Qwen/Qwen3.6-35B-A3B-Turbo"
+_Q4 = "Qwen/Qwen4-35B-A3B"
 _GEMMA = "google/gemma-4-26B-A4B-it"
 ROLES = {
-    "fast": (_Q36T, _GEMMA, "openai/gpt-oss-20b", "Qwen/Qwen3-8B",
+    "fast": (_Q4, _Q36T, _GEMMA, "openai/gpt-oss-20b", "Qwen/Qwen3-8B",
              "zai-org/GLM-4.7-Flash", "Qwen/Qwen3-4B-Instruct-2507",
              "Qwen/Qwen3-30B-A3B-Instruct"),
     "smart": (_Q36, _Q36T, "Qwen/Qwen3.8-27B", _GEMMA, "openai/gpt-oss-20b",
               "Qwen/Qwen3-30B-A3B-Thinking"),
-    "coder": (_Q36T, "ornith-ai/Ornith-1.5-35B-A3B-Turbo", _Q36, "Qwen/Qwen3.8-27B",
+    "coder": (_Q4, _Q36T, "ornith-ai/Ornith-1.5-35B-A3B-Turbo", _Q36, "Qwen/Qwen3.8-27B",
               "Qwen/Qwen3-Coder-30B-A3B-Instruct-Turbo", "Qwen/Qwen3-Coder-30B-A3B-Instruct"),
     "embed": ("Qwen/Qwen3-Embedding-0.6B", "Qwen/Qwen3-Embedding-4b",
               "Qwen/Qwen3-Embedding-8b"),
     "rerank": ("Qwen/Qwen3-Reranker-0.6B", "Qwen/Qwen3-Reranker-4b",
                "Qwen/Qwen3-Reranker-8b", "tencent/R3-rerank-0.6b"),
     # Chat models that read images: `ocr` talks to them over the chat route.
-    "ocr": (_Q36T, _GEMMA, _Q36),
+    "ocr": (_Q4, _Q36T, _GEMMA, _Q36),
     "image": ("Tongyi-MAI/Z-Image-Turbo", "abenzerps/Qwen-Image-2.1-Uncensored-Quantized",
               "baidu/ERNIE-Image-Turbo", "black-forest-labs/FLUX.2-klein-4B"),
     "tts": ("Supertone/supertonic-3", "hexgrad/Kokoro-82M"),
