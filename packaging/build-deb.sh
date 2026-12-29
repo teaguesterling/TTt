@@ -10,12 +10,12 @@
 #   VERSION = <VERSION file>+git<YYYYMMDDHHMM of HEAD's commit time, UTC>.<7-char sha>-1homelab1
 # so a newer commit compares higher under dpkg. The same commit gives the same bytes.
 #
-# Layout: /usr/lib/ttt/{bin,share,examples}, /usr/bin/ttt as a relative link into it,
+# Layout: /usr/lib/ttt/{bin,share,examples,docs/tutorial.md}, /usr/bin/ttt as a relative link into it,
 # the licence under /usr/share/doc/ttt (README.md names its author and a clone URL: left out). No maintainer scripts.
 # ttt finds its files through `readlink -f`, and runs on the system python3. It
 # writes nothing beside its own files, so the folder can be root-owned.
 #
-# Left out: launcher/, wine/, litinf/, deploy/, docs/, tests/ and the workstation or
+# Left out: launcher/, wine/, litinf/, deploy/, the rest of docs/ (only docs/tutorial.md ships, for `ttt tutorial`), tests/ and the workstation or
 # daemon scripts in bin/ (see EXCLUDE below). They are not part of the command line tool.
 #
 # Environment: TTT_DEB_MAINTAINER sets the Maintainer line (not empty, one line).
@@ -39,7 +39,7 @@ umask 022
 # writes its log and pid beside itself; the others set up a device or a launcher.
 EXCLUDE=(device-watch.sh pick-device-ip.sh woollamad-run.sh tiiny-embedder-watchdog.sh
          tiiny-import-model.sh tiiny-unlock.sh tiiny-device resolve-device-ip.py discover.py)
-pathspec=(bin share examples/duckeye-card.md)
+pathspec=(bin share examples/duckeye-card.md docs/tutorial.md)
 
 base=$(git -C "$repo" show HEAD:VERSION | tr -d '[:space:]')
 [[ $base =~ ^[0-9]+(\.[0-9]+)*$ ]] || die "VERSION is not a dotted number: '$base'"
