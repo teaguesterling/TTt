@@ -784,6 +784,7 @@ if [ "$cmd" = decide ]; then
     # The same order as the run itself: --model, the agent's model:, --smart, the setting.
     _m=""; _s=0; _p=""
     for _w in "$@"; do
+      [ "$_w" != -- ] || break  # what follows -- is the question, not a flag
       [ "$_p" != --model ] || _m="$_w"
       case "$_w" in --model=*) _m="${_w#*=}";; --smart|--think|--fast) _s=1;; --no-think) _s=0;; esac  # --fast too passes the setting by
       _p="$_w"
