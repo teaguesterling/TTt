@@ -44,4 +44,6 @@ for role in ("smart", "embed"):
     got = t._named("qwen4-unit").pick(role, BOTH | {"Qwen/Qwen3.6-35B-A3B", "Qwen/Qwen3-Embedding-0.6B"})
     want = t.ROLES[role][0]
     check("qwen4-unit: %s is not a chat default and keeps its own order" % role, got == want, got)
+check("a device with a chat setting can still send a chat request (Device.chat stays a method)",
+      callable(t._named("qwen4-unit").chat), type(t._named("qwen4-unit").chat))
 sys.exit(1 if test_device.failed else 0)
