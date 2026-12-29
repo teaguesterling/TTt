@@ -307,7 +307,26 @@ def posts_of(dev, n, verb):
     return [q["path"] for q in dev.requests[n:] if q["method"] == "POST" and q["path"].endswith(verb)]
 
 
-GROUPS = {f.__name__: f for f in (text, at, picture, model)}
+def words():
+    print("== Tab completion and the manual ==")
+    h = Home()
+    env = h.env(COLUMNS="200")
+
+    def comp(*w):
+        return h.ttt("__complete", *w, env=env)[1].split("\n")[:-1]
+
+    for cmd in ("ask", "prompt", "dialog"):
+        check("Tab offers --attach for " + cmd, {"-a", "--attach"} <= set(comp(cmd, "--")), comp(cmd, "--"))
+        for flag in ("-a", "--attach"):
+            check("Tab after %s %s: file names" % (cmd, flag), comp(cmd, "q", flag, "") == ["__files__"],
+                  comp(cmd, "q", flag, ""))
+    manual = open(os.path.join(os.path.dirname(HERE), "docs", "manual.md")).read()
+    check("the manual has the section on attachments",
+          "## Attachments: `--attach` and `@path`" in manual or "### Attachments: `--attach` and `@path`" in manual,
+          "manual")
+
+
+GROUPS = {f.__name__: f for f in (text, at, picture, model, words)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
