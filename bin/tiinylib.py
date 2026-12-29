@@ -308,29 +308,36 @@ class Changed(Exception):
     """A file that was checked is not that file now."""
 
 
-def open_regular(path, size=None):
+def identity(st):
+    """What the first read records of a file, and the second read compares: size, device, inode, mtime."""
+    return [st.st_size, st.st_dev, st.st_ino, st.st_mtime_ns]
+
+
+def open_regular(path, ident=None):
     """The open file of a regular file, and its stat. O_NONBLOCK: a FIFO that took the file's place
-    cannot hang us. size: what the first read saw; another size is Changed."""
+    cannot hang us. ident: what the check saw (identity); another file is Changed."""
     import stat
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
     except OSError as e:
-        if size is None:
+        if ident is None:
             raise
         raise Changed("%s changed since it was checked (%s)" % (printable(path), e.strerror)) from None
     st = os.fstat(fd)
-    if not stat.S_ISREG(st.st_mode) or (size is not None and st.st_size != size):
+    if ident is not None and (not stat.S_ISREG(st.st_mode) or identity(st) != list(ident)):
         os.close(fd)
-        raise Changed("%s changed since it was checked" % printable(path)) if size is not None \
-            else OSError("%s is not a regular file" % printable(path))
+        raise Changed("%s changed since it was checked" % printable(path))
+    if not stat.S_ISREG(st.st_mode):
+        os.close(fd)
+        raise OSError(22, "not a regular file")
     return os.fdopen(fd, "rb"), st
 
 
-def data_url(path, kind="", size=None):
+def data_url(path, kind="", ident=None):
     """The data URL of a picture file. kind: the image type; by default the one of the file name.
-    size: what the check saw; a file that is not that file now is Changed."""
+    ident: what the check saw; a file that is not that file now is Changed."""
     import base64
-    f, _ = open_regular(path, size)
+    f, _ = open_regular(path, ident)
     with f:
         data = base64.b64encode(f.read()).decode()
     return "data:image/%s;base64,%s" % (kind or picture_kind(path), data)
@@ -349,7 +356,7 @@ def with_pictures(text):
     sizes = dict(zip(json.loads(os.environ.get("TTT_ATTACH") or "[]"), json.loads(os.environ.get("TTT_ATTACH_SIZES") or "[]")))
     for path in attached_pictures():
         try:
-            parts.append({"type": "image_url", "image_url": {"url": data_url(path, size=sizes.get(path))}})
+            parts.append({"type": "image_url", "image_url": {"url": data_url(path, ident=sizes.get(path))}})
         except Changed as e:
             print("ttt: --attach: %s" % e, file=sys.stderr)
             sys.exit(2)

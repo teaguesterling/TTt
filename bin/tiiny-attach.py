@@ -45,17 +45,14 @@ def shown(path):
     return re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", path)
 
 
-def open_regular(path):
-    """The open file, or Refused if it is not a regular file now. O_NONBLOCK: a FIFO that took its place cannot hang us."""
+def open_regular(path, ident=None):
+    """tiinylib.open_regular, with Refused for its errors."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        return tiinylib.open_regular(path, ident)
+    except tiinylib.Changed as e:
+        raise Refused(str(e)) from None
     except OSError as e:
         raise Refused("cannot read %s: %s" % (shown(path), e.strerror)) from None
-    st = os.fstat(fd)
-    if not stat.S_ISREG(st.st_mode):
-        os.close(fd)
-        raise Refused("%s is not a regular file" % shown(path))
-    return os.fdopen(fd, "rb"), st
 
 
 def too_large(what):
@@ -95,7 +92,7 @@ def check_deny(path):
         raise Refused("%s is on the deny list (%s)" % (shown(path), rule))
 
 
-def text_of(path, size=None):
+def text_of(path, ident=None):
     """The text of a file that can go into a message. Refused: every other file."""
     try:
         st = os.stat(path)
@@ -107,10 +104,8 @@ def text_of(path, size=None):
         raise Refused("%s is not a regular file" % shown(path))
     if st.st_size > MAX_TEXT:
         raise Refused(too_large(shown(path)))
-    f, st = open_regular(path)
+    f, st = open_regular(path, ident)
     with f:
-        if size is not None and st.st_size != size:
-            raise Refused("%s changed since it was checked" % shown(path))
         raw = f.read(MAX_TEXT + 1)
     if len(raw) > MAX_TEXT:
         raise Refused(too_large(shown(path)))
@@ -184,12 +179,12 @@ def split(word, scan=True):
             yield piece, None
 
 
-def block(path, size=None):
-    """The fenced block of a text file. size: what the first read saw; a file that is not that file now is refused."""
+def block(path, ident=None):
+    """The fenced block of a text file. ident: what the first read saw; a file that is not that file now is refused."""
     try:
-        text = text_of(path, size)
+        text = text_of(path, ident)
     except Refused as e:
-        if size is None or "changed since" in str(e):
+        if ident is None or "changed since" in str(e):
             raise
         raise Refused("%s changed since it was checked (%s)" % (shown(path), e)) from None
     ticks = "`" * max(3, 1 + max((len(m) for m in re.findall(r"`+", text)), default=0))
@@ -230,7 +225,7 @@ def main(argv):
             return 2
         print(json.dumps([os.path.abspath(p) for p in paths]))
         print(sum(1 for p in paths if tiinylib.picture_kind(p)))
-        print(json.dumps([os.path.getsize(p) for p in paths]))
+        print(json.dumps([tiinylib.identity(os.stat(p)) for p in paths]))
     elif mode == "words":
         n = scan_of(rest[:1], len(rest) - 1) if rest[:1] and rest[0].startswith("--scan=") else len(rest)
         words = rest[1:] if rest[:1] and rest[0].startswith("--scan=") else rest
@@ -238,9 +233,9 @@ def main(argv):
             sys.stdout.write("".join(text for text, _ in split(word, i < n)) + "\0")
     elif mode == "blocks":
         paths = json.loads(os.environ.get("TTT_ATTACH") or "[]")
-        sizes = json.loads(os.environ.get("TTT_ATTACH_SIZES") or "[]") or [None] * len(paths)
+        idents = json.loads(os.environ.get("TTT_ATTACH_SIZES") or "[]") or [None] * len(paths)
         try:
-            blocks = [block(p, n) for p, n in zip(paths, sizes) if not tiinylib.picture_kind(p)]
+            blocks = [block(p, n) for p, n in zip(paths, idents) if not tiinylib.picture_kind(p)]
         except Refused as e:
             print("ttt: --attach: %s" % e, file=sys.stderr)
             return 2
