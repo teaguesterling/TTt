@@ -32,6 +32,7 @@ MAX_TEXT = 96 * 1024            # all text attachments of one message; the messa
 SECRET_DIRS = (".ssh", ".config", ".codex", ".pi", ".gnupg", ".claude", ".aws", ".kube", ".docker",
                ".local/tiiny", ".local/share/tiiny-pcsvr")      # under the home folder
 SECRET_HOME_FILES = (".netrc", ".git-credentials", ".npmrc", ".pypirc")
+SECRET_HOME_PREFIXES = (".claude.json",)      # the file and its backups
 SECRET_TREES = ("/root", "/etc/borgmatic.d")
 SECRET_FILES = ("/etc/shadow",)
 SECRET_ENDS = (".env", ".pem", ".key", ".p12", ".pfx", ".kdbx")
@@ -69,20 +70,31 @@ def env_places():
     """(variable, path, is a folder) for each place that an environment variable names and the ttt code reads."""
     for var, path, folder in (("XDG_CONFIG_HOME", os.environ.get("XDG_CONFIG_HOME"), True),
                               ("TIINY_AUTH_DIR", os.environ.get("TIINY_AUTH_DIR"), True),
+                              ("TIINY_TOKEN_FILE", os.environ.get("TIINY_TOKEN_FILE"), False),
                               ("TTT_SELECT_CONFIG", os.environ.get("TTT_SELECT_CONFIG"), False)):
-        if path:
+        if path and (var != "TTT_SELECT_CONFIG" or "/" in path):      # a bare name is not a path
             yield var, os.path.realpath(os.path.expanduser(path)), folder
+
+
+def places(homes, entry):
+    """Where an entry of the home folder is: by its name, and where a link at that name leads."""
+    named = {os.path.join(h, entry) for h in homes}
+    return named | {os.path.realpath(p) for p in named}
 
 
 def deny_rule(real, home):
     """The rule of the deny list that a resolved path matches, or None. Reads nothing."""
     homes = {home, os.path.realpath(home)}
     for d in SECRET_DIRS:
-        if any(under(real, os.path.join(h, d)) for h in homes):
+        if any(under(real, place) for place in places(homes, d)):
             return "under ~/" + d
     for f in SECRET_HOME_FILES:
-        if any(real == os.path.join(h, f) for h in homes):
+        if any(real == place for place in places(homes, f)):
             return "the file ~/" + f
+    name_home = os.path.basename(real)
+    for pre in SECRET_HOME_PREFIXES:
+        if os.path.dirname(real) in homes and name_home.startswith(pre):
+            return "the file ~/%s*" % pre
     for tree in SECRET_TREES:
         if under(real, tree):
             return "under " + tree
