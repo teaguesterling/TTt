@@ -478,8 +478,8 @@ def trust():
         got = deny0(os.path.join(os.getcwd(), "work"), "/home/u")
     except t0.Refused as e:
         got = "refused: %s" % e
-    check("TTT_SELECT_CONFIG=work (a name, not a path, with no config of that name) is not a path rule: refused, not denied as a file",
-          str(got).startswith("refused:"), got)
+    check("TTT_SELECT_CONFIG=work (a name, not a path, unknown) is refused, and the message names the variable",
+          str(got).startswith("refused:") and "$TTT_SELECT_CONFIG" in str(got), got)
     os.environ["TTT_SELECT_CONFIG"] = "/srv-scratch/dir/c.json"
     got = deny0("/srv-scratch/dir/c.json", "/home/u")
     check("TTT_SELECT_CONFIG=/path/c.json denies that file", bool(got) and "$TTT_SELECT_CONFIG" in got, got)
@@ -771,8 +771,43 @@ def deny5():
         refused(h, dev, env, "-a on the config= file of %s: exit 2" % what, "vendor config", "ask", "-a", f, "hi")
     # The selected config cannot be read: exit 2 with the cause, and the registry files are still denied by name.
     ghost = dict(env, TTT_DEVICE="ghost")
-    refused(h, dev, ghost, "TTT_DEVICE names a unit with no config: -a on another file is exit 2 and says why", "ghost", "ask", "-a", fine, "hi")
+    refused(h, dev, ghost, "TTT_DEVICE names an unknown unit: -a on another file is exit 2 and the message names TTT_DEVICE", "$TTT_DEVICE", "ask", "-a", fine, "hi")
+    refused(h, dev, dict(env, TTT_SELECT_CONFIG="nosuch"), "TTT_SELECT_CONFIG names an unknown unit: exit 2 and the message names TTT_SELECT_CONFIG",
+            "$TTT_SELECT_CONFIG", "ask", "-a", fine, "hi")
     refused(h, dev, ghost, "the same, and a registry config is still denied by its rule", "vendor config", "ask", "-a", one, "hi")
+    dev.stop()
+
+
+def deny6():
+    print("== the registry: shapes that are not [[device]] tables, and a device with no vendor config ==")
+    h = Work()
+    dev = FakeDevice(running=[CHAT]).start()
+    env = h.legacy(dev)
+    fine = h.write("data/fine.md", "ok\n")
+    toml = os.path.join(h.root, ".config/ttt/devices.toml")
+    for body, why in (('[device]\nname = "x"\nconfig = "/x.json"\n', "a single [device] table"), ('device = "x"\n', 'device = "x"'),
+                      ('device = [1, "x"]\n', 'device = [1, "x"]'), ("device = 5\n", "device = 5")):
+        h.write(".config/ttt/devices.toml", body)
+        n = len(dev.requests)
+        r = h.ttt("ask", "-a", fine, "hi", env=env)
+        check("devices.toml with %s: -a is exit 2, no traceback, the cause is [[device]] tables" % why,
+              r[0] == 2 and "[[device]] tables" in r[2] and "devices.toml" in r[2] and "Traceback" not in r[2] and not posts(dev, n), (r, posts(dev, n)))
+    h.write(".config/ttt/devices.toml", '[[device]]\nname = "x"\nconfig = 5\n')
+    r = h.ttt("ask", "-a", fine, "hi", env=env)
+    check("config = 5: -a is exit 2, no traceback, the message names config",
+          r[0] == 2 and "config" in r[2] and "devices.toml" in r[2] and "Traceback" not in r[2], r)
+    # A device with an address and no vendor config: -a works as ask does.
+    h.write(".config/ttt/devices.toml", '[[device]]\nname = "lab"\nip = "%s"\n' % dev.addr)
+    lab = dict(env, TTT_DEVICE="lab")
+    r, c = sent(h, dev, lab, "ask", "hi")
+    check("control: a registry device with ip and no vendor config works for ask", r[0] == 0 and c, (r, c))
+    r, c = sent(h, dev, lab, "ask", "-a", fine, "read")
+    check("the same device works for -a: a config file that does not exist holds no secret",
+          r[0] == 0 and c and c[-1] == "read\n\n" + block("fine.md", "ok\n"), (r, c))
+    # A registry config= that names a file that is not there: skipped. One that is there is denied.
+    h.write(".config/ttt/devices.toml", '[[device]]\nname = "lab"\nip = "%s"\nconfig = "%s/nowhere.json"\n' % (dev.addr, h.root))
+    r, c = sent(h, dev, lab, "ask", "-a", fine, "read")
+    check("config= names a file that does not exist: -a still works", r[0] == 0 and c, (r, c))
     dev.stop()
 
 
@@ -782,7 +817,7 @@ def tiinylib_mod():
     return tiinylib
 
 
-GROUPS = {f.__name__: f for f in (big, deny4, deny5, text, at, picture, model, words, trust, picture_checks, ocr_same)}
+GROUPS = {f.__name__: f for f in (big, deny4, deny5, deny6, text, at, picture, model, words, trust, picture_checks, ocr_same)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
