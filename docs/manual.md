@@ -1713,6 +1713,18 @@ $ ttt -C mytiiny logs -n 8
 
 *exit 0 · 2.7 s*
 
+### The model word
+
+Everything about the models on the device is under `ttt model`. `ttt model` alone lists its words. The older top-level words still work, for ever, and do the same:
+
+| Older name | Same as |
+|---|---|
+| `ttt models` | `ttt model list` |
+| `ttt models --aliases` | `ttt model aliases` |
+| `ttt load`, `unload`, `fits`, `state`, `disk`, `changes` | `ttt model load`, `unload`, `fits`, `state`, `disk`, `changes` |
+
+`status`, `top`, `usage` and `apps` stay top-level: they are about the device, not one model.
+
 ### Which models stay loaded
 
 A model that a command loads stays loaded. The second run of the same command loads nothing. This is the rule for `image`, `music`, `embed`, `asr`, `say`, `rerank`, `classify` and `ask --librarian`.

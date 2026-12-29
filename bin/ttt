@@ -569,15 +569,16 @@ Device
   config        name and pick devices
   status        device health
   top           NPU use
-  models        loaded models
-  fits NAME     would a model fit?
-  load NAME     load a model
-  unload NAME   unload a model
-  state         save or load the set
+  model list    loaded models
+  model fits N  would a model fit?
+  model load N  load a model
+  model unload N
+                unload a model
+  model state   save or load the set
+  model disk    space the models take
+  model changes who changed a model
   unlock        unlock after a reboot
-  disk          space the models take
   usage         tokens, last 7 days
-  changes       who changed a model
   apps          apps on the device
   doctor        check the whole path
   logs          the device's log
@@ -587,6 +588,10 @@ Device
   tutorial      a guided first session
   update        update ttt (git or deb)
   install       link ttt into your PATH
+
+Older names (they still work)
+  models, load, unload, fits, state,
+  disk, changes: same as model WORD
 
 Options
   -C, --config NAME|FILE
@@ -643,6 +648,19 @@ cmd="$1"; shift
 # `ttt tiiny --help` is ours; anything longer is the vendor CLI's.
 case "$cmd" in -h|--help|help) usage 0;; esac
 help_for() { exec "$PY" "$HERE/tiiny-help.py" "$1"; }
+# `ttt model WORD` is the old top-level word, which stays for ever: the word is
+# mapped here, once, and everything below sees the old name. `ttt model` alone,
+# or with -h, prints the list of words.
+if [ "$cmd" = model ]; then
+  case "${1:-}" in
+    ""|-h|--help) help_for model;;
+    list) cmd=models; shift;;
+    aliases) cmd=models; shift; set -- --aliases "$@";;
+    load|unload|fits|state|disk|changes) cmd="$1"; shift;;
+    *) echo "ttt model: no such word: $(printf '%s' "$1" | tr -d '[:cntrl:]') (list aliases load unload fits state disk changes)" >&2
+       exit 2;;
+  esac
+fi
 if [ "$cmd" = tiiny ]; then
   case "$#:${1:-}" in 1:-h|1:--help) help_for tiiny;; esac
 else
