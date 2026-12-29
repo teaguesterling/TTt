@@ -245,7 +245,7 @@ def help_():
     h = Home()
     r = h.ttt("--help", env=h.env(COLUMNS="40"))
     check("`ttt --help` names --restore, TTT_RESTORE and state, in 40 columns",
-          r[0] == 0 and "--restore" in r[1] and "TTT_RESTORE" in r[1] and "\n  state " in r[1]
+          r[0] == 0 and "--restore" in r[1] and "TTT_RESTORE" in r[1] and "\n  model state " in r[1]
           and max(map(len, r[1].splitlines())) <= 40, r)
     r = h.ttt("state", "--help", env=h.env(COLUMNS="40"))
     check("`ttt state --help` names save and load, in 40 columns",

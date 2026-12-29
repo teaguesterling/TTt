@@ -307,7 +307,7 @@ def helps():
     for cmd in ("classify", "fits", "disk", "usage", "apps"):
         r = h.ttt(cmd, "--help", env=h.env(COLUMNS="40"))
         check("%s: in the index, and its help fits 40 columns" % cmd,
-              r[0] == 0 and ("\n  " + cmd) in index and cmd in r[1]
+              r[0] == 0 and ("\n  " + ("model " if cmd == "fits" else "") + cmd) in index and cmd in r[1]
               and max(map(len, r[1].splitlines())) <= 40, r)
 
 
