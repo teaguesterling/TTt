@@ -5,7 +5,9 @@
 
 Hermetic like test_device.py, whose harness it borrows.
 """
+import importlib.util
 import os
+import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -14,6 +16,27 @@ import test_device as td  # noqa: E402
 import fakedevice  # noqa: E402
 from fakedevice import CHAT, OCR, FakeDevice  # noqa: E402
 from test_device import Home, check  # noqa: E402
+
+class Work(Home):
+    """A Home that runs ttt in a folder of its own: @path is not read when the folder is $HOME."""
+
+    def __init__(self):
+        super().__init__()
+        self.work = os.path.join(self.root, "work")
+        os.makedirs(self.work)
+
+    def ttt(self, *args, env=None, stdin="", timeout=25):
+        p = subprocess.run([td.TTT, *args], capture_output=True, text=True, input=stdin,
+                           env=env or self.env(), timeout=timeout, cwd=self.work)
+        return p.returncode, p.stdout, p.stderr
+
+
+def scanner():
+    spec = importlib.util.spec_from_file_location("tiiny_attach", os.path.join(os.path.dirname(HERE), "bin", "tiiny-attach.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
 
 NOTES = "milk\neggs\n"
 PLAN = "# plan\nbuy bread\n"
@@ -113,25 +136,22 @@ def text():
 
 def at():
     print("== @path in the typed words ==")
-    h = Home()
+    h = Work()
     dev = FakeDevice(running=[CHAT]).start()
     env = h.legacy(dev)
-    h.write("a.md", "alpha\n")
-    h.write("sub/b.md", "beta\n")
+    h.write("work/a.md", "alpha\n")
+    h.write("work/sub/b.md", "beta\n")
     both = "\n\n" + block("a.md", "alpha\n") + "\n\n" + block("b.md", "beta\n")
 
     r, c = sent(h, dev, env, "ask", "compare @./a.md with @./sub/b.md")
     check("@./path words: each becomes the name of its file, and the blocks follow",
           r[0] == 0 and c and c[-1] == "compare a.md with b.md" + both, (r, c))
-    r, c = sent(h, dev, env, "ask", "read @~/a.md")
-    check("@~/path reads from the home folder",
-          r[0] == 0 and c and c[-1] == "read a.md\n\n" + block("a.md", "alpha\n"), (r, c))
-    r, c = sent(h, dev, env, "ask", "read @%s/a.md" % h.root)
-    check("@/path reads an absolute path", r[0] == 0 and c and c[-1] == "read a.md\n\n" + block("a.md", "alpha\n"), (r, c))
-    r, c = sent(h, dev, env, "ask", "read @../%s/a.md" % os.path.basename(h.root))
-    check("@../path reads from the folder above",
-          r[0] == 0 and c and c[-1] == "read a.md\n\n" + block("a.md", "alpha\n"), (r, c))
-    r, c = sent(h, dev, env, "ask", "-a", os.path.join(h.root, "sub/b.md"), "read @./a.md")
+    for word in ("@~/a.md", "@%s/work/a.md" % h.root, "@../work/a.md"):
+        n = len(dev.requests)
+        r = h.ttt("ask", "read " + word, env=env)
+        check("`%s` is outside the current folder: exit 2, the message points to -a, the device is not asked" % word.replace(h.root, "ROOT"),
+              r[0] == 2 and "-a FILE" in r[2] and h.root not in r[2].replace(word, "") and not posts(dev, n), (r, posts(dev, n)))
+    r, c = sent(h, dev, env, "ask", "-a", os.path.join(h.work, "sub/b.md"), "read @./a.md")
     check("-a and @path in one call: the -a files first, then the @ files",
           r[0] == 0 and c and c[-1] == "read a.md\n\n" + block("b.md", "beta\n") + "\n\n" + block("a.md", "alpha\n"),
           (r, c))
@@ -326,7 +346,105 @@ def words():
           "manual")
 
 
-GROUPS = {f.__name__: f for f in (text, at, picture, model, words)}
+def refused(h, dev, env, name, why, *argv):
+    n = len(dev.requests)
+    r = h.ttt(*argv, env=env)
+    check(name, r[0] == 2 and why in r[2] and "Traceback" not in r[2] and not posts(dev, n), (r, posts(dev, n)))
+    return r
+
+
+def trust():
+    print("== what @path and -a may read ==")
+    h = Work()
+    dev = FakeDevice(running=[CHAT]).start()
+    env = h.legacy(dev)
+    out = Work()                                   # a second folder tree: the outside
+    outside = out.write("work/out.md", "outside\n")
+    h.write("work/a.md", "alpha\n")
+    h.write("work/.hid/x.md", "hidden\n")
+    h.write("work/sub/.x.md", "hidden\n")
+    h.write("work/.env", "fake\n")
+    secret = h.write(".ssh/id_x", "fake key\n")
+    os.symlink(outside, os.path.join(h.work, "link-out.md"))
+    os.symlink(os.path.join(h.work, ".hid", "x.md"), os.path.join(h.work, "link-dot.md"))
+    os.symlink(os.path.join(h.work, "a.md"), os.path.join(h.work, "link-in.md"))
+    os.symlink(os.path.join(out.root, "work"), os.path.join(h.work, "dir-out"))
+    os.symlink(secret, os.path.join(h.work, "link-ssh.md"))
+
+    r, c = sent(h, dev, env, "ask", "read @./a.md")
+    check("control: a plain @./a.md is attached", r[0] == 0 and c and c[-1] == "read a.md\n\n" + block("a.md", "alpha\n"), (r, c))
+    for word, why in (("@./.env", "starts with a dot"), ("@./.hid/x.md", "starts with a dot"),
+                      ("@./sub/.x.md", "starts with a dot"), ("@./link-dot.md", "symbolic link"),
+                      ("@./link-out.md", "symbolic link"), ("@./link-in.md", "symbolic link"),
+                      ("@./dir-out/out.md", "outside the current folder"), ("@./link-ssh.md", "symbolic link")):
+        refused(h, dev, env, "`%s`: exit 2, the rule is named, the device is not asked" % word, why, "ask", "read " + word)
+    r, c = sent(h, dev, env, "ask", "-a", outside, "read")
+    check("-a still reads a file outside the current folder", r[0] == 0 and c and c[-1] == "read\n\n" + block("out.md", "outside\n"), (r, c))
+    r, c = sent(h, dev, env, "ask", "-a", os.path.join(h.work, "link-in.md"), "read")
+    check("-a follows a link; the rules of -a are the deny list only",
+          r[0] == 0 and c and c[-1] == "read\n\n" + block("a.md", "alpha\n"), (r, c))
+
+    # @path is not read when the current folder is $HOME or /.
+    n = len(dev.requests)
+    r = subprocess.run([td.TTT, "ask", "read @./a.md"], capture_output=True, text=True, env=env, cwd=h.root)
+    check("@path in $HOME: exit 2, the message points to -a, the device is not asked",
+          r.returncode == 2 and "-a FILE" in r.stderr and not posts(dev, n), (r.returncode, r.stderr))
+    r = subprocess.run([td.TTT, "ask", "read @./etc/hostname"], capture_output=True, text=True, env=env, cwd="/")
+    check("@path in /: exit 2", r.returncode == 2 and "-a FILE" in r.stderr and not posts(dev, n), (r.returncode, r.stderr))
+
+    # -- stops the scan; --text is scanned like typed text.
+    r, c = sent(h, dev, env, "ask", "--", "read @./a.md")
+    check("-- keeps an @path word as text", r[0] == 0 and c and c[-1] == "read @./a.md", (r, c))
+    r, c = sent(h, dev, env, "ask", "--text", "hello", "@./a.md")
+    check("--text hello @./a.md: the word is scanned, as typed text", r[0] == 0 and c and "alpha" in c[-1], (r, c))
+    refused(h, dev, env, "--text hello @~/a.md: the same folder rule", "-a FILE", "ask", "--text", "hello", "@~/a.md")
+
+    # The deny list: -a and @path, on the resolved name, with HOME set to a scratch folder.
+    for sub in (".ssh", ".config", ".codex", ".pi", ".gnupg"):
+        f = h.write("%s/note.md" % sub, "fake\n")
+        link = os.path.join(h.work, "l-%s.md" % sub.strip("."))
+        os.symlink(f, link)
+        refused(h, dev, env, "-a through a link to ~/%s: exit 2, the rule names ~/%s" % (sub, sub), "~/" + sub, "ask", "-a", link, "hi")
+        refused(h, dev, env, "-a ~/%s/note.md itself: exit 2" % sub, "~/" + sub, "ask", "-a", f, "hi")
+    names = (("a.env", "ends in .env"), ("k.pem", "ends in .pem"), ("k.key", "ends in .key"), ("token.txt", "starts with token"),
+             ("secret-1", "starts with secret"), ("id_rsa.pub", "starts with id_rsa"), ("auth.json", "is auth.json"),
+             ("models.json", "is models.json"))
+    for name, why in names:
+        f = h.write("data/" + name, "fake\n")
+        refused(h, dev, env, "-a %s: exit 2, the rule says: %s" % (name, why), why, "ask", "-a", f, "hi")
+        link = os.path.join(h.work, "n-" + name.replace(".", "_") + ".md")
+        os.symlink(f, link)
+        refused(h, dev, env, "-a through a link to %s: the rule is checked on the target" % name, why, "ask", "-a", link, "hi")
+    ok = h.write("data/notes.json", "fine\n")
+    r, c = sent(h, dev, env, "ask", "-a", ok, "read")
+    check("a name that no rule matches is attached", r[0] == 0 and c, (r, c))
+
+    # The rules for /root, /etc/borgmatic.d and /etc/shadow are checked by path; those files are not read.
+    t = scanner()
+    deny_rule = getattr(t, "deny_rule", lambda *a: "no deny_rule function")
+    for path, why in (("/root/x.md", "/root"), ("/root", "/root"), ("/etc/borgmatic.d/a.yaml", "/etc/borgmatic.d"),
+                      ("/etc/shadow", "/etc/shadow"), ("/home/u/.ssh/k", "~/.ssh"), ("/home/u/.pi/agent/m", "~/.pi")):
+        got = deny_rule(path, "/home/u")
+        check("deny_rule(%s) names %s" % (path, why), bool(got) and why in got, got)
+    for path in ("/rootless/x.md", "/etc/shadow-notes/x", "/etc/hostname", "/home/u/.sshx/k", "/home/u/mytoken.txt",
+                 "/home/u/a.environment", "/home/u/notes.md"):
+        got = deny_rule(path, "/home/u")
+        check("deny_rule(%s) is None" % path, got is None, got)
+
+    # The size of all text attachments in one message: 96 KiB.
+    big = h.write("data/exact.txt", "x" * (96 * 1024))
+    over = h.write("data/over.txt", "x" * (96 * 1024 + 1))
+    r, c = sent(h, dev, env, "ask", "-a", big, "read")
+    check("96 KiB of text is attached", r[0] == 0 and c and len(c[-1]) > 96 * 1024, (r[0], r[2]))
+    refused(h, dev, env, "96 KiB + 1 of text: exit 2, one line, the device is not asked", "96 KiB", "ask", "-a", over, "hi")
+    half = h.write("data/half.txt", "y" * (50 * 1024))
+    half2 = h.write("data/half2.txt", "z" * (50 * 1024))
+    r = refused(h, dev, env, "two files of 50 KiB: the total is over, exit 2", "96 KiB", "ask", "-a", half, "-a", half2, "hi")
+    check("the over-size message is one line", len(r[2].strip().splitlines()) == 1, r[2])
+    dev.stop()
+
+
+GROUPS = {f.__name__: f for f in (text, at, picture, model, words, trust)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
