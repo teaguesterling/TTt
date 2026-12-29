@@ -518,7 +518,7 @@ class Device:
     vendor_config: str = ""   # the vendor CLI file for this unit, if one was selected
     selected: bool = False
     queue: bool = True        # False for a router, which queues by itself
-    chat: str = ""            # devices.toml `chat`: the model fast, coder and ocr try first
+    chat_first: str = ""      # devices.toml `chat`: the model fast, coder and ocr try first
 
     def __post_init__(self):  # every route to a Device passes here
         self.addr = check_address(self.addr)
@@ -788,7 +788,7 @@ class Device:
     def roles(self, role):
         """The models `role` can mean here, best first."""
         role = SAME_AS.get(role, role)
-        return (((self.chat,) if self.chat and role in CHAT_ROLES else ()) + ROLES[role])
+        return (((self.chat_first,) if self.chat_first and role in CHAT_ROLES else ()) + ROLES[role])
 
     def pick(self, role, installed):
         """The model `role` means on this device, or "" when none is installed."""
@@ -1345,7 +1345,7 @@ def _named(name):
         raise DeviceError("device '%s' has no key: no vendor config %s, and no pcsvr "
                           "<serial>.json for it" % (name, path), "config")
     return Device(addr, key, source, name, vendor_config=path if has_vendor else "", selected=True,
-                  chat=str(entry.get("chat") or ""))
+                  chat_first=str(entry.get("chat") or ""))
 
 
 def _resolves(host):
