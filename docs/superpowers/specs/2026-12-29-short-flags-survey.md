@@ -18,7 +18,7 @@ Labels in this file: **M** = measured (I read the line, or ran a command on an e
 | The four requested | 3 are free: `-f`, `-b`, `-J`. **`-s` collides** with `--seconds` (`ttt listen`, `ttt music`). Proposed: `-S` |
 | Shorts proposed | 12 (the four, and 8 for the most used flags) |
 | Left long on purpose | 2 of the top 10 by use (`--out`, `--code`), and every dangerous flag |
-| Forks for the owner | 2 (`--out`, and `-s`) |
+| Forks for the owner | 3 (`--out`, `-s`, and `-t` for `--text`, which collides with `--thread`) |
 
 ## How flags are parsed (M, `bin/ttt`)
 
@@ -62,7 +62,7 @@ A letter is **taken** if any command or the global loop gives it a meaning.
 | `-n` | `--lines` | `options` (N choices), `logs` (lines), `changes` (changes) | a count of results |
 | `-q` | `--quiet` | global | hide progress |
 | `-s` | `--seconds` | `listen`, `music` | length in seconds |
-| `-t` | `--thread` | `chat` | thread |
+| `-t` | `--thread` | `chat` (also the attached form `-t3`, line 849) | thread. Existing use; asked for `--text` too: see "Later request" |
 | `-v` | `--verbose` | global | show requests |
 | `-x` | `--cutoff` | global | cut answer |
 
@@ -83,6 +83,17 @@ Case pairs exist already (`-m`/`-M`, `-t`/`-T`). So `-a`/`-A` is in style. The p
 
 A different cut would be: make `-s` mean steps and drop the seconds short. I do not propose it, because default 1 (nothing is removed) forbids it. It is a fork (below).
 
+## Later request: `-t` for `--text`
+
+Request, 2026-12-29: also propose `-t` for `--text` if it does not collide. **It collides.** (M, read: `bin/ttt:846-849`, `tiiny-help.py` `chat`.)
+
+- `-t` is `--thread` on `ttt chat`, with an attached value (`-t3`, `-tname`).
+- `ttt chat` also takes `--text`, so both flags meet on the one command where a text is typed most. `-t` cannot mean both there.
+- The concepts differ (a thread, a text), so the exception "same concept" does not apply. A `-t` that means text on `ask` and thread on `chat` breaks "one letter, one concept".
+- Also, `-t`/`-T` (thread/template) is the pair in use. A third `-t` meaning would make a slip silent: `ttt chat -t "hello"` would select a thread named hello today.
+
+**Proposal stays `-i`.** Options for the owner (Fork 3 below): (a) `-i` (proposed); (b) `-t` for text on every command except `chat`, with `chat` keeping `-t` as thread. I advise against (b): it breaks default 2. A third way, moving `chat`'s `-t`, removes a working short (default 1), so I do not offer it.
+
 ## Proposal
 
 Rule used: one letter for one concept in every command that has the concept. Lowercase for flags used often, uppercase for rare ones. Usage = lines that name the long flag in `docs/tutorial.md`, `docs/manual.md` and `README.md` (M, `rg`, summed).
@@ -96,7 +107,7 @@ Rule used: one letter for one concept in every command that has the concept. Low
 | `--think` | `-k` | 24 | 9 chat commands | most used flag with no short. `-t`/`-T` are taken; `-r` is a hazard (see above); `-k` is a letter of "think" |
 | `--as FORM` | `-a` | 20 | 13 | first letter. `-A` is the agent, distinct by case as `-m`/`-M` are |
 | `--via NAME` | `-V` | 16 | 4 | `-v` is verbose. Uppercase because `-v` and `-V` read alike, and 4 commands only. I accept the near look-alike; the other free letters of "via" do not exist |
-| `--text TEXT` | `-i` | 14 | 12 | "input". `-t` is taken |
+| `--text TEXT` | `-i` | 14 | 12 | "input". `-t` is taken by `--thread` (see "Later request") |
 | `--model-list` | `-L` | 11 | 17 | list of models. Uppercase: it prints and stops. The other list flags (`--voice-list`, `--engine-list`, `--agent-list`) stay long: they are other concepts |
 | `--pick` | `-p` | 10 | `options` | first letter |
 | `--max-tokens N` | `-N` | 9 | 9 chat commands | "N tokens". `-n` counts results, `-N` counts tokens: both are counts, so the pair is a judgment call (I) |
@@ -196,7 +207,9 @@ Not started. It begins on the owner's message. Tests come first.
 1. **`--out` to `-o`?** `--out` has 19 uses, the third most. A short would be natural. Default 5 says no short for a flag that writes outside ttt's folders. I follow the default. If you want `-o`: it is free, and `ttt` would write where you say, with a short word.
 2. **`-s` for `--max-steps` (requested) or `-S` (proposed)?** `-s` means seconds today, undocumented, but used. I propose `-S` and no change to `-s`. The other cut breaks a letter that works now.
 
-If I get no answer, phase 2 follows this file: `-S`, no `-o`.
+3. **`--text`: `-i` (proposed) or `-t`?** `-t` is `--thread` on `chat`, which also takes `--text`. See "Later request". Default: `-i`.
+
+If I get no answer, phase 2 follows this file: `-S`, no `-o`, `-i`.
 
 ## Not measured
 
