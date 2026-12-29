@@ -14,7 +14,10 @@ import textwrap
 SMART = ("--think", "Let the model reason before it answers. When no chat model is loaded, it "
                     "loads a reasoning model (smart). When another chat model is loaded, load one "
                     "first: ttt load smart. --no-think turns reasoning off for this call, also "
-                    "when the setting chat.think is on. --smart is the older name of --think.")
+                    "when the setting chat.think is on. --smart is the older name of --think. "
+                    "--fast is the opposite: no reasoning and, when no chat model is loaded, "
+                    "the fast model, also over the settings model and chat.think. Of these "
+                    "flags, the last one wins.")
 MAXTOKENS = ("--max-tokens N", "The limit of the answer, in tokens. Default: the setting "
                              "chat.max_tokens, else a limit of the command's own. An answer "
                              "that the limit cut gives one warning line.")

@@ -538,7 +538,112 @@ def cutoff():
     whole.stop()
 
 
-GROUPS = {f.__name__: f for f in (think, tokens, as_, dialog, findings, cutoff)}
+def fast():
+    print("== --fast: the fast model, no reasoning, the normal limit ==")
+    import fakedevice
+    think_model, coder = "Qwen/Qwen3-30B-A3B-Thinking", "Qwen/Qwen3-Coder-30B-A3B-Instruct"
+    fakedevice.TYPES.update({think_model: "Text Generation", coder: "Text Generation"})
+    roles = [CHAT, think_model, coder]
+    h = Home()
+    dev = FakeDevice(running=[CHAT]).start()
+    env = h.legacy(dev, TTT_CHAT_SCOPE="f")
+
+    h.ttt("config", "set", "chat.think", "1", env=env)
+    r, b = sent(h, dev, env, "ask", "--fast", "why?")
+    check("ask --fast turns reasoning off, also with the setting chat.think=1",
+          r[0] == 0 and b and not reasoning(b[-1]), (r, b))
+    dev.reply = PICK
+    r, b = sent(h, dev, env, "decide", "which?", "--option", "a", "--option", "b", "--fast")
+    check("decide --fast turns reasoning off, also with the setting chat.think=1",
+          r[0] == 0 and b and not reasoning(b[-1]), (r, b))
+    r, b = sent(h, dev, env, "decide", "--option", "a", "--option", "b", "--think", "--", "--fast")
+    check("decide: the question word --fast after -- is no flag, so --think stays",
+          r[0] == 0 and b and reasoning(b[-1]), (r, b))
+    dev.reply = "hello from the fake device"
+    h.ttt("config", "unset", "chat.think", env=env)
+    r, b = sent(h, dev, env, "--fast", "ask", "why?")
+    check("--fast before the command is --fast behind it", r[0] == 0 and b and not reasoning(b[-1]), (r, b))
+    r, b = sent(h, dev, env, "ask", "--think", "--fast", "why?")
+    check("--think then --fast: the last one wins, no reasoning",
+          r[0] == 0 and b and not reasoning(b[-1]), (r, b))
+    r, b = sent(h, dev, env, "ask", "--fast", "--think", "why?")
+    check("--fast then --think: the last one wins, reasoning", r[0] == 0 and b and reasoning(b[-1]), (r, b))
+    r, plain = sent(h, dev, env, "code", "sort a list")
+    r2, b = sent(h, dev, env, "code", "--think", "--fast", "sort a list")
+    check("code --think --fast keeps the normal limit of the command",
+          r[0] == 0 and r2[0] == 0 and plain and b and limit(b) == limit(plain), (r2, limit(b), limit(plain)))
+    r, b = sent(h, dev, env, "chat", "--think", "one")
+    r, b = sent(h, dev, env, "chat", "--fast", "two")
+    check("chat --fast turns reasoning off for the call", r[0] == 0 and b and not reasoning(b[-1]), (r, b))
+    dev.stop()
+
+    def loaded(*argv, setting=None):
+        d = FakeDevice(running=[], installed=roles).start()
+        e = h.legacy(d)
+        if setting:
+            h.ttt("config", "set", "model", setting, env=e)
+        r = h.ttt(*argv, env=e)
+        if setting:
+            h.ttt("config", "unset", "model", env=e)
+        d.stop()
+        return r, d.running
+
+    r, run = loaded("code", "sort a list")
+    check("code with nothing loaded loads the coder model (the base of the next case)",
+          r[0] == 0 and run == [coder], (r, run))
+    r, run = loaded("code", "--fast", "sort a list")
+    check("code --fast with nothing loaded loads the fast model", r[0] == 0 and run == [CHAT], (r, run))
+    r, run = loaded("ask", "why?", setting=think_model)
+    check("ask with the setting model loads that model (the base of the next case)",
+          r[0] == 0 and run == [think_model], (r, run))
+    r, run = loaded("ask", "--fast", "why?", setting=think_model)
+    check("ask --fast wins over the setting model", r[0] == 0 and run == [CHAT], (r, run))
+    r, run = loaded("ask", "--fast", "--model", think_model, "why?")
+    check("--model wins over --fast", r[0] == 0 and run == [think_model], (r, run))
+    agent = os.path.join(h.root, ".config", "ttt", "agents", "thinker.md")
+    os.makedirs(os.path.dirname(agent), exist_ok=True)
+    with open(agent, "w") as f:
+        f.write("---\nmodel: %s\n---\nYou think.\n" % think_model)
+    r, run = loaded("ask", "--agent", "thinker", "why?")
+    check("an agent's model: loads that model (the base of the next case)",
+          r[0] == 0 and run == [think_model], (r, run))
+    r, run = loaded("ask", "--agent", "thinker", "--fast", "why?")
+    check("an agent's model wins over --fast", r[0] == 0 and run == [think_model], (r, run))
+
+    dev = FakeDevice(running=[CHAT], installed=roles).start()
+    env = h.legacy(dev)
+    h.ttt("config", "set", "model", think_model, env=env)
+    r = h.ttt("decide", "--model-list", env=env)
+    check("decide --model-list: the setting model is first (the base of the next cases)",
+          r[0] == 0 and r[1].split()[:1] == [think_model], r)
+    for word in ("--fast", "--think"):
+        r = h.ttt("decide", "--model-list", "--", word, env=env)
+        check("decide --model-list: the question word %s after -- is no flag, the setting model stays first" % word,
+              r[0] == 0 and r[1].split()[:1] == [think_model], r)
+    dev.stop()
+
+    dev = FakeDevice(running=[think_model], installed=roles).start()
+    env = h.legacy(dev)
+    r = h.ttt("ask", "--fast", "why?", env=env)
+    check("--fast with another chat model loaded: nothing is loaded or stopped, and one line says so",
+          r[0] == 0 and dev.running == [think_model] and not dev.paths("/start") and not dev.paths("/stop")
+          and "--fast" in r[2] and "ttt load fast" in r[2], (r, dev.running))
+    r = h.ttt("ask", "--fast", "-q", "why?", env=env)
+    check("-q hides that line", r[0] == 0 and "--fast" not in r[2], r)
+    for argv in (("say", "--fast", "x"), ("image", "--fast", "x"), ("embed", "--fast", "x")):
+        n = len(dev.requests)
+        r = h.ttt(*argv, env=env)
+        posts = [q for q in dev.requests[n:] if q["method"] == "POST"]
+        check("`ttt %s`: exit 2, the reason, and the device is not asked" % " ".join(argv),
+              r[0] == 2 and "--fast is for a command that asks a chat model" in r[2] and not posts, (r, posts))
+    r = h.ttt("ask", "--help", env=env)
+    check("the help of ask names --fast", "--fast" in r[1], r)
+    r = h.ttt("decide", "--help", env=env)
+    check("the help of decide names --fast", "--fast" in r[1], r)
+    dev.stop()
+
+
+GROUPS = {f.__name__: f for f in (think, tokens, as_, dialog, findings, cutoff, fast)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
