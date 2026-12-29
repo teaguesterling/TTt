@@ -84,17 +84,21 @@ def places(homes, entry):
 
 
 def vendor_configs():
-    """(the real path of each vendor config that devices.toml names, or of the selected one; why the selected one cannot be read, or "").
-    A devices.toml that cannot be read is Refused: the deny list cannot be known."""
+    """(the real path of each vendor config that devices.toml names, or of the selected one; why the selected device is not known, or "").
+    A devices.toml that cannot be read is Refused: the deny list cannot be known. A config file that does not exist holds no secret."""
     try:
-        found = {tiinylib._expand(e["config"]) for e in tiinylib._registry_entries() if e.get("config")}
+        entries = tiinylib._registry_entries()
     except tiinylib.DeviceError as e:
         raise Refused("%s, so the deny list cannot be checked" % e) from None
+    found = {tiinylib._expand(e["config"]) for e in entries if e.get("config")}
     why = ""
     try:
         found.add(tiinylib.selected_vendor_config())
     except tiinylib.DeviceError as e:
-        why = str(e)
+        sel = os.environ.get("TTT_SELECT_CONFIG")
+        var, unit = ("TTT_SELECT_CONFIG", sel) if sel else ("TTT_DEVICE", os.environ.get("TTT_DEVICE"))
+        if not (tiinylib.is_config_path(sel) or unit in {d.get("name") for d in entries}):
+            why = "$%s names '%s', which is not a known device" % (var, unit)
     return {os.path.realpath(p) for p in found if p}, why
 
 
@@ -130,7 +134,7 @@ def deny_rule(real, home):
     if real in configs:
         return "a vendor config of a device"
     if why:
-        raise Refused("the selected device has no readable config (%s), so the deny list cannot be checked" % why)
+        raise Refused("%s, so the deny list cannot be checked" % why)
     name = os.path.basename(real).lower()
     for end in SECRET_ENDS:
         if name.endswith(end):

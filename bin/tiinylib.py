@@ -547,7 +547,13 @@ def _registry_entries():
             data = tomllib.load(f)
     except (ImportError, OSError, ValueError) as e:  # tomllib is 3.11+
         raise DeviceError("cannot read %s: %s" % (path, e), "config") from None
-    return [d for d in data.get("device", []) if isinstance(d, dict)]
+    entries = data.get("device", [])
+    if not isinstance(entries, list) or not all(isinstance(d, dict) for d in entries):
+        raise DeviceError("cannot read %s: device must be [[device]] tables" % path, "config")
+    for d in entries:
+        if "config" in d and not isinstance(d["config"], str):
+            raise DeviceError("cannot read %s: config must be a string" % path, "config")
+    return entries
 
 
 def _registry():
