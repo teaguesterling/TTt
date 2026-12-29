@@ -126,8 +126,19 @@ def text():
         n = len(dev.requests)
         r = h.ttt(*argv, env=env)
         check("`ttt %s -a`: exit 2, the reason, and the device is not asked" % argv[0],
-              r[0] == 2 and "--attach (-a) is for ask, prompt, dialog and chat" in r[2] and not posts(dev, n),
+              r[0] == 2 and "--attach (-a) is for ask, prompt and dialog" in r[2] and "chat" not in r[2] and not posts(dev, n),
               (r, posts(dev, n)))
+    for argv in (("decide", "-a", notes, "--option", "a", "--option", "b", "why"), ("decide", "--attach", notes, "why"),
+                 ("decide", "--attach=" + notes, "why"), ("classify", "-a", notes, "yes,no", "ok?"),
+                 ("classify", "--attach=" + notes, "ok?", "yes,no")):
+        n = len(dev.requests)
+        r = h.ttt(*argv, env=env)
+        check("`ttt %s %s`: exit 2, one line that names ask, prompt and dialog, the device is not asked" % (argv[0], argv[1][:8]),
+              r[0] == 2 and r[2].strip() == "ttt %s: --attach (-a) is for ask, prompt and dialog" % argv[0]
+              and not posts(dev, n), (r, posts(dev, n)))
+    n = len(dev.requests)
+    r = h.ttt("decide", "--option", "a", "--option", "b", "--", "-a", env=env)
+    check("decide: a -a after -- is part of the question", r[0] != 2 or "--attach" not in r[2], r)
     for cmd in ("ask", "prompt", "dialog"):
         r = h.ttt(cmd, "--help", env=env)
         check("the help of %s names --attach and @path" % cmd, "--attach" in r[1] and "@" in r[1], r)
