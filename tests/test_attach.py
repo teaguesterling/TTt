@@ -505,6 +505,23 @@ def picture_checks():
     p = subprocess.run([sys.executable, "-I", t, "blocks"], capture_output=True, text=True, input="hi", timeout=8,
                        env=dict(env, TTT_ATTACH=json.dumps([same]), TTT_ATTACH_SIZES=json.dumps([4])))
     check("second read of the same file: the block", p.returncode == 0 and p.stdout == "hi\n\n" + block("same.txt", "abc\n"), p)
+    # The send-time read of a picture is guarded the same way as the second read of a text file.
+    bin_dir = os.path.join(os.path.dirname(HERE), "bin")
+    code = "import sys; sys.path.insert(0, %r); import tiinylib as t; sys.stdout.write(str(len(t.with_pictures('x'))))" % bin_dir
+    pfifo = os.path.join(h.root, "swap.png")
+    os.mkfifo(pfifo)
+    good = raw(h, "again.png", PNG)
+    for name, path, size in (("a FIFO that took the place of the picture", pfifo, len(PNG)), ("a picture that grew", good, 3)):
+        try:
+            p = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=8,
+                               env=dict(env, TTT_PICTURES="1", TTT_ATTACH=json.dumps([path]), TTT_ATTACH_SIZES=json.dumps([size])))
+            got = (p.returncode, p.stderr)
+        except subprocess.TimeoutExpired:
+            got = ("hang", "")
+        check("send-time read of %s: exit 2, no hang" % name, got[0] == 2 and "changed" in got[1], got)
+    p = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=8,
+                       env=dict(env, TTT_PICTURES="1", TTT_ATTACH=json.dumps([good]), TTT_ATTACH_SIZES=json.dumps([len(PNG)])))
+    check("send-time read of the same picture: two parts", p.returncode == 0 and p.stdout == "2", p)
     os.chmod(locked, 0o600)
     dev.stop()
 
