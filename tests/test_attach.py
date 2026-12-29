@@ -530,7 +530,7 @@ def picture_checks():
               (r, posts(dev, n), dev.running))
     # L1: the first bytes must match the type of the name.
     sigs = {"png": PNG, "jpg": b"\xff\xd8\xff\xe0" + PNG, "jpeg": b"\xff\xd8\xff" + PNG, "gif": b"GIF89a" + PNG,
-            "webp": b"RIFF\x10\0\0\0WEBPVP8 " + PNG}
+            "webp": b"RIFF\x10\0\0\0WEBPVP8 " + PNG, "bmp": b"BM" + PNG}
     for kind, data in sigs.items():
         f = raw(h, "ok." + kind, data)
         r, c = sent(h, dev, env, "ask", "-a", f, "what?")
