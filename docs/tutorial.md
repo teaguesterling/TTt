@@ -407,7 +407,7 @@ note: --think wants reasoning, but the device has 'Qwen/Qwen3-8B' loaded (Instru
 ```
 
 - When the limit cuts an answer, `ttt` prints one warning line and exits with code 4. The answer is still printed. `-x LEVEL` (`--cutoff`) changes that: `ok` and `warn` exit with 0, `error` is the default, and `fail` prints no answer.
-- The mock device never cuts an answer, so you cannot see the warning there. On a real unit, try `--max-tokens 5`.
+- The mock device never cuts an answer, so you cannot see the warning there. On a real unit, try `--max-tokens 5`. A real unit writes longer answers: it can cut the 200-token example above too, and then exits with 4.
 - `--as rich` lays the answer out for a terminal, and `--as html` gives one page. Into a pipe, `rich` is plain text.
 - `--think` lets the model reason first. It needs a reasoning model, and step 11 loaded one with `-m smart`. The mock device does not really load it, so it prints a note here. `--no-think` turns reasoning off for one call.
 - `chat.max_tokens`, `chat.cutoff` and `chat.think` are settings for these options: step 15 shows how a setting works. [Text options](manual.md#text-options-think-max-tokens-cutoff-as) in the manual has the rules.
