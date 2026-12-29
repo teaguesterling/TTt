@@ -536,17 +536,22 @@ def _vendor_key(path):
     raise DeviceError("cannot get the device key: %s failed (%s)" % (shown, why), "config")
 
 
-def _registry():
+def _registry_entries():
+    """Each [[device]] entry of devices.toml, as written: none when the file is missing; DeviceError when it cannot be read."""
     path = os.path.join(os.environ.get("XDG_CONFIG_HOME") or _expand("~/.config"), DEVICES_TOML)
     if not os.path.exists(path):
-        return {}
+        return []
     try:
         import tomllib
         with open(path, "rb") as f:
             data = tomllib.load(f)
     except (ImportError, OSError, ValueError) as e:  # tomllib is 3.11+
         raise DeviceError("cannot read %s: %s" % (path, e), "config") from None
-    return {d["name"]: d for d in data.get("device", []) if d.get("name")}
+    return [d for d in data.get("device", []) if isinstance(d, dict)]
+
+
+def _registry():
+    return {d["name"]: d for d in _registry_entries() if d.get("name")}
 
 
 def _vendor_units():

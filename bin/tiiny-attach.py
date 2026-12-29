@@ -84,14 +84,18 @@ def places(homes, entry):
 
 
 def vendor_configs():
-    """The real path of each vendor config that devices.toml names, and of the selected one."""
-    found = set()
+    """(the real path of each vendor config that devices.toml names, or of the selected one; why the selected one cannot be read, or "").
+    A devices.toml that cannot be read is Refused: the deny list cannot be known."""
     try:
-        found |= {tiinylib._expand(e["config"]) for e in tiinylib._registry().values() if e.get("config")}
+        found = {tiinylib._expand(e["config"]) for e in tiinylib._registry_entries() if e.get("config")}
+    except tiinylib.DeviceError as e:
+        raise Refused("%s, so the deny list cannot be checked" % e) from None
+    why = ""
+    try:
         found.add(tiinylib.selected_vendor_config())
-    except tiinylib.DeviceError:
-        pass
-    return {os.path.realpath(p) for p in found if p}
+    except tiinylib.DeviceError as e:
+        why = str(e)
+    return {os.path.realpath(p) for p in found if p}, why
 
 
 def deny_rule(real, home):
@@ -122,8 +126,11 @@ def deny_rule(real, home):
     for var, path, folder in env_places():
         if (under(real, path) if folder else real == path):
             return ("under $" if folder else "the file $") + var
-    if real in vendor_configs():
+    configs, why = vendor_configs()
+    if real in configs:
         return "a vendor config of a device"
+    if why:
+        raise Refused("the selected device has no readable config (%s), so the deny list cannot be checked" % why)
     name = os.path.basename(real).lower()
     for end in SECRET_ENDS:
         if name.endswith(end):
