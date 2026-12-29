@@ -1,0 +1,338 @@
+command	long_flag	short	metavar	parsed_at	help_line	proposed_short	tutorial_long	tutorial_short	manual_long	manual_short	readme_long	readme_short
+*	--config	-C	NAME|FILE	bin/ttt:140	Pick the device.		0	7	1	92	0	2
+*	--device		NAME	bin/ttt:140,163	The same, by name.		1		12		1	
+*	--restore	-R		bin/ttt:149	Afterwards, unload this model and load again what the device unloaded for it.		0	1	3	10	0	1
+*	--keep			bin/ttt:150	For one run, against TTT_RESTORE=1.		0		1		0	
+*	--why		TEXT	bin/ttt:146	The reason, for the change log.		0		4		0	
+*	--quiet	-q		bin/ttt:153	Hide progress lines.		0	1	1	11	0	1
+*	--verbose	-v		bin/ttt:153	Show each request.		0	2	2	11	0	1
+*	--help	-h		bin/ttt:618,641	Usage of the command.		1	0	7	2	1	0
+ask	--model	-m	ID	bin/ttt:126,930	Use this model, not the default one.		1	5	9	5	0	2
+prompt	--model	-m	ID	bin/ttt:126,930	Use this model, not the default one.		1	5	9	5	0	2
+dialog	--model	-m	ID	bin/ttt:126,930	Use this model, not the default one.		1	5	9	5	0	2
+options	--model	-m	ID	bin/ttt:126,930	Use this model, not the default one.		1	5	9	5	0	2
+judge	--model	-m	ID	bin/ttt:126,930	Use this model, not the default one.		1	5	9	5	0	2
+decide	--model	-m	ID	bin/ttt:126,930	Use this model, not the default one.		1	5	9	5	0	2
+code	--model	-m	ID	bin/ttt:126,930	Use this model, not the default one.		1	5	9	5	0	2
+review	--model	-m	ID	bin/ttt:126,930	Use this model, not the default one.		1	5	9	5	0	2
+chat	--model	-m	ID	bin/ttt:126,930	Use this model, not the default one.		1	5	9	5	0	2
+classify	--model	-m	ID	bin/ttt:126,930	Use this model, not the default one.		1	5	9	5	0	2
+rerank	--model	-m	ID	bin/ttt:126,930	Use this model, not the default one.		1	5	9	5	0	2
+image	--model	-m	ID	bin/ttt:126,930	Use this model, not the default one.		1	5	9	5	0	2
+ocr	--model	-m	ID	bin/ttt:126,930	Use this model, not the default one.		1	5	9	5	0	2
+embed	--model	-m	ID	bin/ttt:126,930	Use this model, not the default one.		1	5	9	5	0	2
+say	--model	-m	ID	bin/ttt:126,930	Use this model, not the default one.		1	5	9	5	0	2
+asr	--model	-m	ID	bin/ttt:126,930	Use this model, not the default one.		1	5	9	5	0	2
+music	--model	-m	ID	bin/ttt:126,930	Use this model, not the default one.		1	5	9	5	0	2
+ask	--model-list			bin/ttt:126,943	Print the installed models for this command, and stop.	-L	3		7		1	
+prompt	--model-list			bin/ttt:126,943	Print the installed models for this command, and stop.	-L	3		7		1	
+dialog	--model-list			bin/ttt:126,943	Print the installed models for this command, and stop.	-L	3		7		1	
+options	--model-list			bin/ttt:126,943	Print the installed models for this command, and stop.	-L	3		7		1	
+judge	--model-list			bin/ttt:126,943	Print the installed models for this command, and stop.	-L	3		7		1	
+decide	--model-list			bin/ttt:126,943	Print the installed models for this command, and stop.	-L	3		7		1	
+code	--model-list			bin/ttt:126,943	Print the installed models for this command, and stop.	-L	3		7		1	
+review	--model-list			bin/ttt:126,943	Print the installed models for this command, and stop.	-L	3		7		1	
+chat	--model-list			bin/ttt:126,943	Print the installed models for this command, and stop.	-L	3		7		1	
+classify	--model-list			bin/ttt:126,943	Print the installed models for this command, and stop.	-L	3		7		1	
+rerank	--model-list			bin/ttt:126,943	Print the installed models for this command, and stop.	-L	3		7		1	
+image	--model-list			bin/ttt:126,943	Print the installed models for this command, and stop.	-L	3		7		1	
+ocr	--model-list			bin/ttt:126,943	Print the installed models for this command, and stop.	-L	3		7		1	
+embed	--model-list			bin/ttt:126,943	Print the installed models for this command, and stop.	-L	3		7		1	
+say	--model-list			bin/ttt:126,943	Print the installed models for this command, and stop.	-L	3		7		1	
+asr	--model-list			bin/ttt:126,943	Print the installed models for this command, and stop.	-L	3		7		1	
+music	--model-list			bin/ttt:126,943	Print the installed models for this command, and stop.	-L	3		7		1	
+ask	--template	-T	NAME|FILE	bin/ttt:126,894	Put the text where the template says {{input}}.		0	10	8	19	0	8
+prompt	--template	-T	NAME|FILE	bin/ttt:126,894	Put the text where the template says {{input}}.		0	10	8	19	0	8
+dialog	--template	-T	NAME|FILE	bin/ttt:126,894	Put the text where the template says {{input}}.		0	10	8	19	0	8
+options	--template	-T	NAME|FILE	bin/ttt:126,894	Put the text where the template says {{input}}.		0	10	8	19	0	8
+judge	--template	-T	NAME|FILE	bin/ttt:126,894	Put the text where the template says {{input}}.		0	10	8	19	0	8
+code	--template	-T	NAME|FILE	bin/ttt:126,894	Put the text where the template says {{input}}.		0	10	8	19	0	8
+review	--template	-T	NAME|FILE	bin/ttt:126,894	Put the text where the template says {{input}}.		0	10	8	19	0	8
+say	--template	-T	NAME|FILE	bin/ttt:126,894	Put the text where the template says {{input}}.		0	10	8	19	0	8
+music	--template	-T	NAME|FILE	bin/ttt:126,894	Put the text where the template says {{input}}.		0	10	8	19	0	8
+image	--template	-T	NAME|FILE	bin/ttt:126,894	Put the text where the template says {{input}}.		0	10	8	19	0	8
+embed	--template	-T	NAME|FILE	bin/ttt:126,894	Put the text where the template says {{input}}.		0	10	8	19	0	8
+rerank	--template	-T	NAME|FILE	bin/ttt:126,894	Put the text where the template says {{input}}.		0	10	8	19	0	8
+chat	--template	-T	NAME|FILE	bin/ttt:126,894	Put the text where the template says {{input}}.		0	10	8	19	0	8
+decide	--template	-T	NAME|FILE	bin/ttt:126,894	Put the text where the template says {{input}}.		0	10	8	19	0	8
+ask	--smart			bin/ttt:126,914	The older name of --think.		0		1		0	
+prompt	--smart			bin/ttt:126,914	The older name of --think.		0		1		0	
+dialog	--smart			bin/ttt:126,914	The older name of --think.		0		1		0	
+options	--smart			bin/ttt:126,914	The older name of --think.		0		1		0	
+judge	--smart			bin/ttt:126,914	The older name of --think.		0		1		0	
+decide	--smart			bin/ttt:126,914	The older name of --think.		0		1		0	
+code	--smart			bin/ttt:126,914	The older name of --think.		0		1		0	
+review	--smart			bin/ttt:126,914	The older name of --think.		0		1		0	
+chat	--smart			bin/ttt:126,914	The older name of --think.		0		1		0	
+ask	--think			bin/ttt:126,914	Let the model reason before it answers.	-k	6		16		2	
+prompt	--think			bin/ttt:126,914	Let the model reason before it answers.	-k	6		16		2	
+dialog	--think			bin/ttt:126,914	Let the model reason before it answers.	-k	6		16		2	
+options	--think			bin/ttt:126,914	Let the model reason before it answers.	-k	6		16		2	
+judge	--think			bin/ttt:126,914	Let the model reason before it answers.	-k	6		16		2	
+decide	--think			bin/ttt:126,914	Let the model reason before it answers.	-k	6		16		2	
+code	--think			bin/ttt:126,914	Let the model reason before it answers.	-k	6		16		2	
+review	--think			bin/ttt:126,914	Let the model reason before it answers.	-k	6		16		2	
+chat	--think			bin/ttt:126,914	Let the model reason before it answers.	-k	6		16		2	
+ask	--no-think			bin/ttt:126,915	Turn reasoning off for this call.		1		3		1	
+prompt	--no-think			bin/ttt:126,915	Turn reasoning off for this call.		1		3		1	
+dialog	--no-think			bin/ttt:126,915	Turn reasoning off for this call.		1		3		1	
+options	--no-think			bin/ttt:126,915	Turn reasoning off for this call.		1		3		1	
+judge	--no-think			bin/ttt:126,915	Turn reasoning off for this call.		1		3		1	
+decide	--no-think			bin/ttt:126,915	Turn reasoning off for this call.		1		3		1	
+code	--no-think			bin/ttt:126,915	Turn reasoning off for this call.		1		3		1	
+review	--no-think			bin/ttt:126,915	Turn reasoning off for this call.		1		3		1	
+chat	--no-think			bin/ttt:126,915	Turn reasoning off for this call.		1		3		1	
+ask	--fast			bin/ttt:126,917	The fast model, no reasoning.		0		1		0	
+prompt	--fast			bin/ttt:126,917	The fast model, no reasoning.		0		1		0	
+dialog	--fast			bin/ttt:126,917	The fast model, no reasoning.		0		1		0	
+options	--fast			bin/ttt:126,917	The fast model, no reasoning.		0		1		0	
+judge	--fast			bin/ttt:126,917	The fast model, no reasoning.		0		1		0	
+decide	--fast			bin/ttt:126,917	The fast model, no reasoning.		0		1		0	
+code	--fast			bin/ttt:126,917	The fast model, no reasoning.		0		1		0	
+review	--fast			bin/ttt:126,917	The fast model, no reasoning.		0		1		0	
+chat	--fast			bin/ttt:126,917	The fast model, no reasoning.		0		1		0	
+ask	--agent	-A	NAME|FILE	bin/ttt:76	Use an agent: one markdown file whose text is the system prompt.		0	5	2	8	0	2
+prompt	--agent	-A	NAME|FILE	bin/ttt:76	Use an agent: one markdown file whose text is the system prompt.		0	5	2	8	0	2
+dialog	--agent	-A	NAME|FILE	bin/ttt:76	Use an agent: one markdown file whose text is the system prompt.		0	5	2	8	0	2
+options	--agent	-A	NAME|FILE	bin/ttt:76	Use an agent: one markdown file whose text is the system prompt.		0	5	2	8	0	2
+judge	--agent	-A	NAME|FILE	bin/ttt:76	Use an agent: one markdown file whose text is the system prompt.		0	5	2	8	0	2
+decide	--agent	-A	NAME|FILE	bin/ttt:76	Use an agent: one markdown file whose text is the system prompt.		0	5	2	8	0	2
+code	--agent	-A	NAME|FILE	bin/ttt:76	Use an agent: one markdown file whose text is the system prompt.		0	5	2	8	0	2
+review	--agent	-A	NAME|FILE	bin/ttt:76	Use an agent: one markdown file whose text is the system prompt.		0	5	2	8	0	2
+chat	--agent	-A	NAME|FILE	bin/ttt:76	Use an agent: one markdown file whose text is the system prompt.		0	5	2	8	0	2
+ask	--agent-list			bin/ttt:76,81	Print the agents, and stop.		1		2		0	
+prompt	--agent-list			bin/ttt:76,81	Print the agents, and stop.		1		2		0	
+dialog	--agent-list			bin/ttt:76,81	Print the agents, and stop.		1		2		0	
+options	--agent-list			bin/ttt:76,81	Print the agents, and stop.		1		2		0	
+judge	--agent-list			bin/ttt:76,81	Print the agents, and stop.		1		2		0	
+decide	--agent-list			bin/ttt:76,81	Print the agents, and stop.		1		2		0	
+code	--agent-list			bin/ttt:76,81	Print the agents, and stop.		1		2		0	
+review	--agent-list			bin/ttt:76,81	Print the agents, and stop.		1		2		0	
+chat	--agent-list			bin/ttt:76,81	Print the agents, and stop.		1		2		0	
+ask	--mcp	-M	NAME|FILE	bin/ttt:88	Give the model tools: the servers of an MCP file.		0	4	1	11	0	2
+prompt	--mcp	-M	NAME|FILE	bin/ttt:88	Give the model tools: the servers of an MCP file.		0	4	1	11	0	2
+dialog	--mcp	-M	NAME|FILE	bin/ttt:88	Give the model tools: the servers of an MCP file.		0	4	1	11	0	2
+options	--mcp	-M	NAME|FILE	bin/ttt:88	Give the model tools: the servers of an MCP file.		0	4	1	11	0	2
+judge	--mcp	-M	NAME|FILE	bin/ttt:88	Give the model tools: the servers of an MCP file.		0	4	1	11	0	2
+decide	--mcp	-M	NAME|FILE	bin/ttt:88	Give the model tools: the servers of an MCP file.		0	4	1	11	0	2
+code	--mcp	-M	NAME|FILE	bin/ttt:88	Give the model tools: the servers of an MCP file.		0	4	1	11	0	2
+review	--mcp	-M	NAME|FILE	bin/ttt:88	Give the model tools: the servers of an MCP file.		0	4	1	11	0	2
+chat	--mcp	-M	NAME|FILE	bin/ttt:88	Give the model tools: the servers of an MCP file.		0	4	1	11	0	2
+ask	--max-steps		N	bin/ttt:88	With tools: ask the model at most N times.	-S	0		4		0	
+prompt	--max-steps		N	bin/ttt:88	With tools: ask the model at most N times.	-S	0		4		0	
+dialog	--max-steps		N	bin/ttt:88	With tools: ask the model at most N times.	-S	0		4		0	
+options	--max-steps		N	bin/ttt:88	With tools: ask the model at most N times.	-S	0		4		0	
+judge	--max-steps		N	bin/ttt:88	With tools: ask the model at most N times.	-S	0		4		0	
+decide	--max-steps		N	bin/ttt:88	With tools: ask the model at most N times.	-S	0		4		0	
+code	--max-steps		N	bin/ttt:88	With tools: ask the model at most N times.	-S	0		4		0	
+review	--max-steps		N	bin/ttt:88	With tools: ask the model at most N times.	-S	0		4		0	
+chat	--max-steps		N	bin/ttt:88	With tools: ask the model at most N times.	-S	0		4		0	
+ask	--max-tokens		N	bin/ttt:100	The limit of the answer, in tokens.	-N	3		5		1	
+prompt	--max-tokens		N	bin/ttt:100	The limit of the answer, in tokens.	-N	3		5		1	
+dialog	--max-tokens		N	bin/ttt:100	The limit of the answer, in tokens.	-N	3		5		1	
+options	--max-tokens		N	bin/ttt:100	The limit of the answer, in tokens.	-N	3		5		1	
+judge	--max-tokens		N	bin/ttt:100	The limit of the answer, in tokens.	-N	3		5		1	
+decide	--max-tokens		N	bin/ttt:100	The limit of the answer, in tokens.	-N	3		5		1	
+code	--max-tokens		N	bin/ttt:100	The limit of the answer, in tokens.	-N	3		5		1	
+review	--max-tokens		N	bin/ttt:100	The limit of the answer, in tokens.	-N	3		5		1	
+chat	--max-tokens		N	bin/ttt:100	The limit of the answer, in tokens.	-N	3		5		1	
+ask	--cutoff	-x	ok|warn|error|fail	bin/ttt:111	What an answer that the limit cut does.		1	1	4	3	1	1
+prompt	--cutoff	-x	ok|warn|error|fail	bin/ttt:111	What an answer that the limit cut does.		1	1	4	3	1	1
+dialog	--cutoff	-x	ok|warn|error|fail	bin/ttt:111	What an answer that the limit cut does.		1	1	4	3	1	1
+options	--cutoff	-x	ok|warn|error|fail	bin/ttt:111	What an answer that the limit cut does.		1	1	4	3	1	1
+judge	--cutoff	-x	ok|warn|error|fail	bin/ttt:111	What an answer that the limit cut does.		1	1	4	3	1	1
+decide	--cutoff	-x	ok|warn|error|fail	bin/ttt:111	What an answer that the limit cut does.		1	1	4	3	1	1
+code	--cutoff	-x	ok|warn|error|fail	bin/ttt:111	What an answer that the limit cut does.		1	1	4	3	1	1
+review	--cutoff	-x	ok|warn|error|fail	bin/ttt:111	What an answer that the limit cut does.		1	1	4	3	1	1
+chat	--cutoff	-x	ok|warn|error|fail	bin/ttt:111	What an answer that the limit cut does.		1	1	4	3	1	1
+ask	--as		plain|rich|html|json	bin/ttt:805,931	How the text looks.	-a	3		15		2	
+prompt	--as		plain|rich|html|json	bin/ttt:805,931	How the text looks.	-a	3		15		2	
+dialog	--as		plain|rich|html|json	bin/ttt:805,931	How the text looks.	-a	3		15		2	
+options	--as		plain|rich|html|json	bin/ttt:805,931	How the text looks.	-a	3		15		2	
+judge	--as		plain|rich|html|json	bin/ttt:805,931	How the text looks.	-a	3		15		2	
+decide	--as		plain|rich|html|json	bin/ttt:805,931	How the text looks.	-a	3		15		2	
+code	--as		plain|rich|html|json	bin/ttt:805,931	How the text looks.	-a	3		15		2	
+review	--as		plain|rich|html|json	bin/ttt:805,931	How the text looks.	-a	3		15		2	
+chat	--as		plain|rich|html|json	bin/ttt:805,931	How the text looks.	-a	3		15		2	
+ocr	--as		plain|rich|html|json	bin/ttt:805,931	How the text looks.	-a	3		15		2	
+asr	--as		plain|rich|html|json	bin/ttt:805,931	How the text looks.	-a	3		15		2	
+listen	--as		plain|rich|html|json	bin/ttt:805,931	How the text looks.	-a	3		15		2	
+duckeye	--as		plain|rich|html|json	bin/ttt:805,931	How the text looks.	-a	3		15		2	
+dialog	--via		zenity|terminal|browser|tk (image: chafa|jp2a|sixel|open|file)	bin/ttt:931	Where the answer or choice is shown.	-V	0		16		0	
+prompt	--via		zenity|terminal|browser|tk (image: chafa|jp2a|sixel|open|file)	bin/ttt:931	Where the answer or choice is shown.	-V	0		16		0	
+options	--via		zenity|terminal|browser|tk (image: chafa|jp2a|sixel|open|file)	bin/ttt:931	Where the answer or choice is shown.	-V	0		16		0	
+image	--via		zenity|terminal|browser|tk (image: chafa|jp2a|sixel|open|file)	bin/ttt:931	Where the answer or choice is shown.	-V	0		16		0	
+dialog	--json			bin/ttt:872	Machine-readable output.	-J	4		14		3	
+options	--json			bin/ttt:872	Machine-readable output.	-J	4		14		3	
+decide	--json			bin/ttt:872	Machine-readable output.	-J	4		14		3	
+classify	--json			bin/ttt:872	Machine-readable output.	-J	4		14		3	
+fits	--json			bin/ttt:872	Machine-readable output.	-J	4		14		3	
+disk	--json			bin/ttt:872	Machine-readable output.	-J	4		14		3	
+usage	--json			bin/ttt:872	Machine-readable output.	-J	4		14		3	
+changes	--json			bin/ttt:872	Machine-readable output.	-J	4		14		3	
+apps	--json			bin/ttt:872	Machine-readable output.	-J	4		14		3	
+status	--json			bin/ttt:872	Machine-readable output.	-J	4		14		3	
+top	--json			bin/ttt:872	Machine-readable output.	-J	4		14		3	
+models	--json			bin/ttt:872	Machine-readable output.	-J	4		14		3	
+load	--json			bin/ttt:872	Machine-readable output.	-J	4		14		3	
+unload	--json			bin/ttt:872	Machine-readable output.	-J	4		14		3	
+ask	--json			bin/ttt:872	Machine-readable output.	-J	4		14		3	
+prompt	--json			bin/ttt:872	Machine-readable output.	-J	4		14		3	
+code	--json			bin/ttt:872	Machine-readable output.	-J	4		14		3	
+review	--json			bin/ttt:872	Machine-readable output.	-J	4		14		3	
+judge	--json			bin/ttt:872	Machine-readable output.	-J	4		14		3	
+say	--json			bin/ttt:872	Machine-readable output.	-J	4		14		3	
+music	--json			bin/ttt:872	Machine-readable output.	-J	4		14		3	
+image	--json			bin/ttt:872	Machine-readable output.	-J	4		14		3	
+ask	--yaml			bin/ttt:893	As --json, one YAML document for each input.		1		3		1	
+prompt	--yaml			bin/ttt:893	As --json, one YAML document for each input.		1		3		1	
+code	--yaml			bin/ttt:893	As --json, one YAML document for each input.		1		3		1	
+review	--yaml			bin/ttt:893	As --json, one YAML document for each input.		1		3		1	
+options	--yaml			bin/ttt:893	As --json, one YAML document for each input.		1		3		1	
+image	--yaml			bin/ttt:893	As --json, one YAML document for each input.		1		3		1	
+say	--yaml			bin/ttt:893	As --json, one YAML document for each input.		1		3		1	
+music	--yaml			bin/ttt:893	As --json, one YAML document for each input.		1		3		1	
+classify	--yaml			bin/ttt:893	As --json, one YAML document for each input.		1		3		1	
+ask	--text		TEXT	bin/ttt:886	One input. Give it again for more.	-i	2		9		3	
+prompt	--text		TEXT	bin/ttt:886	One input. Give it again for more.	-i	2		9		3	
+code	--text		TEXT	bin/ttt:886	One input. Give it again for more.	-i	2		9		3	
+review	--text		TEXT	bin/ttt:886	One input. Give it again for more.	-i	2		9		3	
+options	--text		TEXT	bin/ttt:886	One input. Give it again for more.	-i	2		9		3	
+image	--text		TEXT	bin/ttt:886	One input. Give it again for more.	-i	2		9		3	
+say	--text		TEXT	bin/ttt:886	One input. Give it again for more.	-i	2		9		3	
+music	--text		TEXT	bin/ttt:886	One input. Give it again for more.	-i	2		9		3	
+dialog	--text		TEXT	bin/ttt:886	One input. Give it again for more.	-i	2		9		3	
+do	--text		TEXT	bin/ttt:886	One input. Give it again for more.	-i	2		9		3	
+chat	--text		TEXT	bin/ttt:886	One input. Give it again for more.	-i	2		9		3	
+classify	--text		TEXT	bin/ttt:886	One input. Give it again for more.	-i	2		9		3	
+ask	--file		FILE	bin/ttt:888,926	The whole file is one input (rerank, embed: one per line).	-f	3		14		4	
+prompt	--file		FILE	bin/ttt:888,926	The whole file is one input (rerank, embed: one per line).	-f	3		14		4	
+code	--file		FILE	bin/ttt:888,926	The whole file is one input (rerank, embed: one per line).	-f	3		14		4	
+review	--file		FILE	bin/ttt:888,926	The whole file is one input (rerank, embed: one per line).	-f	3		14		4	
+options	--file		FILE	bin/ttt:888,926	The whole file is one input (rerank, embed: one per line).	-f	3		14		4	
+image	--file		FILE	bin/ttt:888,926	The whole file is one input (rerank, embed: one per line).	-f	3		14		4	
+say	--file		FILE	bin/ttt:888,926	The whole file is one input (rerank, embed: one per line).	-f	3		14		4	
+music	--file		FILE	bin/ttt:888,926	The whole file is one input (rerank, embed: one per line).	-f	3		14		4	
+dialog	--file		FILE	bin/ttt:888,926	The whole file is one input (rerank, embed: one per line).	-f	3		14		4	
+do	--file		FILE	bin/ttt:888,926	The whole file is one input (rerank, embed: one per line).	-f	3		14		4	
+chat	--file		FILE	bin/ttt:888,926	The whole file is one input (rerank, embed: one per line).	-f	3		14		4	
+classify	--file		FILE	bin/ttt:888,926	The whole file is one input (rerank, embed: one per line).	-f	3		14		4	
+rerank	--file		FILE	bin/ttt:888,926	The whole file is one input (rerank, embed: one per line).	-f	3		14		4	
+embed	--file		FILE	bin/ttt:888,926	The whole file is one input (rerank, embed: one per line).	-f	3		14		4	
+ask	--batch		FILE	bin/ttt:889	Each line of FILE that is not empty is an input.	-b	3		14		4	
+prompt	--batch		FILE	bin/ttt:889	Each line of FILE that is not empty is an input.	-b	3		14		4	
+code	--batch		FILE	bin/ttt:889	Each line of FILE that is not empty is an input.	-b	3		14		4	
+review	--batch		FILE	bin/ttt:889	Each line of FILE that is not empty is an input.	-b	3		14		4	
+options	--batch		FILE	bin/ttt:889	Each line of FILE that is not empty is an input.	-b	3		14		4	
+image	--batch		FILE	bin/ttt:889	Each line of FILE that is not empty is an input.	-b	3		14		4	
+say	--batch		FILE	bin/ttt:889	Each line of FILE that is not empty is an input.	-b	3		14		4	
+music	--batch		FILE	bin/ttt:889	Each line of FILE that is not empty is an input.	-b	3		14		4	
+dialog	--batch		FILE	bin/ttt:889	Each line of FILE that is not empty is an input.	-b	3		14		4	
+do	--batch		FILE	bin/ttt:889	Each line of FILE that is not empty is an input.	-b	3		14		4	
+chat	--batch		FILE	bin/ttt:889	Each line of FILE that is not empty is an input.	-b	3		14		4	
+classify	--batch		FILE	bin/ttt:889	Each line of FILE that is not empty is an input.	-b	3		14		4	
+rerank	--batch		FILE	bin/ttt:889	Each line of FILE that is not empty is an input.	-b	3		14		4	
+embed	--batch		FILE	bin/ttt:889	Each line of FILE that is not empty is an input.	-b	3		14		4	
+ask	--batch-format		NAME	bin/ttt:889	lines, jsonl or yaml.		1		3		1	
+prompt	--batch-format		NAME	bin/ttt:889	lines, jsonl or yaml.		1		3		1	
+code	--batch-format		NAME	bin/ttt:889	lines, jsonl or yaml.		1		3		1	
+review	--batch-format		NAME	bin/ttt:889	lines, jsonl or yaml.		1		3		1	
+options	--batch-format		NAME	bin/ttt:889	lines, jsonl or yaml.		1		3		1	
+image	--batch-format		NAME	bin/ttt:889	lines, jsonl or yaml.		1		3		1	
+say	--batch-format		NAME	bin/ttt:889	lines, jsonl or yaml.		1		3		1	
+music	--batch-format		NAME	bin/ttt:889	lines, jsonl or yaml.		1		3		1	
+dialog	--batch-format		NAME	bin/ttt:889	lines, jsonl or yaml.		1		3		1	
+do	--batch-format		NAME	bin/ttt:889	lines, jsonl or yaml.		1		3		1	
+chat	--batch-format		NAME	bin/ttt:889	lines, jsonl or yaml.		1		3		1	
+classify	--batch-format		NAME	bin/ttt:889	lines, jsonl or yaml.		1		3		1	
+dialog	--out		FILE	bin/ttt:919	Where to write the result.		2		15		2	
+image	--out		FILE	bin/ttt:919	Where to write the result.		2		15		2	
+say	--out		FILE	bin/ttt:919	Where to write the result.		2		15		2	
+music	--out		FILE	bin/ttt:919	Where to write the result.		2		15		2	
+asr	--out		FILE	bin/ttt:919	Where to write the result.		2		15		2	
+ocr	--out		FILE	bin/ttt:919	Where to write the result.		2		15		2	
+listen	--out		FILE	bin/ttt:919	Where to write the result.		2		15		2	
+state	--out		FILE	bin/ttt:919	Where to write the result.		2		15		2	
+say	--play			bin/ttt:898	Play the audio when it is ready.		1		3		2	
+music	--play			bin/ttt:898	Play the audio when it is ready.		1		3		2	
+say	--volume		N	bin/ttt:899,900	With --play: how loud, 0 to 100.		1		1		0	
+music	--volume		N	bin/ttt:899,900	With --play: how loud, 0 to 100.		1		1		0	
+say	--voice		NAME	bin/ttt:896	Voice (default F1).		0		4		1	
+say	--voice-list			bin/ttt:942	Print the voices, and stop.		0		2		0	
+say	--lang			bin/ttt:897	Language (default auto).		0		0		0	
+say	--language			bin/ttt:897	Undocumented alias of --lang.		0		0		0	
+listen	--seconds	-s	N	bin/ttt:901	How long to record or the length (the short -s is not in the help).		0	0	3	0	1	0
+music	--seconds	-s	N	bin/ttt:901	How long to record or the length (the short -s is not in the help).		0	0	3	0	1	0
+music	--full			bin/ttt:885	A track three times as long.		0		0		1	
+asr	--timestamps			bin/ttt:928	Include times.		0		1		0	
+ocr	--engine		NAME	bin/ttt:929	tiiny or rapidocr.		0		3		0	
+ocr	--engine-list			bin/ttt:944	Print the engine names, and stop.		0		2		0	
+image	--transparent			bin/ttt:918	Transparent background.		0		1		0	
+image	--size		N|WxH	bin/ttt:924	The size of the picture, in pixels.		0		1		0	
+image	--steps		N	bin/ttt:925	How many sampling steps the device takes.		0		1		0	
+image	--sprite		N	bin/ttt:921	Make a sprite of N pixels on this computer (older name --px).		0		2		0	
+image	--px		N	bin/ttt:923	Older name of --sprite.		0		1		0	
+image	--tmp			bin/ttt:922	Write the picture to a temporary file only.		0		1		0	
+image	--open			bin/ttt:935	Open the picture with the desktop's program.		0		2		0	
+prompt	--dialog			bin/ttt:871	Ask and answer as ttt dialog does.		0		1		0	
+dialog	--choices		TEXT	bin/ttt:936,938	Give it twice or more: the dialog shows the choices.		2		2		0	
+dialog	--other			bin/ttt:940	Also take an answer that you type.		0		1		0	
+options	--other			bin/ttt:940	Also take an answer that you type.		0		1		0	
+options	--pick			bin/ttt:941	Show the choices and ask for one.	-p	2		6		2	
+options	-n		N	bin/ttt:903	Ask for exactly N choices, 2 to 9.		0		5		0	
+logs	-n		N	bin/ttt:903	How many lines.		0		5		0	
+changes	-n		N	bin/tiinychanges.py:113	Show the last N changes.		0		5		0	
+logs	--lines			bin/ttt:903	Undocumented alias of -n.		0		0		0	
+options	--lines			bin/ttt:903	Undocumented alias of -n.		0		0		0	
+ask	--librarian			bin/ttt:874	Ask a tiibrarian document corpus.		1		5		1	
+ask	--code		[DIR]	bin/ttt:911,913	Ask about the code in DIR.		1		6		1	
+ask	--topk		N	bin/ttt:875	With --librarian: passages to retrieve.		0		2		0	
+ask	--chars		N	bin/ttt:878	With --librarian: longest passage.		0		1		0	
+ask	--corpus		FILE	bin/ttt:880	With --librarian: tiibrarian's paths file.		0		1		0	
+ask	--raw			bin/ttt:877	With --librarian: show the passages only.		0		1		0	
+duckeye	--path		DIR	bin/ttt:906	Look in DIR.		0		3		1	
+do	--path		DIR	bin/ttt:906	Look in DIR.		0		3		1	
+duckeye	--dry-run			bin/ttt:882	Show the command; do not run it.		0		2		1	
+duckeye	--answer			bin/ttt:883	Answer from the command's output.		0		0		0	
+duckeye	--allow-where			bin/ttt:884	Let the command filter rows.		0		0		0	
+classify	--option		LABEL[=MEANING] / TEXT	bin/tiiny-routes.py:47; bin/tiiny-decide.py:207	Pick one. Give two or more (decide: 2 to 10).	-O	1		5		1	
+decide	--option		LABEL[=MEANING] / TEXT	bin/tiiny-routes.py:47; bin/tiiny-decide.py:207	Pick one. Give two or more (decide: 2 to 10).	-O	1		5		1	
+classify	--level		TEXT	bin/tiiny-routes.py:48	Score on a scale. Give 2 to 10.		0		3		0	
+decide	--criteria		TEXT	bin/tiiny-decide.py:208	Something to judge by. Repeat as needed.		1		1		0	
+decide	--response		FILE	bin/tiiny-decide.py:218	Parse a saved reply and do not call the device.		0		0		0	
+decide	--route		NAME	bin/tiiny-decide.py:209	Ask this model, not the loaded one.		0		0		0	
+models	--all			bin/ttt:927	Every model, or with list every terminal.		1		5		0	
+unload	--all			bin/ttt:927	Every model, or with list every terminal.		1		5		0	
+chat-list	--all			bin/ttt:927	Every model, or with list every terminal.		1		5		0	
+models	--available			bin/ttt:927	Undocumented alias of --all.		0		0		0	
+unload	--available			bin/ttt:927	Undocumented alias of --all.		0		0		0	
+chat-list	--available			bin/ttt:927	Undocumented alias of --all.		0		0		0	
+models	--aliases			bin/ttt:873	What each role name means on this device.		0		5		0	
+logs	--errors			bin/ttt:902	Errors only.		0		2		1	
+logs	--session		ID	bin/ttt:905	An older log session.		0		1		0	
+api	--post		JSON	bin/ttt:904	POST this body.		0		0		1	
+chat	--thread	-t	THREAD	bin/ttt:846,848,849	The thread.		0	9	0	5	0	1
+chat	--trusted	-Y		bin/ttt:851	Let the settings of a transcript file act, and sign them.		1	3	1	5	0	0
+chat	--untrusted	-U		bin/ttt:852	Go on without the settings of the transcript file.		1	3	1	1	0	0
+chat	--trust		VALUE	bin/ttt:853,855	The policy for the settings of a transcript file.		0		1		0	
+chat-save	--force			bin/tiiny-thread.py:189	Write over a file that exists.		0		3		0	
+chat-new	--name		NAME	bin/tiiny-thread.py:166	The thread's name.		0		1		0	
+config-add	--from		FILE	bin/tiiny-config.py:452	Name the device in this vendor config file.		0		1		0	
+config-add	--force			bin/tiiny-config.py:453	Replace a name that exists.		0		3		0	
+config-default	--none			bin/tiiny-config.py:457	Go back to the device tiiny is logged in to.		0		1		0	
+tutorial	--mock			bin/tiiny-tutorial.py:146	Start the mock device in a shell.		1		0		0	
+config-key	device			bin/config-keys.tsv	mirrors -C/--device							
+config-key	model			bin/config-keys.tsv	mirrors -m							
+config-key	quiet			bin/config-keys.tsv	mirrors -q							
+config-key	verbose			bin/config-keys.tsv	mirrors -v							
+config-key	restore			bin/config-keys.tsv	mirrors -R							
+config-key	volume			bin/config-keys.tsv	mirrors --volume							
+config-key	voice			bin/config-keys.tsv	mirrors --voice							
+config-key	say.lang			bin/config-keys.tsv	mirrors --lang							
+config-key	image.size			bin/config-keys.tsv	mirrors --size							
+config-key	image.steps			bin/config-keys.tsv	mirrors --steps							
+config-key	chat.think			bin/config-keys.tsv	mirrors --think							
+config-key	chat.max_tokens			bin/config-keys.tsv	mirrors --max-tokens							
+config-key	chat.cutoff			bin/config-keys.tsv	mirrors -x							
+config-key	chat.trust			bin/config-keys.tsv	mirrors --trust							
+config-key	tools.max_steps			bin/config-keys.tsv	mirrors --max-steps							

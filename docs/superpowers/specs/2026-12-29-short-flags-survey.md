@@ -1,0 +1,205 @@
+# Short forms for the common `ttt` flags: survey and proposal
+
+Date: 2026-12-29. Status: phase 1 (survey and proposal). No code, no tests. Author: Claude (TTt session).
+Measured on main `8bb899e`. The full table is `2026-12-29-short-flags-survey.tsv`, next to this file.
+
+## Intent
+
+Request, 2026-12-29: add short forms for common flags (`--file` to `-f`, `--batch` to `-b`, `--json` to `-J`, `--max-steps` to `-s`); look at all flags, find the ones that do not collide, and find the others that need a short form.
+
+Labels in this file: **M** = measured (I read the line, or ran a command on an empty home with no device). **I** = inferred.
+
+## Result in short
+
+| | |
+|---|---|
+| Flags surveyed | 84 distinct long or short spellings, in 337 rows (one row for each command and flag), plus 15 config keys that mirror a flag |
+| Taken short letters | 15: `A C M R T U Y h m n q s t v x` |
+| The four requested | 3 are free: `-f`, `-b`, `-J`. **`-s` collides** with `--seconds` (`ttt listen`, `ttt music`). Proposed: `-S` |
+| Shorts proposed | 12 (the four, and 8 for the most used flags) |
+| Left long on purpose | 2 of the top 10 by use (`--out`, `--code`), and every dangerous flag |
+| Forks for the owner | 2 (`--out`, and `-s`) |
+
+## How flags are parsed (M, `bin/ttt`)
+
+There are three layers. A short form can work in one layer and not in another. That is the main risk of phase 2.
+
+1. **Global loop, lines 72-166.** It runs over the whole line, before and after the command. It takes `-A -M -x -m -T -C -R -q -v`, `--max-steps`, `--max-tokens`, `--think`, `--smart`, `--no-think`, `--fast`, `--why`, `--keep`, `--device`. For `status`, `top` and `models` it leaves them alone (the words are the vendor CLI's). `-m` is rewritten to `--model` and moved behind the command (line 133), so no later parser learns `-m`.
+2. **Command loop, lines 842-946.** One `case` for all commands, run after the command word. It takes the long flags and these shorts: `-T`, `-s` (seconds), `-n` (with `--lines`), and, for `chat` only, `-t`, `-Y`, `-U`. Per-command refusals come later (`--as is for a command that prints text`, line 1041).
+3. **Helper parsers.** `tiiny-decide.py` (`decide`), `tiiny-routes.py` (`classify`, `state`), `tiiny-config.py` (`config`), `tiinychanges.py` (`changes`), `tiiny-thread.py` (`chat` verbs), `tiiny-tutorial.py`. These get the words **as typed**. `decide` (lines 781-826), `classify` (830-833) and `config` leave before the command loop (line 842). So a short form added only to layer 2 does not work on them.
+
+Where a flag may stand:
+
+| Place | Flags | M/I |
+|---|---|---|
+| Before or after the command | `-A -M -x -m -T -C -R -q -v --max-steps --max-tokens --think --smart --no-think --fast --device --why --keep` | M (read) |
+| After the command only | everything else, also `-s`, `-n`, `-t`, `-Y`, `-U` | M (read) |
+
+Facts that I ran (`ttt` on an empty home, `--help` or a bad flag, no device):
+
+- **Bundling does not exist.** `ttt -qv ask --help` gives `unknown command: -qv`, exit 2. `ttt -q -v ask --help` works. (M, run.) New shorts must not promise bundling either.
+- **Attached value exists for `-t` only** (`-t3`, line 849). `-m3`-style does not exist for any other flag. (M, read.)
+- **Defect D1: a missing value is an unbound variable, not usage.** `ttt say --voice` and `ttt listen -s` print `line 896: $2: unbound variable` and exit **1**. Exit 2 is the code for bad usage. `-m` and `-A` do it right (`-m needs a value`, exit 2). (M, run.) Many value flags of the command loop read `$2` with no check (27 lines assign `$2`). A new short form would copy this fault, so phase 2 fixes it in the same loop.
+- **Defect D2: `-s` is not in any help text.** `--seconds` is documented (`tiiny-help.py`, `listen` and `music`); `-s` and `--lines` are not. (M, read.)
+- **Defect D3: `--file` means two things.** On `rerank` and `embed`, `--file FILE` is the same as `--batch` (one input for each line). On every other command, `--file` is one whole input. (M, read: `tiiny-help.py`, `rerank`, `embed` and `IN_FILE`.)
+- **Defect D4: `--as json` and `--json` are two spellings.** On `decide`, `--as json` becomes `--json`. On `ask`, `prompt`, `code`, `review` and `options`, it sets `JSON=1`. On `ocr`, `asr`, `listen`, `duckeye`, `judge` and `chat`, it makes one object with the text in `result` (lines 797-815 and 970). (M, read.)
+
+## Short letters today (M)
+
+A letter is **taken** if any command or the global loop gives it a meaning.
+
+| Letter | Flag | Where | Concept |
+|---|---|---|---|
+| `-A` | `--agent` | global | agent |
+| `-C` | `--config` | global | which unit |
+| `-M` | `--mcp` | global | MCP file |
+| `-R` | `--restore` | global | put models back |
+| `-T` | `--template` | global, command loop, `decide` | template |
+| `-U` | `--untrusted` | `chat` | trust policy |
+| `-Y` | `--trusted` | `chat` | trust policy |
+| `-h` | `--help` | every command | help |
+| `-m` | `--model` | global | model |
+| `-n` | `--lines` | `options` (N choices), `logs` (lines), `changes` (changes) | a count of results |
+| `-q` | `--quiet` | global | hide progress |
+| `-s` | `--seconds` | `listen`, `music` | length in seconds |
+| `-t` | `--thread` | `chat` | thread |
+| `-v` | `--verbose` | global | show requests |
+| `-x` | `--cutoff` | global | cut answer |
+
+Also in the text of the code, but not ttt's: `-w`/`--where` (a duckeye word that `--allow-where` lets through, line 884 and `tiiny-duckeye.py:214`), and `-d`, `-y` (calls of the vendor CLI inside `ttt`, lines 1875 and 1904). A user never types these to ttt. I keep `-w` out of the new letters, so the two do not read alike.
+
+**Free lowercase:** `a b c d e f g i j k l o p r u w y z`. **Free uppercase:** `B D E F G H I J K L N O P Q S V W X Z`.
+
+Case pairs exist already (`-m`/`-M`, `-t`/`-T`). So `-a`/`-A` is in style. The pair `-r`/`-R` is not: `-R` unloads models, and a slip would do it. I do not use `-r`.
+
+## The four requested
+
+| Request | Letter | Result |
+|---|---|---|
+| `--file` to `-f` | free | **Proposed `-f`.** Note D3: on `rerank` and `embed` it keeps its meaning there (one input for each line). |
+| `--batch` to `-b` | free | **Proposed `-b`.** |
+| `--json` to `-J` | free | **Proposed `-J`.** Lowercase `-j` stays free for a later need. |
+| `--max-steps` to `-s` | **taken**: `--seconds` | `-s` is in use on `listen` and `music`, and a script may use it. Moving it breaks them. **Proposed `-S`** (uppercase: 4 uses in the docs, so rare, which is the house style). |
+
+A different cut would be: make `-s` mean steps and drop the seconds short. I do not propose it, because default 1 (nothing is removed) forbids it. It is a fork (below).
+
+## Proposal
+
+Rule used: one letter for one concept in every command that has the concept. Lowercase for flags used often, uppercase for rare ones. Usage = lines that name the long flag in `docs/tutorial.md`, `docs/manual.md` and `README.md` (M, `rg`, summed).
+
+| Long flag | Short | Usage | Commands | Why this letter |
+|---|---|---|---|---|
+| `--file FILE` | `-f` | 21 | 14 (input commands, `rerank`, `embed`, `classify`) | requested |
+| `--batch FILE` | `-b` | 21 | 14 | requested |
+| `--json` | `-J` | 21 | 22 | requested; the concept is the same in each |
+| `--max-steps N` | `-S` | 4 | 9 chat commands | `-s` taken (seconds) |
+| `--think` | `-k` | 24 | 9 chat commands | most used flag with no short. `-t`/`-T` are taken; `-r` is a hazard (see above); `-k` is a letter of "think" |
+| `--as FORM` | `-a` | 20 | 13 | first letter. `-A` is the agent, distinct by case as `-m`/`-M` are |
+| `--via NAME` | `-V` | 16 | 4 | `-v` is verbose. Uppercase because `-v` and `-V` read alike, and 4 commands only. I accept the near look-alike; the other free letters of "via" do not exist |
+| `--text TEXT` | `-i` | 14 | 12 | "input". `-t` is taken |
+| `--model-list` | `-L` | 11 | 17 | list of models. Uppercase: it prints and stops. The other list flags (`--voice-list`, `--engine-list`, `--agent-list`) stay long: they are other concepts |
+| `--pick` | `-p` | 10 | `options` | first letter |
+| `--max-tokens N` | `-N` | 9 | 9 chat commands | "N tokens". `-n` counts results, `-N` counts tokens: both are counts, so the pair is a judgment call (I) |
+| `--option TEXT` | `-O` | 7 | `decide`, `classify` | first letter. Same concept in both; `classify` takes `LABEL[=MEANING]` |
+
+That is 12 shorts: 4 requested, 8 more. **Top 10 by use with no short**, after the four: `--think` 24, `--as` 20, `--out` 19, `--via` 16, `--device` 14, `--text` 14, `--model-list` 11, `--pick` 10, `--max-tokens` 9, `--code` 8 (then `--librarian` and `--option` at 7). Of these:
+
+- `--device` is the long name of `-C`. It has a short already. Nothing to add.
+- `--out` and `--code` are left long (next section). I took `--option` (7) instead, as the next in the list.
+
+### Left long, and why (default 5)
+
+| Flag | Why |
+|---|---|
+| `--out FILE` | Writes a file anywhere and may replace one. Default 5 keeps it long. **Fork 1.** |
+| `--code [DIR]` | `-c` would sit next to `-C` (the unit). A slip would not be loud: `-C` takes a value, `-c` takes an optional directory. 8 uses, all in `ask` |
+| `--force` | Replaces a file (`chat save`, `config add`; `update` and `install` are coming) |
+| `--all` | On `unload`, it unloads every model. `config dir --all` (in flight) keeps the same word |
+| `--post JSON` | Writes to the device (`api`) |
+| `--trust VALUE` | Sets a security policy. `-Y` and `-U` exist already; I do not extend them |
+| `--open`, `--play`, `--volume` | Start a program or make sound; rare |
+| `--dry-run`, `--answer`, `--allow-where` | Rare; `--allow-where` permits raw SQL |
+| `--steps N` (image) | Not the same concept as `--max-steps`. It would need its own letter for 1 use |
+| `--librarian`, `--yaml`, `--batch-format`, `--agent-list`, `--engine`, the rest | 5 uses or fewer, or not typed often |
+
+`-s` for `--seconds` stays as it is, and phase 2 documents it (D2).
+
+## The same concept under two names (M, not renamed)
+
+| Concept | Spellings | Note |
+|---|---|---|
+| Which unit | `-C`, `--config` (NAME or FILE), `--device` (NAME) | one short, two long |
+| Output as JSON | `--json`, `--as json`, `--yaml`; `--batch-format yaml` is input | D4 |
+| One input from a file | `--file` (whole file), `--batch` (a line each), `--file` on `rerank`/`embed` (a line each) | D3 |
+| Reasoning | `--think`, `--smart` (older name); `--no-think`, `--fast` | `--smart` is in the global loop and the command loop (lines 126, 914) |
+| Image side size | `--sprite`, `--px` (older name) | |
+| Language | `--lang`, `--language` | `--language` is not in the help |
+| Every model | `--all`, `--available` | `--available` is not in the help |
+| A count | `-n`, `--lines` | three meanings of the count: choices, lines, changes |
+| A choice | `--option` (`decide`, `classify`), `--choices` (`dialog`), `--level` (`classify`) | three words for one idea |
+| Steps | `--max-steps` (model asked), `--steps` (image sampling) | same word, two concepts; the config keys are `tools.max_steps` and `image.steps` |
+| The model to ask | `--model` and `--route` (`decide`) | |
+| Length in seconds | `--seconds` (`listen` records, `music` makes) | one letter fits both |
+
+## In-flight tasks (default 7)
+
+- **`ttt update` (`--check`, `--force`):** `--force` stays long. `--check` is rare and exit code 5 is reserved for it. No letter reserved.
+- **`ttt install` (`--dir`, `--force`):** `--force` stays long. `--dir` writes outside ttt's folders, so it stays long too. No letter reserved. (`-d` stays free.)
+- **`ttt config dir --all`:** `--all` stays long (see above). No letter reserved.
+
+None of the three has a frequent concept, so I reserve nothing.
+
+## Phase 2: what would change
+
+Not started. It begins on the owner's message. Tests come first.
+
+**`bin/ttt`**
+
+- Global loop: add `-S` to the label at line 88, `-N` to line 100, `-k` to line 126. As with `-m` (line 133), rewrite each short to its long form and move it behind the command, so that no other parser learns it.
+- Command loop: add `-f|--file`, `-b|--batch`, `-J|--json`, `-a|--as`, `-V|--via`, `-i|--text`, `-L|--model-list`, `-p|--pick`. There is no `-f=VALUE` form (as for `-m` today).
+- Fix D1 in the same loop: each flag with a value checks `$#` and exits 2 with `ttt CMD: FLAG needs a value`. One helper function, not one line for each flag.
+- The `decide` block (lines 781-826, with its own `--as` scan) takes `-a`, `-J` and `-O` by the same rewrite, because `decide` reads its words as typed. `classify` and `tiiny-routes.py` get the same.
+- Place: `-f -b -J -a -V -i -L -p -O` stand after the command only, like their long forms. `-S -k -N` stand before or after, like theirs.
+
+**Helper `argparse` calls**
+
+- `tiiny-decide.py:207-221`: `-J`, `-O`. `-T` is there as the model.
+- `tiiny-routes.py:45-54` and `:270`: `-f`, `-b`, `-J`, `-O`.
+- `tiiny-options.py:137-141`: `-J`.
+- `tiinychanges.py:114`: `-J`.
+- The other helpers (`tiiny-ask.py`, `tiiny-chat.py`, `tiiny-duckeye.py`, `tiiny-librarian.py`, `tiiny-items.py`, `tiiny-show.py`) are called by ttt with long forms. They stay as they are.
+- Note: argparse accepts a bundle (`-fFILE`) and an abbreviation (`--fil`). The shell loop does not. To keep the two the same, set `allow_abbrev=False` as `tiiny-config.py` does, and say that a value is a separate word. (I)
+
+**`bin/tiiny-help.py`**
+
+- Change the flag strings: `JSON` to `-J, --json`, `IN_FILE` to `-f, --file FILE`, `IN_BATCH` to `-b, --batch FILE`, `IN_TEXT` to `-i, --text TEXT`, `AS` to `-a, --as ...`, `MAXSTEPS` to `-S, --max-steps N`, `MAXTOKENS` to `-N, --max-tokens N`, `SMART` to `-k, --think`, `--via`, `--pick`, `--option`. Add `-s, --seconds N` (D2).
+- Completion needs no new code: `flags_of` splits on `, `, so a short in the string is offered. The branches that test `prev in ("-T", "--template")` and the like gain the new shorts (`-a` for `--as`, `-V`, `-f`, `-b`).
+- Update `usage()` in `bin/ttt` (40 columns) and the `COMMON` text, which names the flags that stand before the command.
+
+**`bin/config-keys.tsv`**
+
+- No key changes. The help text of `chat.think`, `chat.max_tokens`, `tools.max_steps` may name the short (`as -k does`). Text only.
+
+**Docs**: `docs/manual.md` and the tutorial use the short only where it reads better. The long form stays in the first mention.
+
+**One data-driven test** (`tests/test_short_flags.py`)
+
+- Input: the TSV. Each row with a `short` or `proposed_short` gives (command, long, short).
+- For each row, the test builds one call per spelling, with a sample value for the metavariable, and runs both against the fake device (`tests/fakedevice.py`).
+- Pass when the exit code, stdout, stderr (with the flag word masked) and the requests that the fake device logged are equal.
+- Two more checks, from the same table: a short that stands where its long form may not (for example `-f` before the command) fails with the same exit code as the long form; and no letter belongs to two long flags unless the concept column says it is the same (this keeps the collision table true).
+- One extra case for D1: every flag with a value, given with no value, exits 2.
+- Exit codes: 0 ok, 1 failed, 2 bad usage, 3 missing, 4 answer cut; 5 is reserved by `ttt update --check`. The proposal changes none. D1 moves one case from 1 to 2.
+
+## Forks for the owner
+
+1. **`--out` to `-o`?** `--out` has 19 uses, the third most. A short would be natural. Default 5 says no short for a flag that writes outside ttt's folders. I follow the default. If you want `-o`: it is free, and `ttt` would write where you say, with a short word.
+2. **`-s` for `--max-steps` (requested) or `-S` (proposed)?** `-s` means seconds today, undocumented, but used. I propose `-S` and no change to `-s`. The other cut breaks a letter that works now.
+
+If I get no answer, phase 2 follows this file: `-S`, no `-o`.
+
+## Not measured
+
+- I ran no command against a device. Each "reads" above is from the source on `8bb899e`.
+- I did not run the vendor CLI. Its own short flags (`status`, `top`, `models`) are outside this table, and ttt passes those words on. A vendor release could add a letter that ttt then holds; ttt does not parse after those three words, so no clash is possible there. (I)
+- Usage counts are lines in three files. They show what the documents teach, not what people type.
