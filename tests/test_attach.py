@@ -638,6 +638,15 @@ def ocr_same():
         check("%s: ocr and ask -a use the same model and leave the same one loaded" % name,
               r[0] == 0 and r2[0] == 0 and [m for m, _ in got] == [m for m, _ in got2] and loaded == loaded2,
               (r, r2, got, got2, loaded, loaded2))
+    # Plan D7, on purpose: a second picture model is loaded. `ocr` swaps to its own model;
+    # `ask -a` keeps the loaded picture model, as it keeps it for any other question.
+    other = "Qwen/Qwen3.6-35B-A3B"
+    fakedevice.TYPES[other] = "Image-Text-to-Text"
+    r, got, loaded = run([other], [CHAT, OCR, other], "ocr", png)
+    r2, got2, loaded2 = run([other], [CHAT, OCR, other], "ask", "-a", png, "x")
+    check("a second picture model is loaded: ocr swaps to %s, ask -a keeps %s (plan D7)" % (OCR, other),
+          r[0] == 0 and r2[0] == 0 and loaded == [OCR] and loaded2 == [other]
+          and [m for m, _ in got] == [OCR] and [m for m, _ in got2] == [other], (r, r2, got, got2, loaded, loaded2))
     r, got, loaded = run([CHAT], [CHAT], "ocr", png)
     r2, got2, loaded2 = run([CHAT], [CHAT], "ask", "-a", png, "x")
     check("no picture model installed: both are exit 1 and neither changes the loaded model",
