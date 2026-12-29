@@ -85,6 +85,8 @@ ROLES = {
 # The voices of Supertone/supertonic-3, the first choice for `tts`. Another TTS
 # model has its own; the device refuses a voice the loaded model does not have.
 VOICES = ("F1", "F2", "F3", "F4", "F5", "M1", "M2", "M3", "M4", "M5")
+# The chat roles a device's `chat = "model id"` line in devices.toml puts first.
+CHAT_ROLES = ("fast", "coder", "ocr")
 LISTED_ROLES = ("fast", "smart", "coder", "embed", "rerank", "ocr", "image", "tts", "asr",
                 "music", "classify", "35b", "small")
 SAME_AS = {"instruct": "fast", "thinking": "smart", "voice": "tts", "speech": "asr"}
@@ -516,6 +518,7 @@ class Device:
     vendor_config: str = ""   # the vendor CLI file for this unit, if one was selected
     selected: bool = False
     queue: bool = True        # False for a router, which queues by itself
+    chat_first: str = ""      # devices.toml `chat`: the model fast, coder and ocr try first
 
     def __post_init__(self):  # every route to a Device passes here
         self.addr = check_address(self.addr)
@@ -782,10 +785,14 @@ class Device:
         return [m.get("model_id") or m.get("fullname") for m in items
                 if isinstance(m, dict) and (m.get("model_id") or m.get("fullname"))]
 
+    def roles(self, role):
+        """The models `role` can mean here, best first."""
+        role = SAME_AS.get(role, role)
+        return (((self.chat_first,) if self.chat_first and role in CHAT_ROLES else ()) + ROLES[role])
+
     def pick(self, role, installed):
         """The model `role` means on this device, or "" when none is installed."""
-        return user_alias(role) or next(
-            (m for m in ROLES[SAME_AS.get(role, role)] if m in installed), "")
+        return user_alias(role) or next((m for m in self.roles(role) if m in installed), "")
 
     def resolve_model(self, name):
         """A model id for a user's alias, a role name, or (unchanged) a model id."""
@@ -793,7 +800,7 @@ class Device:
             return user_alias(name) or name
         model = self.pick(name, self.installed())
         if not model:
-            first = ROLES[SAME_AS.get(name, name)][0]
+            first = self.roles(name)[0]
             raise DeviceError("no %s model on %s: %s is not installed, nor any other; get it "
                               "with:  %s" % (name, self.label, first, self.download_hint(first)),
                               "not-installed")
@@ -1337,7 +1344,8 @@ def _named(name):
     if not key:
         raise DeviceError("device '%s' has no key: no vendor config %s, and no pcsvr "
                           "<serial>.json for it" % (name, path), "config")
-    return Device(addr, key, source, name, vendor_config=path if has_vendor else "", selected=True)
+    return Device(addr, key, source, name, vendor_config=path if has_vendor else "", selected=True,
+                  chat_first=str(entry.get("chat") or ""))
 
 
 def _resolves(host):
@@ -1580,10 +1588,10 @@ def _cli(argv):
                 loaded = [] if want else d.chat_models()
                 first = (d.resolve_model(want) if want else loaded[0] if loaded
                          else d.pick(os.environ.get("TTT_CHAT_ROLE") or "fast", have))
-                ids = [m for r in ("fast", "smart", "coder") for m in ROLES[r] if m in have]
+                ids = [m for r in ("fast", "smart", "coder") for m in d.roles(r) if m in have]
                 ids = [m for m in dict.fromkeys(([first] if first else []) + ids)]
             else:
-                ids = [m for m in ROLES[role] if m in have]
+                ids = [m for m in d.roles(role) if m in have]
                 if user_alias(role) and user_alias(role) not in ids:
                     ids.insert(0, user_alias(role))  # the user's own line for this role
             for m in ids:

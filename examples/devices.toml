@@ -6,6 +6,8 @@
 #   serial : the physical unit's serial — verified against :39218/device.json
 #            before switching, so a DHCP reassignment can't target the wrong box
 #   ip     : optional pinned address, used only when UDP discovery misses the unit
+#   chat   : optional model id that `fast`, `coder` and `ocr` try first on this unit,
+#            when it is installed; without it they keep the global order
 
 [[device]]
 name   = "device-a"
@@ -15,3 +17,4 @@ serial = "TNYM00000000000000A"
 name   = "device-b"
 serial = "TNYM00000000000000B"
 # ip   = "192.0.2.144"   # uncomment to pin when discovery is unreliable
+# chat = "Qwen/Qwen4-35B-A3B"
