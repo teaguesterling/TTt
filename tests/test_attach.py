@@ -118,7 +118,7 @@ def text():
     with open(os.path.join(h.root, "latin.txt"), "wb") as f:
         f.write(b"caf\xe9\n")
     for name, why in (("missing.txt", "no such file"), (".", "is a folder"), ("pipe.txt", "is not a regular file"),
-                      ("nul.bin", "is not text"), ("latin.txt", "is not text"), ("big.txt", "96 KiB")):
+                      ("nul.bin", "is not text"), ("latin.txt", "is not text"), ("big.txt", "1 MiB")):
         n = len(dev.requests)
         r = h.ttt("ask", "-a", os.path.join(h.root, name), "hi", env=env)      # a read of the FIFO would time out
         check("ask -a %s: exit 2, the reason, and the device is not asked" % name,
@@ -644,7 +644,30 @@ def ocr_same():
           r[0] == 1 and r2[0] == 1 and loaded == loaded2 == [CHAT], (r, r2, loaded, loaded2))
 
 
-GROUPS = {f.__name__: f for f in (text, at, picture, model, words, trust, picture_checks, ocr_same)}
+def big():
+    print("== a long message: the text goes to the device whole ==")
+    h = Work()
+    dev = FakeDevice(running=[CHAT]).start()
+    env = h.legacy(dev)
+    f96 = h.write("f96.txt", "x" * (96 * 1024))
+    typed = "y" * 40000
+    r, c = sent(h, dev, env, "ask", "-a", f96, typed)
+    check("a 96 KiB file and 40 KB of typed text reach the device",
+          r[0] == 0 and c and c[-1] == typed + "\n\n" + block("f96.txt", "x" * (96 * 1024)), (r[0], r[2][-200:], [len(x) for x in c]))
+    r, c = sent(h, dev, env, "prompt", "-a", f96, stdin=typed)
+    check("a 96 KiB file and 40 KB on stdin reach the device",
+          r[0] == 0 and c and c[-1] == typed + "\n\n" + block("f96.txt", "x" * (96 * 1024)), (r[0], r[2][-200:], [len(x) for x in c]))
+    r, c = sent(h, dev, env, "prompt", stdin="z" * 300000)
+    check("300 KB on stdin with no attachment reaches the device",
+          r[0] == 0 and c and c[-1] == "z" * 300000, (r[0], r[2][-200:], [len(x) for x in c]))
+    f1m = h.write("f1m.txt", "w" * (1024 * 1024))
+    r, c = sent(h, dev, env, "ask", "-a", f1m, "go")
+    check("1 MiB of text in all is the limit, and it is sent",
+          r[0] == 0 and c and c[-1] == "go\n\n" + block("f1m.txt", "w" * (1024 * 1024)), (r[0], r[2][-200:], [len(x) for x in c]))
+    dev.stop()
+
+
+GROUPS = {f.__name__: f for f in (big, text, at, picture, model, words, trust, picture_checks, ocr_same)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
