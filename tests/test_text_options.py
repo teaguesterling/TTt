@@ -610,6 +610,18 @@ def fast():
     r, run = loaded("ask", "--agent", "thinker", "--fast", "why?")
     check("an agent's model wins over --fast", r[0] == 0 and run == [think_model], (r, run))
 
+    dev = FakeDevice(running=[CHAT], installed=roles).start()
+    env = h.legacy(dev)
+    h.ttt("config", "set", "model", think_model, env=env)
+    r = h.ttt("decide", "--model-list", env=env)
+    check("decide --model-list: the setting model is first (the base of the next cases)",
+          r[0] == 0 and r[1].split()[:1] == [think_model], r)
+    for word in ("--fast", "--think"):
+        r = h.ttt("decide", "--model-list", "--", word, env=env)
+        check("decide --model-list: the question word %s after -- is no flag, the setting model stays first" % word,
+              r[0] == 0 and r[1].split()[:1] == [think_model], r)
+    dev.stop()
+
     dev = FakeDevice(running=[think_model], installed=roles).start()
     env = h.legacy(dev)
     r = h.ttt("ask", "--fast", "why?", env=env)
