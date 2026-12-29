@@ -188,7 +188,7 @@ def package_shape(tmp):
     bad = [n for n, (mode, owner) in member.items()
            if owner != "root/root" or (mode[0] == "-" and mode[1:] not in ("rwxr-xr-x", "rw-r--r--")) or (mode[0] == "d" and mode[1:] != "rwxr-xr-x")]
     check("every member is root:root, files 0755 or 0644, folders 0755", not bad, bad[:5])
-    tracked = run(["git", "-C", repo, "ls-tree", "-r", "HEAD", "--", "bin", "share", "examples/duckeye-card.md"]).stdout.splitlines()
+    tracked = run(["git", "-C", repo, "ls-tree", "-r", "HEAD", "--", "bin", "share", "examples/duckeye-card.md", "docs/tutorial.md"]).stdout.splitlines()
     execbit = {"usr/lib/ttt/" + ln.split("\t")[1]: ln.split()[0] == "100755" for ln in tracked}
     wrong = [n for n, x in execbit.items() if n in member and (member[n][0] == "-rwxr-xr-x") != x]
     check("a file is executable exactly when git says so, and bin/ttt is", not wrong and member["usr/lib/ttt/bin/ttt"][0] == "-rwxr-xr-x", wrong)
