@@ -175,10 +175,24 @@ def trace(text):
         print("ttt: " + text, file=sys.stderr, flush=True)
 
 
+def config_home():
+    """The folder XDG_CONFIG_HOME names, else ~/.config."""
+    return os.environ.get("XDG_CONFIG_HOME") or _expand("~/.config")
+
+
+def models_path():
+    """The user's `alias = model id` file."""
+    return os.environ.get("TTT_MODELS") or os.path.join(config_home(), "ttt/models")
+
+
+def state_root():
+    """The folder `ttt state` and `ttt chat` keep their files in."""
+    return os.path.join(os.environ.get("XDG_STATE_HOME") or _expand("~/.local/state"), "ttt")
+
+
 def user_aliases():
     """Every name in the user's ttt/models file, for completion."""
-    path = os.environ.get("TTT_MODELS") or os.path.join(
-        os.environ.get("XDG_CONFIG_HOME") or _expand("~/.config"), "ttt/models")
+    path = models_path()
     names = []
     try:
         with open(path, encoding="utf-8") as f:
@@ -193,8 +207,7 @@ def user_aliases():
 
 def user_alias(name):
     """The user's own `alias = model id` line in ttt/models, or ""."""
-    path = os.environ.get("TTT_MODELS") or os.path.join(
-        os.environ.get("XDG_CONFIG_HOME") or _expand("~/.config"), "ttt/models")
+    path = models_path()
     try:
         with open(path, encoding="utf-8") as f:
             for line in f:
@@ -454,7 +467,7 @@ def _vendor_key(path):
 
 
 def _registry():
-    path = os.path.join(os.environ.get("XDG_CONFIG_HOME") or _expand("~/.config"), DEVICES_TOML)
+    path = os.path.join(config_home(), DEVICES_TOML)
     if not os.path.exists(path):
         return {}
     try:
@@ -943,8 +956,7 @@ class Device:
         name = re.sub(r"[^A-Za-z0-9._-]", "_", self.name or self.addr)
         if name.startswith("."):
             name = "_" + name[1:]
-        root = os.environ.get("XDG_STATE_HOME") or _expand("~/.local/state")
-        return os.path.join(root, "ttt", name + ".models")
+        return os.path.join(state_root(), name + ".models")
 
     def load_state(self, ids):
         """Make `ids` the loaded set -> (stopped, started). A model that is not

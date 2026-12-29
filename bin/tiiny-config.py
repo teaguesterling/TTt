@@ -7,6 +7,7 @@
     ttt config remove NAME
     ttt config list | keys         the settings that are set; every setting
     ttt config get KEY | set KEY VALUE | unset KEY
+    ttt config dir [--all]         the folder of the config file; --all, every place
 
 It keeps no store of its own. A named unit is the vendor's config file under
 another name (~/.local/tiiny/NAME.json, what `-C NAME` reads), and the default is
@@ -344,6 +345,17 @@ def shell_default():
     return env if "TTT_DEVICE" not in sources() and env != file_default() else ""
 
 
+def where(args):
+    """Print paths. Nothing is made or opened."""
+    folder = os.path.dirname(settings_file())
+    if not args.all:
+        print(folder)
+        return
+    for label, path in (("config", folder), ("devices", os.path.join(t.config_home(), t.DEVICES_TOML)),
+                        ("models", t.models_path()), ("state", t.state_root())):
+        print("%-8s%s" % (label, path))
+
+
 def show(_args):
     names, default = t.known_devices(), file_default()
     for name in names:
@@ -459,6 +471,9 @@ def main():
     r = sub.add_parser("remove", add_help=False, allow_abbrev=False)
     r.add_argument("name")
     r.set_defaults(fn=remove)
+    w = sub.add_parser("dir", add_help=False, allow_abbrev=False)
+    w.add_argument("--all", action="store_true")
+    w.set_defaults(fn=where)
     for word, fn, names in (("list", listing, ()), ("keys", keys, ()), ("get", get, ("key",)),
                             ("set", set_, ("key", "value")), ("unset", unset, ("key",))):
         c = sub.add_parser(word, add_help=False, allow_abbrev=False)
