@@ -1429,6 +1429,35 @@ A key on two lines: the later line wins, with a warning that names both lines. B
 
 A device name with a dot whose last part starts a setting, such as `kitchen.image`, cannot have device keys. `ttt` says so.
 
+### Updating ttt
+
+```text
+$ ttt update            # bring the git checkout up to origin/main
+$ ttt update --check    # only report; change nothing
+$ ttt install           # link ~/.local/bin/ttt to this checkout
+$ ttt --version         # 0.1.0 (8bb899e)
+```
+
+`ttt update` fetches `origin` and fast-forwards to `origin/main`. It prints the old and the new short commit, then the subject of each new commit (the first 20, then a count). It changes tracked files only. It never runs `reset`, `stash`, `clean` or a forced checkout, and it never touches an untracked file. It has no timer, and no other command calls it.
+
+It refuses, prints one line that says why, and exits 1 when:
+
+- tracked files have changes;
+- the branch has commits that `main` lacks (it is not a fast-forward);
+- the checkout has no `origin`, or `HEAD` is not on a branch;
+- the fetch fails (the line does not show the remote URL; `-v` shows git's own text);
+- the checkout is not yours.
+
+A change that you pull cannot run code during the update: every `git` call turns off hooks (also those of a global `core.hooksPath`), `fsmonitor`, submodule steps and `ext::` remotes. The new `bin/ttt` runs the next time you start it.
+
+When `ttt` runs from the Debian package, `ttt update` does not fetch. It prints the line that updates the package, and exits 0.
+
+`ttt install` makes `~/.local/bin/ttt` a link to this checkout's `bin/ttt`. If the link is already right, it says `already installed`. If another link or a file is there, it says what, and stops; `--force` replaces a file or link, not a folder. `--dir DIR` uses another folder, which must exist. It tells you if the folder is not in your `PATH`. It does not use `sudo`, the network or your shell profile.
+
+`ttt --version` prints the `VERSION` file and the short commit, with `-dirty` after the commit if tracked files have changes. For the package it prints the package version.
+
+Exit codes of `update`: 0 done or current, 1 refused or failed, 2 wrong usage, **5** (`--check` only) behind `origin/main`. Codes 3 and 4 are not used by these commands.
+
 ### Tab completion
 
 ```text

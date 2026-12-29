@@ -373,7 +373,8 @@ def safety():
     miss = [(c, g) for c in calls for g in GUARDS if "-c " + g not in c]
     check("every git call carries hooksPath, fsmonitor, submodule.recurse and ext-protocol flags",
           calls and not miss, miss[:3])
-    bad = [c for c in calls if re.search(r"\b(reset|stash|clean|rebase|pull|submodule)\b", c)
+    bare = [re.sub(r"-c \S+", "", c) for c in calls]
+    bad = [c for c in bare if re.search(r"\b(reset|stash|clean|rebase|pull|submodule)\b", c)
            or "checkout -f" in c or "--force" in c]
     check("no reset, stash, clean, rebase, pull, submodule or forced checkout", calls and not bad, bad)
     check("no tags fetched", fetches and all("--no-tags" in c for c in fetches), fetches)
