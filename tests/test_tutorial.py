@@ -161,7 +161,22 @@ def page():
     check("explain ends with a pointer to the command's own help", "ttt ask --help" in ex[1], ex[1][-200:])
     out = r.run("tutorial", "8")
     ex = r.run("tutorial", "explain")
-    check("explain on a step with no command block shows the whole step", "fastmcp" in ex[1], ex)
+    check("explain on step 8 shows its sample output, with the line of the tool", "The tool said: " in ex[1], ex)
+    # Step 8 had no command before the example MCP server: the same page without its command is that case
+    t8 = tempfile.TemporaryDirectory()
+    shutil.copytree(os.path.join(REPO, "bin"), os.path.join(t8.name, "bin"), symlinks=True)
+    os.makedirs(os.path.join(t8.name, "docs"))
+    with open(PAGE) as f:
+        page = f.read()
+    head, _, rest = page.partition("## 8. Give the model tools")
+    body, _, tail = rest.partition("## 9. ")
+    body = re.sub(r"```bash\n.*?```\n\n```text\n.*?```\n\n", "", body, flags=re.S)
+    with open(os.path.join(t8.name, "docs", "tutorial.md"), "w") as f:
+        f.write(head + "## 8. Give the model tools" + body + "## 9. " + tail)
+    r8 = Reader(t8.name)
+    r8.run("tutorial", "8")
+    ex8 = r8.run("tutorial", "explain")
+    check("explain on a step with no command block shows the whole step", "fastmcp" in ex8[1] and "```" not in ex8[1], ex8)
     out = r.run("tutorial", "8")
     check("a relative link is spelled out, not left as markdown",
           "](" not in out[1] and "docs/manual.md, section " in out[1], out[1][:600])
