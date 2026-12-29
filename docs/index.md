@@ -120,6 +120,7 @@ details. `ttt do` will move to a plugin, so the help no longer lists it.
 | `-T NAME\|FILE` | Put the text in a template, at `{{input}}`. | text commands |
 | `-A NAME\|FILE` | Use an agent: a markdown file whose text is the system prompt. | the nine chat commands |
 | `-M NAME\|FILE` | Give the model tools from an MCP file. | the nine chat commands |
+| `-a FILE`, `--attach FILE` | Send a text file or a picture with the text. `@./path` in the text does the same. | `ask`, `prompt`, `dialog` |
 | `--text`, `--file`, `--batch FILE` | Give more than one input. | text commands |
 | `--json`, `--yaml` | One record for each input. | where there is one result for each input |
 | `-R` | Afterwards, load again the models that the device unloaded. | commands that load a model |

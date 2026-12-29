@@ -523,6 +523,76 @@ ttt chat: secret values removed from the text: OPENAI_API_KEY
 - ttt does not read a thread file of more than 64 MiB.
 - `ttt chat fg` and `ttt chat bg` are kept for a later version. They do nothing now.
 
+### Attachments: `--attach` and `@path`
+
+`ask`, `prompt` and `dialog` can send a file with the text. Give the file with `-a FILE` or `--attach FILE`, or write `@path` in the text.
+
+- **A text file** goes after your text as a fenced block. The first line of the fence holds the file name. The fence is longer than each run of backticks in the file.
+- **A picture** is a file that ends in `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif` or `.bmp`. It goes to a model that reads pictures. When a text-only model is loaded, ttt loads a picture model in its place and says so on stderr; `-q` hides that line. The picture model stays loaded.
+- **Any other file** is exit 2. For a document, use `ttt duckeye FILE | ttt ask …`.
+- **A text file above 1 MiB** is exit 2.
+- **`-a` can be given again.** The blocks follow in the order given.
+- **`@path`** is a word of the typed text that starts with `@./`, `@../`, `@/` or `@~/`. ttt replaces the word with the file name and attaches the file. Put a space before a mark such as `?`, or the mark is part of the name. A word such as `@name` or `me@example.com` stays text.
+- **ttt reads `@path` only in the words you type as arguments.** Text from stdin, `--text`, `--file`, `--batch` and a template is never searched. So text from another program cannot make ttt read a file. To attach a file there, use `-a`.
+- **A missing file, a folder or a pipe** is exit 2, before the device is asked.
+- **With many inputs** (`--batch`, or more than one `--text`), each input gets each attachment.
+- **Not with `--code`, `--path`, `--librarian`, or `-A code` and `-A librarian`.** That is exit 2. These start a helper program, and the arguments of a program can be read by other users of the computer.
+- **Other commands** (`say`, `image`, `options` and the rest) give exit 2 with `-a`. `ttt chat` takes `--attach` in a later version.
+
+The transcripts below are from the mock device, so the answers are canned. The first line of each block is the command; `[exit N]` is the exit code. In a real run, ttt puts the file in the message.
+
+Send one text file:
+
+```text
+$ ttt ask -a recipe.txt "how long does the recipe take?"
+```
+
+```text
+Cook the lentils with an onion and a carrot for 30 minutes. Add salt.
+```
+
+*exit 0*
+
+Name two files in the text with `@path`. The words `@./recipe.txt` and `@./menu.md` become `recipe.txt` and `menu.md`, and both files are attached:
+
+```text
+$ ttt ask "is @./recipe.txt good for @./menu.md ?"
+```
+
+```text
+Cook the lentils with an onion and a carrot for 30 minutes. Add salt.
+```
+
+*exit 0*
+
+Text from a pipe is never searched. The word `@./recipe.txt` stays text, and no file is read:
+
+```text
+$ echo "see @./recipe.txt" | ttt ask -
+```
+
+```text
+Cook the lentils with an onion and a carrot for 30 minutes. Add salt.
+```
+
+*exit 0 (the canned answer comes from the word `recipe`; no file was attached)*
+
+A file that cannot go is exit 2, and the device is not asked:
+
+```text
+$ ttt ask -a missing.txt hi
+$ ttt ask -a /bin/true hi
+$ ttt ask --code -a recipe.txt hi
+```
+
+```text
+ttt ask: --attach: no such file: missing.txt
+ttt ask: --attach: /bin/true is not text; for a document, try: ttt duckeye FILE | ttt ask …
+ttt ask: --attach and @path do not go with --code, --path or --librarian, or an agent that is one of them
+```
+
+*each command: exit 2, the message on stderr*
+
 ## Files and code
 
 `review` is a first-pass review of one file, with line numbers. Treat each finding as unverified.
