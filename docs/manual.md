@@ -1374,6 +1374,7 @@ This transcript is from a test home with one named device and no real device beh
 - `ttt config keys` prints every setting. `ttt config list` prints the settings that are set, each with its source: `environment`, `file (line N)` or `device NAME (line N)`.
 - `ttt config get KEY` prints one value. With no value it prints nothing, and the exit code is 1.
 - `ttt config set KEY VALUE` and `ttt config unset KEY` change the file. Every other line keeps its bytes. With `-C NAME` or `--device NAME` on the command line, they change the setting of that device only.
+- `ttt config dir` prints the folder that holds the config file, on one line, even if it does not exist yet. `ttt config dir --all` prints a labelled line for `config`, `devices`, `models` and `state`. It makes no folder and reads no file.
 - You can also edit the file by hand. `#` starts a comment line. Quotes around a value are removed.
 
 **The order of values.** A flag wins over the environment. The environment wins over a key for the device in use (`device.NAME.KEY`). That key wins over the general key. The general key wins over the built-in default. The device in use is the one that `-C NAME`, `--device NAME`, `TTT_DEVICE` or the `device` setting names. With `-C FILE`, no device key applies.
