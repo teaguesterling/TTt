@@ -848,7 +848,7 @@ ERRORS=0; N_ARG=""; POST_ARG=""; SESSION_ARG=""; VOICE_ARG=""; LANG_ARG=""; PLAY
 CHOICES=(); PICK_OTHER=0; PICK=0
 TEXT_ARGS=(); FILE_ARGS=(); BATCH_ARG=""; BATCH_FORMAT=""; YAML=0
 AS_ARG=""; VIA_ARG=""; OPEN=0; LIBRARIAN=0; TOPK_ARG=""; RAW=0; CHARS_ARG=""; CORPUS_ARG=""; CODE=0; PATH_SET=0; JSON=0; ALIASES=0
-THREAD_ARG=""; THREAD_SET=0; DASH_FIRST=0
+THREAD_ARG=""; THREAD_SET=0; DASH_FIRST=0; SCAN_N=-1
 while [ $# -gt 0 ]; do
   # -t names the thread of ttt chat: a number, +, +NAME, -, a name or a path.
   case "$cmd:$1" in
@@ -953,6 +953,7 @@ while [ $# -gt 0 ]; do
     --model-list) LIST_ARG=model; shift;;
     --engine-list) LIST_ARG=engine; shift;;
     --) shift; [ ${#ARGS[@]} -gt 0 ] || DASH_FIRST=1
+        SCAN_N=${#ARGS[@]}         # the words after -- are text: no @path in them
         ARGS+=("$@"); break;;      # the rest is text, also a word like --play
     *) ARGS+=("$1"); shift;;
   esac
@@ -965,6 +966,8 @@ unset TTT_ATTACH TTT_PICTURES
 case "$cmd" in
   ask|prompt|dialog)
     _a=(); for _w in ${ATTACH[@]+"${ATTACH[@]}"}; do _a+=("--attach=$_w"); done
+    _scan=(); [ "$SCAN_N" -lt 0 ] || _scan=("--scan=$SCAN_N")
+    _a+=(${_scan[@]+"${_scan[@]}"})
     _out="$("$PY" "$HERE/tiiny-attach.py" files "$cmd" ${_a[@]+"${_a[@]}"} -- ${ARGS[@]+"${ARGS[@]}"})" || exit $?
     { IFS= read -r TTT_ATTACH; IFS= read -r _n; } <<<"$_out"
     # A picture goes to a model that reads pictures (tiinylib.require_picture_model).
@@ -976,7 +979,7 @@ case "$cmd" in
       echo "ttt ask: --attach and @path do not go with --code, --path or --librarian, or an agent that is one of them" >&2; exit 2
     fi
     if [ "$TTT_ATTACH" != "[]" ] && [ ${#ARGS[@]} -gt 0 ]; then
-      mapfile -d '' -t ARGS < <("$PY" "$HERE/tiiny-attach.py" words "${ARGS[@]}")
+      mapfile -d '' -t ARGS < <("$PY" "$HERE/tiiny-attach.py" words ${_scan[@]+"${_scan[@]}"} "${ARGS[@]}")
     fi
     export TTT_ATTACH;;
   chat) [ ${#ATTACH[@]} -eq 0 ] || { echo "ttt chat: --attach (-a) is not built for ttt chat yet" >&2; exit 2; };;

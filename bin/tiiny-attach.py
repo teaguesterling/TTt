@@ -12,8 +12,10 @@
         A picture is not text: tiinylib sends it beside the text.
 
 An @path is a word that starts with @./, @../, @/ or @~/. Only the words that a
-person typed as arguments come here, so text from a pipe, a file or a template
-can never name a file to read.
+person typed as arguments come here (a command substitution is typed text), and
+not the words after `--`. A text from a pipe, --file or a template is never searched.
+An @path reads a regular file inside the current folder tree only; -a has no such rule.
+Both -a and @path obey the deny list (deny_rule).
 """
 import json
 import os
@@ -26,7 +28,13 @@ import tiinylib  # noqa: E402
 
 AT = re.compile(r"@(?:\./|\.\./|/|~/)\S*\Z")
 MARKS = ".,;:!?)]}'\""          # after a path in a sentence; not part of it
-MAX_TEXT = 1024 * 1024
+MAX_TEXT = 96 * 1024            # all text attachments of one message; the message goes in one environment string
+SECRET_DIRS = (".ssh", ".config", ".codex", ".pi", ".gnupg")      # under the home folder
+SECRET_TREES = ("/root", "/etc/borgmatic.d")
+SECRET_FILES = ("/etc/shadow",)
+SECRET_ENDS = (".env", ".pem", ".key")
+SECRET_STARTS = ("token", "secret", "id_rsa")
+SECRET_NAMES = ("auth.json", "models.json")
 
 
 class Refused(Exception):
@@ -35,6 +43,43 @@ class Refused(Exception):
 
 def shown(path):
     return re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", path)
+
+
+def too_large(what):
+    return "%s: the text attachments of one message must total at most 96 KiB" % what
+
+
+def under(path, folder):
+    return path == folder or path.startswith(folder.rstrip("/") + "/")
+
+
+def deny_rule(real, home):
+    """The rule of the deny list that a resolved path matches, or None. Reads nothing."""
+    homes = {home, os.path.realpath(home)}
+    for d in SECRET_DIRS:
+        if any(under(real, os.path.join(h, d)) for h in homes):
+            return "under ~/" + d
+    for tree in SECRET_TREES:
+        if under(real, tree):
+            return "under " + tree
+    if real in SECRET_FILES:
+        return "the file " + real
+    name = os.path.basename(real).lower()
+    for end in SECRET_ENDS:
+        if name.endswith(end):
+            return "name ends in " + end
+    for start in SECRET_STARTS:
+        if name.startswith(start):
+            return "name starts with " + start
+    if name in SECRET_NAMES:
+        return "name is " + name
+    return None
+
+
+def check_deny(path):
+    rule = deny_rule(os.path.realpath(path), os.path.expanduser("~"))
+    if rule:
+        raise Refused("%s is on the deny list (%s)" % (shown(path), rule))
 
 
 def text_of(path):
@@ -48,14 +93,14 @@ def text_of(path):
     if not stat.S_ISREG(st.st_mode):
         raise Refused("%s is not a regular file" % shown(path))
     if st.st_size > MAX_TEXT:
-        raise Refused("%s is larger than 1 MiB; a text attachment must be smaller" % shown(path))
+        raise Refused(too_large(shown(path)))
     try:
         with open(path, "rb") as f:
             raw = f.read(MAX_TEXT + 1)
     except OSError as e:
         raise Refused("cannot read %s: %s" % (shown(path), e.strerror)) from None
     if len(raw) > MAX_TEXT:
-        raise Refused("%s is larger than 1 MiB; a text attachment must be smaller" % shown(path))
+        raise Refused(too_large(shown(path)))
     try:
         if b"\0" in raw:
             raise ValueError
@@ -66,6 +111,7 @@ def text_of(path):
 
 def check(path):
     """Can this file go with a message? A picture is only looked at, not read."""
+    check_deny(path)
     if not tiinylib.picture_kind(path):
         text_of(path)
         return
@@ -79,21 +125,41 @@ def check(path):
         raise Refused("%s is empty" % shown(path))
 
 
+def inside(token):
+    """The path of an @./ word. Refused: every other @path word, and a path part that starts with a dot."""
+    where = "use -a FILE for a file outside the current folder"
+    if not token.startswith("@./"):
+        raise Refused("%s is outside the current folder; %s" % (shown(token), where))
+    cwd = os.path.realpath(os.getcwd())
+    if cwd in ("/", os.path.realpath(os.path.expanduser("~"))):
+        raise Refused("@path is not read when the current folder is / or your home folder; use -a FILE")
+    if any(part.startswith(".") for part in token[3:].split("/")):
+        raise Refused("%s has a part that starts with a dot; %s" % (shown(token), where))
+    return token[1:], cwd
+
+
 def at_file(token):
     """An @path word -> (the path, the marks after it). The longest path that is a file wins."""
-    path = os.path.expanduser(token[1:]) if token.startswith("@~/") else token[1:]
+    path, cwd = inside(token)
     tail = ""
-    while not os.path.exists(path) and path and path[-1] in MARKS:
+    while not os.path.lexists(path) and path and path[-1] in MARKS:
         path, tail = path[:-1], path[-1] + tail
-    if not os.path.exists(path):
+    if not os.path.lexists(path):
         raise Refused("no such file: %s" % shown(token[1:]))
+    if os.path.islink(path):
+        raise Refused("%s is a symbolic link; use -a FILE" % shown(path))
+    real = os.path.realpath(path)
+    if not under(real, cwd):
+        raise Refused("%s is outside the current folder; use -a FILE" % shown(path))
+    if any(part.startswith(".") for part in os.path.relpath(real, cwd).split("/")):
+        raise Refused("%s leads to a part that starts with a dot; use -a FILE" % shown(path))
     return path, tail
 
 
-def split(word):
+def split(word, scan=True):
     """A typed word -> its pieces: (text, None) or (the name, the path of an @path)."""
     for piece in re.split(r"(\s+)", word):
-        if AT.match(piece):
+        if scan and AT.match(piece):
             path, tail = at_file(piece)
             yield os.path.basename(path) + tail, path
         else:
@@ -107,25 +173,44 @@ def block(path):
     return "%s%s\n%s%s%s" % (ticks, name, text, "" if text.endswith("\n") or not text else "\n", ticks)
 
 
+def scan_of(flags, count):
+    """How many words are scanned for @path: all, or the number of --scan=N (the words before `--`)."""
+    for f in flags:
+        if f.startswith("--scan="):
+            return min(count, int(f[len("--scan="):]))
+    return count
+
+
+def total_text(paths):
+    """All text attachments of one message must fit in 96 KiB."""
+    total = sum(os.path.getsize(p) for p in paths if not tiinylib.picture_kind(p))
+    if total > MAX_TEXT:
+        raise Refused("the text attachments are %d KiB in all; one message takes at most 96 KiB" % (-(-total // 1024)))
+
+
 def main(argv):
     mode, rest = argv[0], argv[1:]
     if mode == "files":
         who, rest = rest[0], rest[1:]
         cut = rest.index("--")
-        paths = [a[len("--attach="):] for a in rest[:cut]]
+        paths = [a[len("--attach="):] for a in rest[:cut] if a.startswith("--attach=")]
+        words = rest[cut + 1:]
         try:
-            for word in rest[cut + 1:]:
+            for word in words[:scan_of(rest[:cut], len(words))]:
                 paths += [path for _, path in split(word) if path]
             for path in paths:
                 check(path)
+            total_text(paths)
         except Refused as e:
             print("ttt %s: --attach: %s" % (who, e), file=sys.stderr)
             return 2
         print(json.dumps([os.path.abspath(p) for p in paths]))
         print(sum(1 for p in paths if tiinylib.picture_kind(p)))
     elif mode == "words":
-        for word in rest:
-            sys.stdout.write("".join(text for text, _ in split(word)) + "\0")
+        n = scan_of(rest[:1], len(rest) - 1) if rest[:1] and rest[0].startswith("--scan=") else len(rest)
+        words = rest[1:] if rest[:1] and rest[0].startswith("--scan=") else rest
+        for i, word in enumerate(words):
+            sys.stdout.write("".join(text for text, _ in split(word, i < n)) + "\0")
     elif mode == "blocks":
         try:
             blocks = [block(p) for p in json.loads(os.environ.get("TTT_ATTACH") or "[]")
