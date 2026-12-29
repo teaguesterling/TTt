@@ -786,7 +786,10 @@ except ValueError as e:
 fi
 steps_need_tools() { echo "ttt $cmd: --max-steps is for a command that runs tools (-M, an agent with tools, or ask --code)" >&2; exit 2; }
 
-# These take their own flags, so they leave before ttt's flag parser.
+# These take their own flags, so they leave before ttt's flag parser. They take no file either.
+case "$cmd" in decide|classify)    # the flag parser above has read -a; its text after -- is not a flag
+  [ ${#ATTACH[@]} -eq 0 ] || { echo "ttt $cmd: --attach (-a) is for ask, prompt and dialog" >&2; exit 2; };;
+esac
 if [ "$cmd" = tiiny ]; then tlx "$HERE/tiinylib.py" tiiny "$@"; fi
 if [ "$cmd" = decide ]; then
   [ "$STEPS_SET" = 0 ] || [ ${#MCP_FILES[@]} -gt 0 ] || steps_need_tools
@@ -984,7 +987,7 @@ case "$cmd" in
     export TTT_ATTACH;;
   chat) [ ${#ATTACH[@]} -eq 0 ] || { echo "ttt chat: --attach (-a) is not built for ttt chat yet" >&2; exit 2; };;
   status|top|models) ;;
-  *) [ ${#ATTACH[@]} -eq 0 ] || { echo "ttt $cmd: --attach (-a) is for ask, prompt, dialog and chat" >&2; exit 2; };;
+  *) [ ${#ATTACH[@]} -eq 0 ] || { echo "ttt $cmd: --attach (-a) is for ask, prompt and dialog" >&2; exit 2; };;
 esac
 # The text of a message, with the attached files after it.
 attach_text() {
