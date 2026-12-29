@@ -346,6 +346,17 @@ HELP = {
                    "unit names, roles, voices and files. It reads local files only, so it "
                    "does not wait on the device. Turn it on in a shell, or in your bashrc, "
                    "with:  source <(ttt completion bash)", []),
+    "tutorial": (["ttt tutorial [next|prev|explain|restart|N]", "ttt tutorial --mock", "ttt tn"],
+                 "A guided walk through docs/tutorial.md, one step at a time. It shows each "
+                 "step and keeps your place; you run the commands in your own shell. It "
+                 "does not check what you ran. Needs no unit and no key.", [
+                     ("next", "Show the next step. ttt tn does the same."),
+                     ("prev", "Show the step before."),
+                     ("explain", "What the step's commands do, with sample output."),
+                     ("restart", "Go back to step 1."),
+                     ("N", "Show step N."),
+                     ("--mock", "Start the mock device in a shell, with the tutorial in it. "
+                                "In the git checkout only.")]),
     "doctor": (["ttt doctor"],
                "Check the whole path to the device, and that a chat model is loaded. Says "
                "what is wrong. The first lines name the account (from the vendor CLI), the "
@@ -570,6 +581,8 @@ def complete(words):
         if rest[0] in ("get", "set", "unset") and len(rest) == 1:
             with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config-keys.tsv")) as f:
                 return [ln.split("\t")[0] for ln in f if ln.strip() and not ln.startswith("#")]
+    if cmd == "tutorial":
+        return ["next", "prev", "explain", "restart", "--mock"]
     if prev == "--device":
         return lib().known_devices()
     if prev in ("-C", "--config"):

@@ -22,6 +22,11 @@ else
 fi
 # Nothing runs from the directory you are in, and an old python3 is refused.
 . "$HERE/pysafe.sh" "$PY" || exit 3
+# The tutorial needs no unit and no key, so it leaves before any of them is looked for.
+case "${1:-}" in
+  tutorial) exec "$PY" "$HERE/tiiny-tutorial.py" "${@:2}";;
+  tn) exec "$PY" "$HERE/tiiny-tutorial.py" next;;
+esac
 # Completion leaves first: the words of a half-typed command line are not flags
 # for this run, and a Tab press must not wait on a device or the vendor CLI.
 case "${1:-}" in
@@ -520,6 +525,7 @@ Device
   api PATH      raw API call
   tiiny ARGS    run the vendor CLI
   completion    Tab completion, bash
+  tutorial      a guided first session
 
 Options
   -C, --config NAME|FILE

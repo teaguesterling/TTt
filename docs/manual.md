@@ -19,7 +19,7 @@ The sections that came later say so where their blocks are from another day, or 
 
 ## First run and picking a unit
 
-Run `doctor` first. It checks each hop and names the one that failed.
+Run `doctor` first. It checks each hop and names the one that failed. `ttt tutorial` shows the steps of [the first session](tutorial.md) one at a time, and keeps your place.
 
 ````text
 $ ttt -C mytiiny doctor
