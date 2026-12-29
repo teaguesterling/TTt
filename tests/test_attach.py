@@ -31,6 +31,12 @@ class Work(Home):
         return p.returncode, p.stdout, p.stderr
 
 
+def ident(path, size=None):
+    """What the first read records of a file: size, device, inode, mtime_ns. size: a wrong size on purpose."""
+    st = os.stat(path) if os.path.exists(path) else None
+    return [size if size is not None else st.st_size] + ([st.st_dev, st.st_ino, st.st_mtime_ns] if st else [0, 0, 0])
+
+
 def scanner():
     spec = importlib.util.spec_from_file_location("tiiny_attach", os.path.join(os.path.dirname(HERE), "bin", "tiiny-attach.py"))
     mod = importlib.util.module_from_spec(spec)
@@ -497,13 +503,13 @@ def picture_checks():
     for name, path, size in (("a FIFO that took the place of the file", fifo, 4), ("a file that grew", same, 2)):
         try:
             p = subprocess.run([sys.executable, "-I", t, "blocks"], capture_output=True, text=True, input="hi", timeout=8,
-                               env=dict(env, TTT_ATTACH=json.dumps([path]), TTT_ATTACH_SIZES=json.dumps([size])))
+                               env=dict(env, TTT_ATTACH=json.dumps([path]), TTT_ATTACH_SIZES=json.dumps([ident(path, size)])))
             got = (p.returncode, p.stderr)
         except subprocess.TimeoutExpired:
             got = ("hang", "")
         check("second read, %s: exit 2, no hang" % name, got[0] == 2 and "changed" in got[1], got)
     p = subprocess.run([sys.executable, "-I", t, "blocks"], capture_output=True, text=True, input="hi", timeout=8,
-                       env=dict(env, TTT_ATTACH=json.dumps([same]), TTT_ATTACH_SIZES=json.dumps([4])))
+                       env=dict(env, TTT_ATTACH=json.dumps([same]), TTT_ATTACH_SIZES=json.dumps([ident(same)])))
     check("second read of the same file: the block", p.returncode == 0 and p.stdout == "hi\n\n" + block("same.txt", "abc\n"), p)
     # The send-time read of a picture is guarded the same way as the second read of a text file.
     bin_dir = os.path.join(os.path.dirname(HERE), "bin")
@@ -514,14 +520,37 @@ def picture_checks():
     for name, path, size in (("a FIFO that took the place of the picture", pfifo, len(PNG)), ("a picture that grew", good, 3)):
         try:
             p = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=8,
-                               env=dict(env, TTT_PICTURES="1", TTT_ATTACH=json.dumps([path]), TTT_ATTACH_SIZES=json.dumps([size])))
+                               env=dict(env, TTT_PICTURES="1", TTT_ATTACH=json.dumps([path]), TTT_ATTACH_SIZES=json.dumps([ident(path, size)])))
             got = (p.returncode, p.stderr)
         except subprocess.TimeoutExpired:
             got = ("hang", "")
         check("send-time read of %s: exit 2, no hang" % name, got[0] == 2 and "changed" in got[1], got)
     p = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=8,
-                       env=dict(env, TTT_PICTURES="1", TTT_ATTACH=json.dumps([good]), TTT_ATTACH_SIZES=json.dumps([len(PNG)])))
+                       env=dict(env, TTT_PICTURES="1", TTT_ATTACH=json.dumps([good]), TTT_ATTACH_SIZES=json.dumps([ident(good)])))
     check("send-time read of the same picture: two parts", p.returncode == 0 and p.stdout == "2", p)
+    # Identity: a swap to another regular file of the same size, or a touched file, is refused.
+    twin = h.write("twin.txt", "xyz\n")
+    first = ident(same)
+    ptwin = raw(h, "twin.png", PNG)
+    pfirst = ident(good)
+    def again(mode, path, rec, label):
+        args = ["blocks"] if mode == "text" else ["-c", code]
+        env2 = dict(env, TTT_ATTACH=json.dumps([path]), TTT_ATTACH_SIZES=json.dumps([rec]))
+        if mode == "picture":
+            env2["TTT_PICTURES"] = "1"
+        try:
+            p = subprocess.run([sys.executable, "-I"] + ([t, "blocks"] if mode == "text" else args), capture_output=True,
+                               text=True, input="hi", timeout=8, env=env2)
+            got = (p.returncode, p.stderr)
+        except subprocess.TimeoutExpired:
+            got = ("hang", "")
+        check("%s read, %s: exit 2, the message says it changed" % (mode, label), got[0] == 2 and "changed" in got[1], got)
+    again("text", twin, first, "a different file of the same size took its place")
+    again("picture", ptwin, pfirst, "a different file of the same size took its place")
+    os.utime(same, ns=(first[3] + 10**9, first[3] + 10**9))
+    again("text", same, first, "the same file with a new mtime")
+    os.utime(good, ns=(pfirst[3] + 10**9, pfirst[3] + 10**9))
+    again("picture", good, pfirst, "the same picture with a new mtime")
     os.chmod(locked, 0o600)
     dev.stop()
 
