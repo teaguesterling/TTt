@@ -450,6 +450,39 @@ def trust():
         target = os.path.join(h.root, "data", sub) if var != "TTT_SELECT_CONFIG" else f
         refused(h, dev, dict(env, **{var: target}), "-a through a link into the place $%s names: exit 2, the rule names it" % var, why,
                 "ask", "-a", link, "hi")
+    # A deny entry that is itself a link: the files behind it are still denied.
+    k = Work()
+    kdev = FakeDevice(running=[CHAT]).start()
+    kenv = k.legacy(kdev)
+    for entry, rel, why in ((".ssh", "dots/ssh/k.md", "~/.ssh"), (".aws", "dots/aws/c.md", "~/.aws"), (".netrc", "dots/netrc", "~/.netrc")):
+        f = k.write(rel, "fake\n")
+        os.symlink(os.path.dirname(f) if entry != ".netrc" else f, os.path.join(k.root, entry))
+        refused(k, kdev, kenv, "~/%s is a link: a file behind it is exit 2, the rule names it" % entry, why, "ask", "-a", f, "hi")
+    kdev.stop()
+    # ~/.claude.json and its backups; $TIINY_TOKEN_FILE; $TTT_SELECT_CONFIG only when its value is a path.
+    for name in (".claude.json", ".claude.json.backup", ".claude.json.bak-1"):
+        f = h.write(name, "fake\n")
+        link = os.path.join(h.work, "cj-%s.md" % name.strip("."))
+        os.symlink(f, link)
+        refused(h, dev, env, "-a through a link to ~/%s: exit 2, the rule names ~/.claude.json" % name, "~/.claude.json", "ask", "-a", link, "hi")
+    tok = h.write("data/tokfile", "fake\n")
+    tlink = os.path.join(h.work, "tok.md")
+    os.symlink(tok, tlink)
+    refused(h, dev, dict(env, TIINY_TOKEN_FILE=tok), "-a through a link to the file $TIINY_TOKEN_FILE names: exit 2",
+            "the file $TIINY_TOKEN_FILE", "ask", "-a", tlink, "hi")
+    t0 = scanner()
+    deny0 = getattr(t0, "deny_rule", lambda *a: "no deny_rule function")
+    saved = os.environ.get("TTT_SELECT_CONFIG")
+    os.environ["TTT_SELECT_CONFIG"] = "work"
+    got = deny0(os.path.join(os.getcwd(), "work"), "/home/u")
+    check("TTT_SELECT_CONFIG=work (a name, not a path) denies nothing", got is None, got)
+    os.environ["TTT_SELECT_CONFIG"] = "/srv-scratch/dir/c.json"
+    got = deny0("/srv-scratch/dir/c.json", "/home/u")
+    check("TTT_SELECT_CONFIG=/path/c.json denies that file", bool(got) and "$TTT_SELECT_CONFIG" in got, got)
+    if saved is None:
+        del os.environ["TTT_SELECT_CONFIG"]
+    else:
+        os.environ["TTT_SELECT_CONFIG"] = saved
     ok = h.write("data/notes.json", "fine\n")
     r, c = sent(h, dev, env, "ask", "-a", ok, "read")
     check("a name that no rule matches is attached", r[0] == 0 and c, (r, c))
