@@ -270,9 +270,12 @@ def dialog():
         r = h.ttt("dialog", "hi", flag, value, env=env)
         check("%s %s: exit 2, and the message lists %s" % (flag, value, listed),
               r[0] == 2 and all(w in r[2] for w in listed.split()) and not chats(dev, n), r)
-    r = h.ttt("prompt", "hi", "--as", "rich", env=env)
-    check("--as on prompt with no --dialog: exit 2, says it is for dialog",
+    r = h.ttt("prompt", "hi", "--via", "terminal", env=env)
+    check("--via on prompt with no --dialog: exit 2, says it is for dialog",
           r[0] == 2 and "dialog" in r[2] and not chats(dev, n), r)
+    r = h.ttt("prompt", "hi", "--as", "rich", env=env)
+    check("--as rich on prompt with no --dialog: the answer, as written in a pipe, and no window",
+          r[0] == 0 and r[1] == MD and not calls(zen), (r, calls(zen)))
     r = h.ttt("prompt", "hi", "--dialog", "--as", "rich", env=env)
     check("prompt --dialog takes them", r[0] == 0 and len(calls(zen)) == 1, (r, calls(zen)))
     forget(zen)
@@ -447,7 +450,7 @@ def image():
           r[0] == 2 and all(w in r[2] for w in "chafa jp2a sixel open file".split())
           and untouched(n), r)
     r = h.ttt(*art, "--as", "rich", env=env)
-    check("--as on image: exit 2, says it is for dialog", r[0] == 2 and "dialog" in r[2]
+    check("--as on image: exit 2, says a picture takes --via", r[0] == 2 and "takes --via" in r[2]
           and untouched(n), r)
     r = h.ttt(*art, "--via", "chafa", "--out", "-", env=env)
     check("--via with --out -: exit 2, the two do not go together",
@@ -702,10 +705,10 @@ def minors():
         check("%s: a flag with no value is exit 2 and names the flag" % " ".join(argv),
               r[0] == 2 and flag in r[2] and "value" in r[2], r)
     for argv, word in ((["dialog", "hi", "--open"], "--open"), (["say", "hi", "--open"], "--open"),
-                       (["ask", "x", "--via", "tk"], "--via"), (["code", "x", "--as", "rich"], "--as")):
+                       (["ask", "x", "--via", "tk"], "--via"), (["say", "x", "--as", "rich"], "--as")):
         r = h.ttt(*argv, env=env)
         check("%s: the flag is for another command, exit 2" % " ".join(argv),
-              r[0] == 2 and word in r[2] and ("ttt image" in r[2] or "ttt dialog" in r[2]), r)
+              r[0] == 2 and word in r[2] and ("ttt image" in r[2] or "ttt dialog" in r[2] or "prints text" in r[2]), r)
     check("none of these asked the device anything", not dev.requests[n:], dev.requests[n:])
     dev.stop()
 

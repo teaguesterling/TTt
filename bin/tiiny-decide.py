@@ -156,7 +156,7 @@ def ask_device(messages, route, max_tokens, smart=False):
     """-> (reply text, the model or route that answered)."""
     # Same clamp as `ttt judge`: prompt plus completion must fit the 32K context.
     prompt_tokens = sum(len(m["content"]) for m in messages) // 4
-    max_tokens = max(1024, min(max_tokens, 31000 - prompt_tokens))
+    max_tokens = tiinylib.fit_tokens(max_tokens, 1024, prompt_tokens * 4)
     via_router = os.environ.get("TTT_VIA_WOOLLAMA") == "1"
     try:
         device = tiinylib.router() if via_router else tiinylib.resolve()
@@ -170,8 +170,8 @@ def ask_device(messages, route, max_tokens, smart=False):
     except tiinylib.DeviceError as e:
         raise DeviceError(str(e)) from None
     if finish == "length":
-        raise DeviceError("the reply was cut off at the token limit; try --smart "
-                          "(a larger limit) or a shorter question")
+        raise DeviceError("the reply stops at the limit of %d tokens, so it is not a whole record. "
+                          "Give more with --max-tokens, or ask a shorter question" % max_tokens)
     if not text:
         raise DeviceError("the device sent no text; retry")
     return text, model
@@ -207,8 +207,10 @@ def main(argv=None):
     ap.add_argument("--option", action="append", default=[], help="repeat; 2-10, unique")
     ap.add_argument("--criteria", action="append", default=[], help="repeat; optional")
     ap.add_argument("--route", help="model or route to ask; default the resident chat model")
-    ap.add_argument("--smart", action="store_true",
-                    help="allow thinking and a longer reply")
+    ap.add_argument("--think", "--smart", dest="smart", action="store_const", const=True,
+                    help="let the model reason, with a longer reply (--smart is the older name)")
+    ap.add_argument("--no-think", dest="smart", action="store_const", const=False,
+                    help="no reasoning, also when the setting chat.think is on")
     ap.add_argument("--json", action="store_true", help="print the record as JSON")
     ap.add_argument("--response", metavar="FILE|-", help="parse this reply; do not call the device")
     ap.add_argument("--model", metavar="ID",
@@ -216,6 +218,8 @@ def main(argv=None):
     ap.add_argument("-T", "--template", metavar="NAME|FILE",
                     help="put the question where the template says {{input}}")
     a = ap.parse_args(argv)
+    if a.smart is None:  # no flag: the setting chat.think
+        a.smart = os.environ.get("TTT_CHAT_THINK") == "1"
 
     route = a.route or os.environ.get("ROUTE") or ""
     max_tokens = 16384 if a.smart else 2048

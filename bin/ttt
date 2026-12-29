@@ -33,9 +33,37 @@ case "${1:-}" in
   __complete) exec "$PY" "$HERE/tiiny-help.py" --complete "${@:2}";;
   completion) exec "$PY" "$HERE/tiiny-help.py" --completion "${@:2}";;
 esac
+# --as html, --as rich, and --as json on a command with no --json of its own: ttt
+# runs the same call again as a child that prints the text as written, then lays
+# that text out. The child knows itself by the process ID of this start. A call
+# that fails prints nothing on stdout and keeps its exit code.
+ORIG_ARGV=("$@")
+AS_CHILD=0; [ "${TTT_AS_PARENT:-}" != "$PPID" ] || AS_CHILD=1
+as_wrap() {
+  local out="" rc=0 pid fd
+  # This file by its path, not "$0": with `bash ttt`, "$0" is a name that PATH resolves.
+  exec {fd}< <(TTT_AS_PARENT=$$ exec "$HERE/ttt" ${ORIG_ARGV[@]+"${ORIG_ARGV[@]}"})
+  pid=$!
+  # A signal to this start also ends the start that asks the device.
+  trap 'kill "$pid" 2>/dev/null; exit 143' TERM
+  trap 'kill "$pid" 2>/dev/null; exit 129' HUP
+  IFS= read -r -d '' out <&"$fd" || true
+  wait "$pid" || rc=$?
+  trap - TERM HUP
+  # Exit code 4: the limit cut the answer. What came is laid out, and the code stays.
+  [ "$rc" = 0 ] || { [ "$rc" = 4 ] && [ -n "$out" ]; } || exit "$rc"
+  out="${out%$'\n'}"
+  if [ "$1" = rich ]; then set -- rich --colour; fi
+  printf '%s\n' "$out" | "$PY" "$HERE/tiiny-show.py" as "$@" || exit $?
+  exit "$rc"
+}
+as_check() {   # as_check FORM: exit 2 for a form that --as does not have
+  case "$1" in plain|rich|html|json) ;;
+    *) echo "ttt $cmd: --as takes plain, rich, html or json, not '$1'" >&2; exit 2;; esac
+}
 # Global flags, accepted before or after the subcommand. Everything after a
 # `tiiny` subcommand belongs to the vendor CLI and is left untouched.
-_args=(); AGENT_ARG=""; AGENT_LIST=0; MCP_ARGS=(); STEPS_ARG=""; STEPS_SET=0; _late=(); _late_raw=()
+_args=(); AGENT_ARG=""; AGENT_LIST=0; MCP_ARGS=(); STEPS_ARG=""; STEPS_SET=0; MAXTOK_ARG=""; MAXTOK_SET=0; CUTOFF_ARG=""; CUTOFF_SET=0; _late=(); _late_raw=()
 # The TTT_ names that the environment had at the start, before a flag or the config
 # file set one. `ttt config list` tells an environment value from a file value by it.
 export TTT_ENV_AT_START="${!TTT_@}"
@@ -68,11 +96,34 @@ while [ $# -gt 0 ]; do
            if [ "$1" = --max-steps ]; then STEPS_ARG="$2"; STEPS_SET=1; else MCP_ARGS+=("$2"); fi
            shift 2;;
       esac;;
+    # The limit of an answer. Read here, so `decide`, which has its own parser, takes it too.
+    --max-tokens|--max-tokens=*)
+      case "${_args[0]:-}" in
+        status|top|models) _args+=("$1"); shift; continue;;
+      esac
+      case "$1" in
+        --max-tokens=*) MAXTOK_ARG="${1#*=}"; shift;;
+        *) [ $# -ge 2 ] || { echo "ttt: --max-tokens needs a value" >&2; exit 2; }
+           MAXTOK_ARG="$2"; shift 2;;
+      esac
+      MAXTOK_SET=1;;
+    # What a cut answer does. Read here for the same reason.
+    -x|--cutoff|--cutoff=*)
+      case "${_args[0]:-}" in
+        status|top|models) _args+=("$1"); shift; continue;;
+      esac
+      case "$1" in
+        --cutoff=*) CUTOFF_ARG="${1#*=}"; shift;;
+        *) [ $# -ge 2 ] || { echo "ttt: $1 needs a value" >&2; exit 2; }
+           CUTOFF_ARG="$2"; shift 2;;
+      esac
+      [ -n "$CUTOFF_ARG" ] || { echo "ttt: --cutoff needs a value" >&2; exit 2; }
+      CUTOFF_SET=1;;
     # -m, -T and --smart may stand before the command. One that does is moved
     # behind the command word, so each command's own parser reads it as before.
     # -m is written as --model here, so no parser needs to learn it. The words of
     # status, top and models are the vendor CLI's and stay as typed.
-    -m|--model|--model=*|--model-list|-T|--template|--template=*|--smart)
+    -m|--model|--model=*|--model-list|-T|--template|--template=*|--smart|--think|--no-think)
       case "${_args[0]:-}" in
         status|top|models) _args+=("$1"); shift; continue;;
       esac
@@ -128,7 +179,8 @@ if [ ${#_late[@]} -gt 0 ]; then
           config:--model*|changes:--model*|state:--model*) _m="--model (-m) is for a command that uses a model";;
           config:-T|config:--template*|changes:-T|changes:--template*|state:-T|state:--template*|classify:-T|classify:--template*)
             _m="--template (-T) is for a command that takes a text";;
-          config:--smart|changes:--smart|state:--smart|classify:--smart) _m="--smart is for a command that asks a chat model";;
+          config:--smart|changes:--smart|state:--smart|classify:--smart|config:--think|changes:--think|state:--think|classify:--think|config:--no-think|changes:--no-think|state:--no-think|classify:--no-think)
+            _m="$_w is for a command that asks a chat model";;
         esac
         [ -z "$_m" ] || { echo "ttt ${_args[0]}: $_m" >&2; exit 2; }
       done
@@ -252,7 +304,7 @@ fi
 # -q hides notices: progress and confirmations of a command that still succeeds.
 # Errors, warnings and usage always print. -v adds the unit, the model and each
 # request on stderr (tiinylib.trace). Both may come from the config file.
-for _k in TTT_QUIET TTT_VERBOSE; do
+for _k in TTT_QUIET TTT_VERBOSE TTT_CHAT_THINK; do
   case "$(printf %s "${!_k:-}" | tr '[:upper:]' '[:lower:]')" in
     1|true|yes|on) export "$_k=1";;
     ''|0|false|no|off) export "$_k=0";;
@@ -405,15 +457,17 @@ missing() { echo "ttt $cmd: needs $1 — $2" >&2; exit 3; }
 # One chat round trip: device_chat "<text>" [<caller>] [<max_tokens>] -> answer.
 # Thinking is off, and an empty reply is an error rather than an empty answer.
 device_chat() {
-  FULL="$1" WHO="${2:-prompt}" MAXTOK="${3:-1200}" tlx - <<'PYEOF'
+  FULL="$1" WHO="${2:-prompt}" MAXTOK="${3:-}" THINK="$SMART" tlx - <<'PYEOF'
 import os, tiinylib as t
 
 def go():
     d = t.resolve()
+    think = os.environ.get("THINK") == "1"     # --think, or the setting chat.think
+    limit = t.max_tokens(int(os.environ["MAXTOK"] or (16384 if think else 1200)))
     if t.tools_on():     # -M, or an agent with tools: the same question, through the tool loop
         d.require_chat_model()
-        return print(t.tools_answer([{"role": "user", "content": os.environ["FULL"]}], int(os.environ["MAXTOK"])))
-    print(d.ask(os.environ["FULL"], d.require_chat_model(), int(os.environ["MAXTOK"])))
+        return print(t.tools_answer([{"role": "user", "content": os.environ["FULL"]}], limit, think))
+    print(d.ask(os.environ["FULL"], d.require_chat_model(), limit, think=think))
 
 t.run(os.environ["WHO"], go)
 PYEOF
@@ -612,6 +666,38 @@ chat_hint() {
 }
 CHAT_CMD=0
 case "$cmd" in ask|prompt|dialog|options|judge|decide|code|review|chat) CHAT_CMD=1;; esac
+# The limit of an answer is ttt's to set: --max-tokens, else the setting
+# chat.max_tokens, else each command's own. The helpers read TTT_MAX_TOKENS.
+unset TTT_MAX_TOKENS; export TTT_CMD="$cmd"
+tokens_ok() {   # 1 to 1000000, in the digits 0 to 9 only
+  local LC_ALL=C
+  case "$1" in ""|0*|*[!0-9]*) return 1;; esac
+  [ ${#1} -le 7 ] && [ "$1" -le 1000000 ]
+}
+if [ "$MAXTOK_SET" = 1 ]; then
+  [ "$CHAT_CMD" = 1 ] || { echo "ttt $cmd: --max-tokens is for a command that asks a chat model" >&2; exit 2; }
+  tokens_ok "$MAXTOK_ARG" || {
+    echo "ttt $cmd: --max-tokens takes a number from 1 to 1000000, not '$MAXTOK_ARG'" >&2; exit 2; }
+  export TTT_MAX_TOKENS="$MAXTOK_ARG"
+elif [ "$CHAT_CMD" = 1 ] && [ -n "${TTT_CHAT_MAX_TOKENS:-}" ]; then
+  tokens_ok "$TTT_CHAT_MAX_TOKENS" || {
+    echo "ttt: TTT_CHAT_MAX_TOKENS (the setting chat.max_tokens) must be a number from 1 to 1000000, not '$TTT_CHAT_MAX_TOKENS'" >&2; exit 2; }
+  export TTT_MAX_TOKENS="$TTT_CHAT_MAX_TOKENS"
+fi
+# What an answer that the limit cut does: --cutoff (-x), else the setting chat.cutoff,
+# else error. ok: nothing. warn: a warning. error: the warning and exit code 4.
+# fail: as error, and no answer on stdout. The helpers read TTT_CUTOFF.
+unset TTT_CUTOFF
+cutoff_ok() { case "$1" in ok|warn|error|fail) return 0;; esac; return 1; }
+if [ "$CUTOFF_SET" = 1 ]; then
+  [ "$CHAT_CMD" = 1 ] || { echo "ttt $cmd: --cutoff (-x) is for a command that asks a chat model" >&2; exit 2; }
+  cutoff_ok "$CUTOFF_ARG" || { echo "ttt $cmd: --cutoff takes ok, warn, error or fail, not '$CUTOFF_ARG'" >&2; exit 2; }
+  export TTT_CUTOFF="$CUTOFF_ARG"
+elif [ "$CHAT_CMD" = 1 ] && [ -n "${TTT_CHAT_CUTOFF:-}" ]; then
+  cutoff_ok "$TTT_CHAT_CUTOFF" || {
+    echo "ttt: TTT_CHAT_CUTOFF (the setting chat.cutoff) takes ok, warn, error or fail, not '$TTT_CHAT_CUTOFF'" >&2; exit 2; }
+  export TTT_CUTOFF="$TTT_CHAT_CUTOFF"
+fi
 if [ -n "$AGENT_ARG" ] || [ "$AGENT_LIST" = 1 ]; then
   [ "$CHAT_CMD" = 1 ] || { echo "ttt $cmd: --agent (-A) is for the chat commands" >&2; exit 2; }
 fi
@@ -699,7 +785,7 @@ if [ "$cmd" = decide ]; then
     _m=""; _s=0; _p=""
     for _w in "$@"; do
       [ "$_p" != --model ] || _m="$_w"
-      case "$_w" in --model=*) _m="${_w#*=}";; --smart) _s=1;; esac
+      case "$_w" in --model=*) _m="${_w#*=}";; --smart|--think) _s=1;; --no-think) _s=0;; esac
       _p="$_w"
     done
     if [ -n "$_m" ]; then export TTT_CHAT_MODEL="$_m"
@@ -708,6 +794,31 @@ if [ "$cmd" = decide ]; then
     fi
     need_device; tlx "$HERE/tiinylib.py" model-list chat;;
   esac
+  # --as: json is --json; html and rich lay out the text of the plain run.
+  _d=(); _as=""; _has=0; _take=0; _raw=0
+  for _w in "$@"; do
+    if [ "$_take" = 1 ]; then _as="$_w"; _take=0; continue; fi
+    if [ "$_raw" = 0 ]; then
+      case "$_w" in
+        --) _raw=1;;
+        --as) _take=1; _has=1; continue;;
+        --as=*) _as="${_w#*=}"; _has=1; continue;;
+      esac
+    fi
+    _d+=("$_w")
+  done
+  if [ "$_has" = 1 ]; then
+    [ -n "$_as" ] || { echo "ttt decide: --as needs a value" >&2; exit 2; }
+    as_check "$_as"
+    set -- ${_d[@]+"${_d[@]}"}
+    if [ "$AS_CHILD" = 0 ]; then
+      case "$_as" in
+        json) set -- --json "$@";;
+        html) as_wrap html;;
+        rich) [ ! -t 1 ] || as_wrap rich;;
+      esac
+    fi
+  fi
   # Before the person's own words, so a -T of theirs comes later and wins.
   [ -z "$AGENT_TEMPLATE" ] || set -- --template "$AGENT_TEMPLATE" "$@"
   exec "$PY" "$HERE/tiiny-decide.py" "$@"
@@ -721,7 +832,7 @@ if [ "$cmd" = classify ]; then
 fi
 
 # collect optional flags
-PATH_ARG="$PWD"; SMART=0; TRANSPARENT=0; OUT_ARG=""; PX_ARG=""; PX_OLD=0; IMG_TMP=0; SIZE_ARG=""; SIZE_SET=0; IMG_STEPS_ARG=""; IMG_STEPS_SET=0; FILE_ARG=""; ALL=0; ENGINE_ARG=""; MODEL_ARG=""; STAMPS=0; ARGS=(); LIST_ARG=""
+PATH_ARG="$PWD"; SMART=0; THINK_FLAG=""; NO_THINK=0; TRANSPARENT=0; OUT_ARG=""; PX_ARG=""; PX_OLD=0; IMG_TMP=0; SIZE_ARG=""; SIZE_SET=0; IMG_STEPS_ARG=""; IMG_STEPS_SET=0; FILE_ARG=""; ALL=0; ENGINE_ARG=""; MODEL_ARG=""; STAMPS=0; ARGS=(); LIST_ARG=""
 ERRORS=0; N_ARG=""; POST_ARG=""; SESSION_ARG=""; VOICE_ARG=""; LANG_ARG=""; PLAY=0; VOLUME_ARG=""; SECS_ARG=""; DIALOG=0; TEXT_ARG=""; TEMPLATE_ARG=""; FULL=0; DRYRUN=0; ANSWER=0; ALLOWWHERE=0
 CHOICES=(); PICK_OTHER=0; PICK=0
 TEXT_ARGS=(); FILE_ARGS=(); BATCH_ARG=""; BATCH_FORMAT=""; YAML=0
@@ -799,7 +910,8 @@ while [ $# -gt 0 ]; do
     --code) CODE=1
             if [ -n "${2:-}" ] && [ -d "$2" ]; then PATH_ARG="$2"; PATH_SET=1; shift 2; else shift; fi;;
     --code=*) CODE=1; PATH_ARG="${1#*=}"; PATH_SET=1; shift;;
-    --smart) SMART=1; shift;;
+    --smart|--think) SMART=1; THINK_FLAG="$1"; NO_THINK=0; shift;;
+    --no-think) SMART=0; THINK_FLAG="$1"; NO_THINK=1; shift;;
     --transparent) TRANSPARENT=1; shift;;
     --out) OUT_ARG="$2"; shift 2;;
     --sprite|--px|--size|--steps) [ $# -ge 2 ] || { echo "ttt: $1 needs a value" >&2; exit 2; };;&
@@ -832,6 +944,34 @@ while [ $# -gt 0 ]; do
     *) ARGS+=("$1"); shift;;
   esac
 done
+# --think and --no-think belong to the commands that ask a chat model. On another
+# command the flag was once taken without a word, so say it.
+if [ -n "$THINK_FLAG" ] && [ "$CHAT_CMD" = 0 ]; then
+  case "$cmd" in status|top|models) ;;
+    *) echo "ttt $cmd: $THINK_FLAG is for a command that asks a chat model" >&2; exit 2;; esac
+fi
+
+# --as FORM says how the text of a command looks: plain (as written), rich (laid
+# out for a terminal; into a pipe it is plain), html (one page) or json. A dialog
+# keeps its own --as (plain or rich in a window).
+AS_WRAP=""
+case "$cmd" in ask|prompt|options|judge|code|review|chat|ocr|asr|listen|duckeye)
+  if [ -n "$AS_ARG" ] && ! { [ "$cmd" = prompt ] && [ "$DIALOG" = 1 ]; }; then
+    as_check "$AS_ARG"
+    [ "$cmd" != options ] || [ "$PICK" = 0 ] || {
+      echo "ttt options: --pick shows the choices to a person; --as lays out text" >&2; exit 2; }
+    if [ "$AS_CHILD" = 1 ]; then
+      case "$AS_ARG" in html|rich) AS_WRAP="$AS_ARG";; esac
+    else
+      case "$AS_ARG" in
+        json) case "$cmd" in ask|prompt|code|review|options) JSON=1;; *) as_wrap json;; esac;;
+        html) as_wrap html;;
+        rich) [ ! -t 1 ] || as_wrap rich;;
+      esac
+    fi
+    AS_ARG=""
+  fi;;
+esac
 
 # ttt chat starts twice. This first start finds the thread and puts its stored
 # settings, as flags, in front of what this call gave; then ttt starts again
@@ -870,6 +1010,9 @@ if [ "$cmd" = chat ] && [ "${TTT_CHAT_PLANNED:-}" != "$$" ] && [ -z "$LIST_ARG" 
   case " $TTT_CHAT_MARKS " in *" nokey "*) export TTT_KEY_NO_ENV=1;; esac
   export TTT_CHAT_PLANNED="$$" TTT_CHAT_FILE="${_plan[1]}" TTT_CHAT_SET="${_plan[2]}"
   _again=(chat); for _w in "${_plan[@]:3}"; do _again+=("$_w"); done
+  [ "$NO_THINK" = 0 ] || _again+=(--no-think)
+  [ "$MAXTOK_SET" = 0 ] || _again+=(--max-tokens "$MAXTOK_ARG")
+  [ "$CUTOFF_SET" = 0 ] || _again+=(--cutoff "$CUTOFF_ARG")
   [ -z "$TEMPLATE_ARG" ] || _again+=(-T "$TEMPLATE_ARG")
   for _w in ${TEXT_ARGS[@]+"${TEXT_ARGS[@]}"}; do _again+=("--text=$_w"); done
   for _w in ${FILE_ARGS[@]+"${FILE_ARGS[@]}"}; do _again+=("--file=$_w"); done
@@ -879,6 +1022,8 @@ if [ "$cmd" = chat ] && [ "${TTT_CHAT_PLANNED:-}" != "$$" ] && [ -z "$LIST_ARG" 
   if [ "$CHAT_HAS" = 2 ]; then exec "$0" "${_again[@]}" <<<"$CHAT_STDIN"; fi
   exec "$0" "${_again[@]}"
 fi
+# The setting chat.think turns reasoning on when no flag of the call said yes or no.
+if [ -z "$THINK_FLAG" ] && [ "$CHAT_CMD" = 1 ] && [ "${TTT_CHAT_THINK:-0}" = 1 ]; then SMART=1; fi
 # All the words of a chat call are one message.
 if [ "$cmd" = chat ] && [ ${#ARGS[@]} -gt 1 ]; then ARGS=("${ARGS[*]}"); fi
 
@@ -890,7 +1035,8 @@ case "$cmd" in
     if [ -n "$AS_ARG" ]; then ARGS+=(--as "$AS_ARG"); AS_ARG=""; fi
     if [ -n "$VIA_ARG" ]; then ARGS+=(--via "$VIA_ARG"); VIA_ARG=""; fi
     if [ "$OPEN" = 1 ]; then ARGS+=(--open); OPEN=0; fi;;
-  *) [ -z "$AS_ARG$VIA_ARG" ] || { echo "ttt $cmd: --as and --via are for ttt dialog and ttt image" >&2; exit 2; };;
+  *) [ -z "$AS_ARG" ] || { echo "ttt $cmd: --as is for a command that prints text" >&2; exit 2; }
+     [ -z "$VIA_ARG" ] || { echo "ttt $cmd: --via is for ttt dialog and ttt image" >&2; exit 2; };;
 esac
 [ "$OPEN" = 0 ] || [ "$cmd" = image ] || { echo "ttt $cmd: --open is for ttt image" >&2; exit 2; }
 # A template that a command does not use was once dropped without a word.
@@ -1079,7 +1225,7 @@ if [ "$SMART" = 1 ] && [ -n "$KEY" ]; then
       # Not silenced: this can load a model, and that takes minutes.
       LM="$(require_model "$cmd")" || exit 1
       if [ -n "$LM" ] && ! is_thinking "$LM"; then
-        echo "note: --smart wants reasoning, but the device has '$LM' loaded (Instruct)." >&2
+        echo "note: ${THINK_FLAG:---think} wants reasoning, but the device has '$LM' loaded (Instruct)." >&2
         echo "      run 'ttt load smart' first for real reasoning; proceeding on the loaded model." >&2
       fi
       ;;
@@ -1188,12 +1334,12 @@ PYEOF
     PROMPT="${ARGS[0]}" ROUTE="$ROUTE" MAXTOK="$MAXTOK" SMART="$SMART" tlx - <<'PYEOF'
 import os, tiinylib as t
 prompt=os.environ["PROMPT"]
-mt=max(2048, min(int(os.environ["MAXTOK"]), 31000-len(prompt)//4))  # fit 32K context
+mt=t.fit_tokens(int(os.environ["MAXTOK"]), 2048, len(prompt))  # fit 32K context
 
 def go():
     finish=t.stream_reply([{"role":"user","content":prompt}], mt,
                           os.environ["ROUTE"], os.environ["SMART"]=="1")
-    if finish=="length": print("[ttt: truncated — retry with a shorter task]")
+    if finish=="length": t.cut_warning(mt)
 
 t.run("code", go)
 PYEOF
@@ -1208,7 +1354,7 @@ PYEOF
     # small files, degrades on large ones. Fast is the reliable default.
     [ "$SMART" = 1 ] && { ROUTE="${TTT_WOOLLAMA_ROUTE:-tiiny-chat}/default"; MAXTOK=8192; }
     [ "${TTT_VIA_WOOLLAMA:-}" = 1 ] || ROUTE=""    # direct to the device
-    note "reviewing $(basename "$F")… (streaming live; --smart can take a few min)"
+    note "reviewing $(basename "$F")… (streaming live; --think can take a few min)"
     FILE="$F" ROUTE="$ROUTE" MAXTOK="$MAXTOK" SMART="$SMART" tlx - <<'PYEOF'
 import os, tiinylib as t
 path=os.environ["FILE"]
@@ -1233,7 +1379,7 @@ sysmsg=("You are a careful reviewer giving a FIRST-PASS review. Look for real "
   "Skip style nits. If you find nothing solid, say so plainly. Be concise.")
 usermsg=t.fill_template(f"Review this file: {os.path.basename(path)}\n\n{numbered}")
 # Clamp so prompt + completion stays under the 32K context window (else 500).
-mt=max(2048, min(int(os.environ["MAXTOK"]), 31000-(len(sysmsg)+len(usermsg))//4))
+mt=t.fit_tokens(int(os.environ["MAXTOK"]), 2048, len(sysmsg)+len(usermsg))
 if truncated: print(f"[ttt review: {os.path.basename(path)} — first {MAXLINES} of {len(src)} lines]\n")
 
 def go():
@@ -1246,10 +1392,12 @@ def go():
             raise t.DeviceError(f"{e} — the Thinking model likely timed out; use fast review "
                                 "or a smaller section", e.kind) from None
         raise
-    if finish=="length": print("[ttt: output truncated — review a smaller section]")
+    if finish=="length":
+        t.cut_warning(mt)
+        if t.cutoff()=="fail": return      # no answer on stdout, so no note about it
     print("— first-pass review by a small local model; findings are UNVERIFIED and "
           "may be wrong. Confirm each before acting; for subtle systems/protocol code, "
-          "re-run with --smart (Thinking).")
+          "re-run with --think (Thinking).")
 
 t.run("review", go)
 PYEOF
@@ -1271,12 +1419,12 @@ sysmsg=("You are a STRICT grader. You get a numbered rubric of expected items an
   "item unless the candidate clearly addresses THAT item (a keyword appearing in "
   "unrelated text or in quoted source code does not count). End with 'SCORE: X/N'.")
 user=t.fill_template(f"RUBRIC (expected items):\n{os.environ['RUBRIC']}\n\nCANDIDATE (text to grade):\n{os.environ['CANDIDATE']}")
-mt=max(1024, min(int(os.environ["MAXTOK"]), 31000-(len(sysmsg)+len(user))//4))  # fit 32K context
+mt=t.fit_tokens(int(os.environ["MAXTOK"]), 1024, len(sysmsg)+len(user))  # fit 32K context
 
 def go():
     finish=t.stream_reply([{"role":"system","content":sysmsg},{"role":"user","content":user}],
                           mt, os.environ["ROUTE"], os.environ["SMART"]=="1")
-    if finish=="length": print("[ttt: truncated — raise --smart budget]")
+    if finish=="length": t.cut_warning(mt)
 
 t.run("judge", go)
 PYEOF
@@ -1328,7 +1476,7 @@ PYEOF
     [ "$PX_OLD" = 0 ] || echo "ttt image: --px is now --sprite; --px still works" >&2
     # How the picture is shown. All of this is checked before the device is asked:
     # a load can unload your chat model, and a picture takes about 30 s.
-    [ -z "$AS_ARG" ] || { echo "ttt image: --as is for ttt dialog; a picture takes --via" >&2; exit 2; }
+    [ -z "$AS_ARG" ] || { echo "ttt image: --as is for a command that prints text; a picture takes --via" >&2; exit 2; }
     OPENER="${TTT_OPENER:-xdg-open}"; IMG_VIA="$VIA_ARG"; IMG_STDOUT=0
     if [ "$OUT_ARG" = "-" ]; then
       [ -z "$VIA_ARG" ] && [ "$OPEN" = 0 ] \
@@ -2089,7 +2237,6 @@ PYEOF
     OARGS=()
     if [ -n "$N_ARG" ]; then OARGS+=(-n "$N_ARG"); fi
     if [ -n "$TEMPLATE_ARG" ]; then OARGS+=(--template "$TEMPLATE_ARG"); fi
-    [ -z "$AS_ARG" ] || { echo "ttt options: --as is for ttt dialog" >&2; exit 2; }
     if [ "$PICK" = 0 ]; then
       [ "$PICK_OTHER" = 0 ] && [ -z "$VIA_ARG" ] \
         || { echo "ttt options: --other and --via go with --pick" >&2; exit 2; }
@@ -2131,6 +2278,7 @@ PYEOF
     VIA=""; SHOW_AS="${AS_ARG:-plain}"
     if [ "$cmd" = "dialog" ] || [ "$DIALOG" = 1 ]; then
       case "$SHOW_AS" in plain|rich) ;;
+        html|json) echo "ttt $cmd: a dialog shows plain or rich; for $SHOW_AS, use ttt prompt --as $SHOW_AS" >&2; exit 2;;
         *) echo "ttt $cmd: --as takes plain or rich, not '$SHOW_AS'" >&2; exit 2;; esac
       _display="${DISPLAY:-}${WAYLAND_DISPLAY:-}"
       OPENER="${TTT_OPENER:-xdg-open}"
@@ -2153,8 +2301,19 @@ PYEOF
         terminal) VIA=terminal;;
         *) echo "ttt $cmd: --via takes zenity, terminal, browser or tk, not '$VIA_ARG'" >&2; exit 2;;
       esac
+      # --out FILE: the answer goes to FILE. Checked before the device is asked.
+      if [ -n "$OUT_ARG" ]; then
+        _dir="$(dirname -- "$OUT_ARG")"
+        [ -d "$_dir" ] || { echo "ttt $cmd: --out: no such folder: $_dir" >&2; exit 2; }
+        [ ! -d "$OUT_ARG" ] || { echo "ttt $cmd: --out takes a file, and $OUT_ARG is a folder" >&2; exit 2; }
+        if [ -e "$OUT_ARG" ]; then
+          [ -w "$OUT_ARG" ] || { echo "ttt $cmd: --out: cannot write $OUT_ARG" >&2; exit 2; }
+        else
+          [ -w "$_dir" ] || { echo "ttt $cmd: --out: cannot write in the folder $_dir" >&2; exit 2; }
+        fi
+      fi
     elif [ -n "$AS_ARG$VIA_ARG" ]; then
-      echo "ttt prompt: --as and --via are for ttt dialog (or ttt prompt --dialog)" >&2; exit 2
+      echo "ttt prompt: --via is for ttt dialog (or ttt prompt --dialog)" >&2; exit 2
     fi
     # --template is its OWN flag, not --file: the template and the payload are
     # independent, so `ttt prompt --template ./card.md --file question.txt` and
@@ -2180,11 +2339,19 @@ PYEOF
     PMODEL="$(require_model "$cmd")" || exit 1
     # Same round trip as a general `ttt ask` — see device_chat, which also
     # refuses to pass off an empty reply from a thinking model as an answer.
-    ANSWER="$(device_chat "$FULL" "$cmd")" || exit 1
+    CUT_RC=0
+    ANSWER="$(device_chat "$FULL" "$cmd")" || CUT_RC=$?
+    [ "$CUT_RC" = 0 ] || [ "$CUT_RC" = 4 ] || exit 1
+    [ "$CUT_RC" = 0 ] || [ -n "$ANSWER" ] || exit 4   # --cutoff fail: there is no answer to show
     show() { printf '%s' "$ANSWER" | "$PY" "$HERE/tiiny-show.py" "$@"; }
-    # A person who reads this terminal sees the layout once; a pipe always gets
-    # the answer as the model wrote it.
-    if [ "$VIA" = terminal ] && [ "$SHOW_AS" = rich ] && [ -t 1 ]; then
+    # The answer is written once. A person who reads this terminal sees the layout
+    # once; a pipe always gets the answer as the model wrote it. When a window
+    # shows the answer, a terminal on stdout gets nothing. With --out FILE (in a
+    # dialog), the file gets the answer and stdout gets it only as the terminal view.
+    if [ -n "$VIA" ] && [ -n "$OUT_ARG" ]; then printf '%s\n' "$ANSWER" > "$OUT_ARG"; fi
+    if [ -n "$VIA" ] && [ "$VIA" != terminal ] && { [ -t 1 ] || [ -n "$OUT_ARG" ]; }; then
+      :
+    elif [ "$VIA" = terminal ] && [ "$SHOW_AS" = rich ] && [ -t 1 ]; then
       show layout --colour || printf '%s' "$ANSWER"; echo
     else
       printf '%s\n' "$ANSWER"
@@ -2202,6 +2369,7 @@ PYEOF
         if [ -n "$PAGE" ]; then "$PY" "$HERE/tiiny-show.py" open "$OPENER" "$PAGE" || true
         else echo "ttt $cmd: could not make the page; the answer is above" >&2; fi;;
     esac
+    [ "$CUT_RC" = 0 ] || exit "$CUT_RC"
     ;;
 
   logs)
@@ -2445,6 +2613,8 @@ for _w in ${FILE_ARGS[@]+"${FILE_ARGS[@]}"}; do _i+=("--file=$_w"); done
 [ "$cmd" != review ] || _i+=(--files)
 N_ITEMS="$("$PY" "$HERE/tiiny-items.py" "${_i[@]}" -- ${WORDS[@]+"${WORDS[@]}"})" || exit $?
 [ "$N_ITEMS" -gt 1 ] || [ "$cmd" != options ] || [ "$RECORD" != json ] || RECORD=""
+[ -z "$AS_WRAP" ] || [ "$N_ITEMS" -le 1 ] || {
+  echo "ttt $cmd: --as $AS_WRAP lays out one answer; $N_ITEMS inputs need --as json or --as plain" >&2; exit 2; }
 case "$cmd:$OUT_ARG" in image:-|say:-|music:-)
   [ "$N_ITEMS" -le 1 ] || { echo "ttt $cmd: --out - takes one input; $N_ITEMS inputs each need a file" >&2; exit 2; };;
 esac
@@ -2499,7 +2669,7 @@ PYEOF
 
 MEDIA=0; case "$cmd" in image|say|music) MEDIA=1;; esac
 STAMP="$(date +%H%M%S)"
-_failed=0; _shown=0
+_failed=0; _shown=0; _cut=0
 for ((_n = 1; _n <= N_ITEMS; _n++)); do
   _label="$(cat "$ITEMS_DIR/$_n.label")"
   ITEM_OUT=""
@@ -2511,7 +2681,21 @@ for ((_n = 1; _n <= N_ITEMS; _n++)); do
     fi
   fi
   set +e; item_run "$_n" > "$ITEMS_DIR/$_n.out"; _rc=$?; set -e
-  if [ "$_rc" != 0 ]; then
+  if [ "$_rc" = 4 ] && [ "$CHAT_CMD" = 1 ]; then
+    # The limit cut this answer. What came is the result (with --cutoff fail: none), and the run goes on.
+    _cut=4
+    if [ ! -s "$ITEMS_DIR/$_n.out" ]; then
+      if [ -n "$RECORD" ]; then
+        [ "$RECORD" != yaml ] || [ "$_shown" = 0 ] || echo "---"
+        "$PY" "$HERE/tiiny-items.py" record --format "$RECORD" --n "$_n" --label="$_label" \
+          --text-file "$ITEMS_DIR/$_n.text" --error="the limit cut the answer"
+      else
+        [ "$_shown" = 0 ] || echo "---"
+        printf 'ERROR\t%s\n' "$_label"
+      fi
+      _shown=1; continue
+    fi
+  elif [ "$_rc" != 0 ]; then
     _status=""; _why="it ended with exit $_rc"
     if [ -s "$ITEMS_DIR/$_n.status" ]; then
       { IFS= read -r _status; _why="$(cat)"; } < "$ITEMS_DIR/$_n.status"
@@ -2549,4 +2733,5 @@ for ((_n = 1; _n <= N_ITEMS; _n++)); do
   _shown=1
 done
 give_back || exit 1
+[ "$_failed" != 0 ] || exit "$_cut"
 exit "$_failed"

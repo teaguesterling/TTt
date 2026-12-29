@@ -107,9 +107,9 @@ def ask(device, model, question, n, extra, smart=False):
     why = raw = ""
     for attempt in (1, 2):
         if tiinylib.tools_on():
-            raw = tiinylib.tools_answer(messages, 600, smart).strip()
+            raw = tiinylib.tools_answer(messages, tiinylib.max_tokens(600), smart).strip()
         else:
-            choice = device.chat(messages, model, 600, think=smart)
+            choice = device.chat(messages, model, tiinylib.max_tokens(600), think=smart)
             raw = ((choice.get("message") or {}).get("content") or "").strip()
         try:
             return parse_options(raw, n)

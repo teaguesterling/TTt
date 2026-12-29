@@ -123,6 +123,50 @@ def warn(text):
     print(text, file=sys.stderr, flush=True)
 
 
+def max_tokens(default):
+    """The limit of an answer: --max-tokens, else the setting chat.max_tokens, else `default`."""
+    given = os.environ.get("TTT_MAX_TOKENS")
+    return int(given) if given else default
+
+
+def fit_tokens(default, floor, chars):
+    """The limit of an answer beside a prompt of `chars` characters: both must fit
+    the 32K context. A limit that the person gave is never raised to `floor`."""
+    room = 31000 - chars // 4
+    if os.environ.get("TTT_MAX_TOKENS"):
+        return max(1, min(max_tokens(default), room))
+    return max(floor, min(default, room))
+
+
+CUT_CODE = 4      # the exit code of a command whose answer the limit cut
+CUT = False       # this run had such an answer, and the level asks for the code
+
+
+def cutoff():
+    """What a cut answer does: ok, warn, error (the default) or fail. See --cutoff."""
+    level = os.environ.get("TTT_CUTOFF", "")
+    return level if level in ("ok", "warn", "error", "fail") else "error"
+
+
+def cut_warning(limit):
+    """An answer that the limit cut: the one line (-q hides it), and the mark for the exit code."""
+    global CUT
+    level = cutoff()
+    if level == "ok":
+        return
+    cmd = os.environ.get("TTT_CMD")
+    note("ttt%s: the answer stops at the limit of %d tokens. Give more with --max-tokens."
+         % (" " + cmd if cmd else "", limit))
+    CUT = level in ("error", "fail")
+
+
+def cut_exit():
+    """End with CUT_CODE when this run had a cut answer and the level asks for the code."""
+    if CUT:
+        sys.stdout.flush()
+        sys.exit(CUT_CODE)
+
+
 def trace(text):
     """What -v shows. Never a key, a header value or a body."""
     if _quiet("TTT_VERBOSE"):
@@ -1009,8 +1053,9 @@ class Device:
         fin = ch.get("finish_reason")
         if out:
             if fin == "length":
-                warn("ttt: the answer was cut off at %d tokens; ask for a shorter one"
-                      % max_tokens)
+                cut_warning(max_tokens)
+                if cutoff() == "fail":
+                    cut_exit()      # no answer on stdout
             return out
         if (msg.get("reasoning_content") or "").strip():
             raise DeviceError(
@@ -1174,19 +1219,25 @@ def stream_reply(messages, max_tokens, route="", smart=False, into=None):
     model = route or device.require_chat_model()
     got = []
 
+    hold = cutoff() == "fail"      # nothing is shown before the end says that the answer is whole
+
     def show(piece):
         got.append(piece)
-        sys.stdout.write(piece)
-        sys.stdout.flush()
+        if not hold:
+            sys.stdout.write(piece)
+            sys.stdout.flush()
 
     try:
         _, finish = device.stream(messages, model, max_tokens, on_piece=show,
                                   think=None if route or smart else False)
     except DeviceError:
-        if got:
+        if got and not hold:
             print()  # keep the error off the end of the partial reply
         raise
-    print()
+    if hold and finish != "length":
+        sys.stdout.write("".join(got))
+    if not hold or finish != "length":
+        print()
     if into is not None:
         into.append("".join(got))
     return finish
@@ -1215,7 +1266,9 @@ sys.excepthook = quiet_exit_hook
 def run(who, fn):
     """Run a command body; a DeviceError becomes `ttt <who>: <cause>` and exit 1."""
     try:
-        return fn()
+        out = fn()
+        cut_exit()
+        return out
     except DeviceError as e:
         sys.stdout.flush()
         path = os.environ.get("TTT_STATUS_FILE")

@@ -342,7 +342,7 @@ Rayleigh scattering: air scatters blue light more than red light.
 loading Qwen/Qwen3-30B-A3B-Thinking (--model) on the device…
 ```
 
-`--smart` asks a reasoning model, if one is loaded. `-m`, `-T` and `--smart` can stand before the command or behind it.
+`--think` lets the model reason before it answers. `-m`, `-T` and `--think` can stand before the command or behind it.
 
 A model that a command loads stays loaded. `state` prints the set of loaded models, and `state save` saves the set that you like.
 
@@ -475,7 +475,7 @@ ttt chat list
   side  1 turn
 ```
 
-**Settings stay.** `-A`, `-m`, `--smart`, `-M` and `-C` stay with the thread until a call gives another value. A call with a setting and no text stores the setting and sends nothing. `rewind` removes the last turn, and `unset` removes a setting.
+**Settings stay.** `-A`, `-m`, `--think`, `-M` and `-C` stay with the thread until a call gives another value. A call with a setting and no text stores the setting and sends nothing. `rewind` removes the last turn, and `unset` removes a setting.
 
 ```bash
 ttt chat -A terse

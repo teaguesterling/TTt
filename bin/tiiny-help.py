@@ -11,8 +11,22 @@ import shutil
 import sys
 import textwrap
 
-SMART = ("--smart", "Use a reasoning model. When no chat model is loaded, it loads one "
-                    "(smart). When another chat model is loaded, load one first: ttt load smart")
+SMART = ("--think", "Let the model reason before it answers. When no chat model is loaded, it "
+                    "loads a reasoning model (smart). When another chat model is loaded, load one "
+                    "first: ttt load smart. --no-think turns reasoning off for this call, also "
+                    "when the setting chat.think is on. --smart is the older name of --think.")
+MAXTOKENS = ("--max-tokens N", "The limit of the answer, in tokens. Default: the setting "
+                             "chat.max_tokens, else a limit of the command's own. An answer "
+                             "that the limit cut gives one warning line.")
+AS = ("--as plain|rich|html|json", "How the text looks. plain (the default): as written. rich: "
+                                  "laid out for a terminal; into a pipe or a file it is plain. "
+                                  "html: one whole page on stdout. json: the command's --json, "
+                                  "else one object with the text in result. rich and html take "
+                                  "one input.")
+CUTOFF = ("-x, --cutoff ok|warn|error|fail", "What an answer that the limit cut does. ok: nothing. "
+          "warn: a warning. error (the default): the warning and exit code 4; the answer is "
+          "still printed. fail: as error, and no answer. -q hides the warning. The setting "
+          "chat.cutoff gives the default.")
 JSON = ("--json", "Machine-readable output.")
 OUT = ("--out FILE", "Where to write the result.")
 PLAY = ("--play", "Play the audio when it is ready.")
@@ -97,11 +111,12 @@ HELP = {
                 ("--chars N", "With --librarian: longest passage."),
                 ("--corpus FILE", "With --librarian: tiibrarian's paths file."),
                 ("--raw", "With --librarian: show the passages only."),
-                CHATMODEL, SMART]),
+                CHATMODEL, SMART, MAXTOKENS, CUTOFF, AS]),
     "prompt": (["ttt prompt [TEXT]"],
                "Text in, text out, for pipes. Reads stdin when there is no argument." + FAST, [
                    TEMPLATE,
                    ("--dialog", "Ask and answer as ttt dialog does, with its --as and --via."),
+                   AS,
                    ("--as plain|rich", "With --dialog: see ttt dialog."),
                    ("--via zenity|terminal|browser|tk", "With --dialog: see ttt dialog."),
                    CHATMODEL]),
@@ -112,7 +127,7 @@ HELP = {
              "A conversation that continues: each call sends the earlier turns of its thread "
              "and stores the new one. Each terminal (the tmux session, else the terminal's own "
              "session) has a current thread; with no -t, a call continues it. A thread keeps "
-             "its settings: -A, -m, --smart, -M, --max-steps, -C and --device stay until a "
+             "its settings: -A, -m, --think, -M, --max-steps, -C and --device stay until a "
              "call gives another value, and unset clears them (agent, model, smart, mcp, "
              "max-steps, config, device, all). A call with settings and no text stores them "
              "and sends nothing; ttt chat alone prints the thread. Threads are temporary: "
@@ -142,11 +157,14 @@ HELP = {
                   "device that may act. The chat.trust setting gives the default."),
                  ("--all", "With list: the threads of every terminal."),
                  ("--force", "With save: write over a file that exists."),
-                 TEMPLATE, SMART]),
+                 TEMPLATE, SMART, MAXTOKENS, CUTOFF, AS]),
     "dialog": (["ttt dialog [TEXT]"],
                "Like prompt, for a person: it asks when you give no text, and it shows the "
-               "answer. Stdout still gets the answer as the model wrote it, so a dialog "
-               "also works in a pipe." + FAST, [
+               "answer. The answer is written once: when a window shows it, a terminal "
+               "gets no second copy. A pipe or a file still gets the answer as "
+               "the model wrote it, so a dialog also works in a pipe." + FAST, [
+                   ("--out FILE", "Also write the answer to FILE. Stdout then gets it only "
+                                  "with --via terminal."),
                    TEMPLATE,
                    ("--as plain|rich", "plain (the default) shows the answer as written. rich "
                     "lays it out: headings, lists, tables, code. The layout comes from "
@@ -177,13 +195,13 @@ HELP = {
                     ("--json", "The list as JSON objects with label and detail. With --pick, "
                      "the picked object. With more than one input: one JSON object on a "
                      "line for each (n, label, text, result), and the result is the list."),
-                    CHATMODEL, SMART]),
-    "code": (["ttt code TEXT"], "Ask the device to write code. " + STDIN + CODER, [SMART]),
+                    CHATMODEL, SMART, MAXTOKENS, CUTOFF, AS]),
+    "code": (["ttt code TEXT"], "Ask the device to write code. " + STDIN + CODER, [SMART, MAXTOKENS, CUTOFF, AS]),
     "review": (["ttt review FILE"],
                "A first-pass code review of one file: real defects, with line numbers. "
-               "FILE can be - for stdin." + CODER, [SMART]),
+               "FILE can be - for stdin." + CODER, [SMART, MAXTOKENS, CUTOFF, AS]),
     "judge": (["ttt judge RUBRIC CANDIDATE"],
-              "Grade CANDIDATE against each item of RUBRIC." + FAST, [SMART]),
+              "Grade CANDIDATE against each item of RUBRIC." + FAST, [SMART, MAXTOKENS, CUTOFF, AS]),
     "decide": (['ttt decide QUESTION --option A --option B'],
                "The device picks one option and scores all of them. Exit code 0: a valid "
                "record. 1: device error. 2: bad reply or bad arguments." + FAST, [
@@ -194,7 +212,7 @@ HELP = {
                                        "the device."),
                    ("--route NAME", "Ask this model, not the loaded one. Needed with "
                                     "TTT_VIA_WOOLLAMA=1."),
-                   SMART]),
+                   SMART, MAXTOKENS, CUTOFF, AS]),
     "classify": (["ttt classify QUESTION [TEXT...]"],
                  "Ask a decision model (d3) about TEXT. With no --option or --level the "
                  "answer is yes or no. For one TEXT the first line is the answer; the rest "
@@ -377,15 +395,18 @@ HELP = {
 
 COMMON = ("Any command takes -C NAME|FILE (or --device NAME) to pick the device, "
           "-q to hide progress lines, and -v to show each request. "
-          "-m, -T and --smart may stand before the command or behind it. "
+          "-m, -T, --think and --max-tokens may stand before the command or behind it. "
           "Exit codes: 0 ok, 1 failed, 2 bad usage, 3 something is missing.")
 
 
 # Short examples under a command's flags. Keep each line short: it must fit a phone.
+for _c in ("ocr", "asr", "listen", "duckeye"):
+    HELP[_c][2].append(AS)
+
 EXAMPLES = {
     "ask": ['ttt ask "why is the sky blue?"',
             'echo "2+2?" | ttt ask -',
-            'ttt ask --smart "plan a trip"'],
+            'ttt ask --think "plan a trip"'],
 }
 
 

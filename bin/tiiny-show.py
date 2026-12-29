@@ -467,6 +467,23 @@ def main(argv):
             return 1
         print(got)
         return 0
+    if what == "as":                         # as json|html|rich [--colour]: text on stdin
+        text = sys.stdin.read()
+        form = argv[1] if len(argv) > 1 else ""
+        if form == "json":
+            print(json.dumps({"result": text.rstrip("\n")}, ensure_ascii=False))
+        elif form == "html":
+            doc, engine = to_html(text)
+            tiinylib.trace("engine=%s" % engine)
+            sys.stdout.write(doc if doc.endswith("\n") else doc + "\n")
+        elif form == "rich":
+            out, engine = layout(text, "--colour" in argv[2:])
+            tiinylib.trace("engine=%s" % engine)
+            sys.stdout.write(out)
+        else:
+            print("usage: tiiny-show.py as json|html|rich [--colour]   (text on stdin)", file=sys.stderr)
+            return 2
+        return 0
     if what not in ("layout", "html", "tk-text"):
         print("usage: tiiny-show.py layout [--colour] | html [--plain] | tk-text --title T "
               "[--rich]   (text on stdin)", file=sys.stderr)

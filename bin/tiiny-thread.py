@@ -111,7 +111,8 @@ def say_yes(what):
         return False
 
 
-UNSET = {"agent": "agent", "model": "model", "smart": "smart", "mcp": "mcp", "max-steps": "max_steps",
+UNSET = {"agent": "agent", "model": "model", "smart": "smart", "think": "smart", "mcp": "mcp",
+         "max-steps": "max_steps",
          "config": "config", "device": "device"}
 
 
@@ -339,7 +340,7 @@ def flags(settings):
     for m in settings.get("mcp") or []:
         out += ["-M", m]
     if settings.get("smart"):
-        out.append("--smart")
+        out.append("--think")
     for word in out:
         if "\n" in word:
             raise th.ChatError("a setting of the thread has a line break in it: %s" % t.printable(word))
@@ -429,7 +430,8 @@ def send():
                 t.warn("ttt chat: secret values removed from the text: %s" % " ".join(sorted(hidden)))
             got = []
             try:
-                finish = t.stream_reply(ask, int(os.environ.get("MAXTOK") or 4096),
+                limit = t.max_tokens(int(os.environ.get("MAXTOK") or 4096))
+                finish = t.stream_reply(ask, limit,
                                         smart=os.environ.get("SMART") == "1", into=got)
             except (t.DeviceError, KeyboardInterrupt) as e:
                 t.note("ttt chat: the thread %s is unchanged" % shown(thread))
@@ -451,7 +453,7 @@ def send():
             except th.ChatError:
                 t.warn("ttt chat: the thread %s is gone; this turn is not stored" % shown(thread))
             if finish == "length":
-                t.warn("ttt chat: the answer was cut off at the token limit; it is stored as it is")
+                t.cut_warning(limit)
 
     t.run("chat", go)
 

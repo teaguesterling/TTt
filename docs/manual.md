@@ -151,7 +151,7 @@ ttt image TEXT
 Any command takes -C NAME|FILE (or
 --device NAME) to pick the device, -q to
 hide progress lines, and -v to show each
-request. -m, -T and --smart may stand
+request. -m, -T and --think may stand
 before the command or behind it. Exit
 codes: 0 ok, 1 failed, 2 bad usage, 3
 something is missing.
@@ -245,10 +245,10 @@ This command finds all regular files (`-type f`) in the current directory, calcu
 
 *exit 0 · 7.0 s*
 
-`--smart` turns the model's reasoning on. This run took 48 s; the plain run above, a smaller task, took 7 s. `--smart` can stand before the command or behind it.
+`--think` turns the model's reasoning on. This run took 48 s; the plain run above, a smaller task, took 7 s. `--think` can stand before the command or behind it.
 
 ````text
-$ ttt -C mytiiny code --smart "Write a Python function that merges overlapping integer intervals. Code only, under 15 lines."
+$ ttt -C mytiiny code --think "Write a Python function that merges overlapping integer intervals. Code only, under 15 lines."
 ```python
 def merge(intervals):
     if not intervals: return []
@@ -264,6 +264,67 @@ def merge(intervals):
 *exit 0 · 47.5 s*
 
 `ttt dialog` is `prompt` for a person: it asks in a window or on the terminal, and shows the answer there. `ttt options` asks the model for choices. The next two sections are about them; neither has a capture from a unit here.
+
+### Text options: `--think`, `--max-tokens`, `--cutoff`, `--as`
+
+Nine commands ask a chat model: `ask`, `prompt`, `dialog`, `options`, `judge`, `decide`, `code`, `review` and `chat`. Each takes the same options.
+
+**`--think` and `--no-think`.** `--think` lets the model reason before it answers. `--no-think` turns reasoning off for one call. The setting `chat.think` (1, true, yes or on) makes `--think` the default; `--no-think` still wins for its call. `--smart` is the older name of `--think` and works as before. On a command that asks no chat model, each of these flags is an error (exit 2).
+
+```bash
+ttt ask --think "which of these two plans has the smaller risk?" --file plans.md
+ttt config set chat.think 1          # reasoning for every chat command
+ttt prompt --no-think "one word: yes or no?"
+```
+
+**`--max-tokens N`.** The limit of one answer, in tokens: a number from 1 to 1000000. With no flag, the setting `chat.max_tokens` gives the limit, else each command has its own (for `ask`, `prompt` and `dialog`: 1200, and 16384 with `--think`). The value is for one call: a chat thread does not store it. ttt does not raise a limit that you give. It can lower one that does not fit in the context of the model. When the limit cuts an answer, stdout has the part that came, stderr has one line, and the exit code is 4:
+
+```text
+ttt ask: the answer stops at the limit of 300 tokens. Give more with --max-tokens.
+```
+
+**`-x LEVEL`, `--cutoff LEVEL`.** What a command does when the limit cut the answer. The setting `chat.cutoff` gives the default level; with no setting it is `error`.
+
+| Level | Answer on stdout | Line on stderr | Exit code |
+|---|---|---|---|
+| `ok` | yes | no | 0 |
+| `warn` | yes | yes | 0 |
+| `error` | yes | yes | 4 |
+| `fail` | no | yes | 4 |
+
+```bash
+ttt code -x fail "a parser for ini files" > parser.py || echo "not whole: nothing written"
+ttt ask --cutoff warn --max-tokens 200 "the short version, please"
+ttt config set chat.cutoff warn      # a cut answer is a warning for every chat command
+```
+
+- `-q` hides the line at every level. The exit code stays.
+- Exit code 4 means that the limit cut the answer, and nothing else. A device error is still 1, and a usage error is 2.
+- With `fail`, a command that prints the answer as it comes prints nothing until the answer is whole.
+- With many inputs, a cut answer does not stop the run. Its result is kept; with `fail` its line is `ERROR`. The run ends with 4 when nothing else failed.
+- `ttt chat` stores a cut answer in the thread at every level.
+- `ttt decide` needs a whole record: a cut reply is a bad reply there (exit 2), at every level.
+
+**`--as plain|rich|html|json`.** How the text on stdout looks. `ocr`, `asr`, `listen` and `duckeye` take it too.
+
+| Form | What stdout gets |
+|---|---|
+| `plain` | The text as the model wrote it. This is the default. |
+| `rich` | The layout for a terminal: headings, lists, tables, code. Into a pipe or a file it is `plain`, so no escape character goes into a file. |
+| `html` | One whole HTML page. It runs no script. |
+| `json` | The `--json` output of the command where it has one (`ask`, `prompt`, `code`, `review`, `options`, `decide`). For the others, one object on one line: `{"result": "TEXT"}`. |
+
+```bash
+ttt ask --as rich "explain rsync --link-dest, with a table"
+ttt review --as html backup.sh > review.html
+ttt ocr --as json scan.png | jq -r .result
+```
+
+- `rich` and `html` lay out one answer. With more than one input, use `--as json` or `--as plain`.
+- For `rich` and `html`, ttt waits for the whole answer, then lays it out. A call that fails prints nothing on stdout and keeps its exit code.
+- `--as` stands behind the command word.
+- `ttt dialog` keeps its own two forms, `plain` and `rich`, because it shows the answer to a person. For a page or a record, use `ttt prompt --as html` or `ttt prompt --as json`.
+- `ttt options --pick` shows the choices to a person, so it does not take `--as`.
 
 ### Dialog: how the answer is shown
 
@@ -282,7 +343,9 @@ def merge(intervals):
 
 With no `--via`, ttt takes the first that works: zenity, then tkinter, then the terminal. The two windows need a display. That default never fails. A `--via` that you name and that cannot work is an error (exit 3), and ttt says what is missing before it asks the device anything.
 
-- Stdout gets the answer as the model wrote it, so `ttt dialog "..." --as rich | tee notes.md` keeps the plain text. One exception: with `--as rich --via terminal` and stdout on a terminal, you see the layout once, not the raw text and then the layout.
+- The answer is written once. When a window shows it (`zenity`, `tk`, `browser`) and stdout is a terminal, the terminal gets no second copy. A pipe or a file on stdout still gets the answer as the model wrote it, so `ttt dialog "..." --as rich | tee notes.md` keeps the plain text.
+- `--out FILE` also writes the answer to FILE. Stdout then gets it only with `--via terminal`.
+- With `--as rich --via terminal` and stdout on a terminal, you see the layout once, not the raw text and then the layout.
 - zenity 4 has no HTML widget, so a zenity window cannot show real rich text. For that, use `--via browser`.
 - The HTML page is a file that only you can read, in `$XDG_RUNTIME_DIR/ttt/`. It runs no script.
 - When you give no text and stdin is a terminal, ttt asks for it in the same place: a zenity entry, a tkinter entry, or a prompt on the terminal.
@@ -381,7 +444,7 @@ length: 2 turns
 
 When a call makes a thread, ttt prints its name on stderr. `-q` hides that line.
 
-**Settings stay.** `-A`, `-m`, `--smart`, `-M`, `--max-steps`, `-C` and `--device` stay with the thread until a call gives another value. A file value, such as `-A ./helper.md`, is stored with its full path. `-T` shapes one text only.
+**Settings stay.** `-A`, `-m`, `--think`, `-M`, `--max-steps`, `-C` and `--device` stay with the thread until a call gives another value. A file value, such as `-A ./helper.md`, is stored with its full path. `-T` shapes one text only.
 
 ```text
 $ ttt chat -A terse              # no text: store the setting, send nothing
@@ -482,7 +545,7 @@ Here is the first-pass review of `resolve-device-ip.py`.
 
 [… 23 more lines cut]
 [stderr]
-reviewing resolve-device-ip.py… (streaming live; --smart can take a few min)
+reviewing resolve-device-ip.py… (streaming live; --think can take a few min)
 ````
 
 *exit 0 · 46.1 s*
@@ -1126,7 +1189,7 @@ Blue.
 
 - A name, such as `-A terse`, is `agents/terse.md` in the ttt config directory. A value with a `/` is a file, as for `-T`.
 - The agent's text goes first in the system message. A command with a prompt of its own (`review`, `judge`, `decide`, `options`) keeps that prompt after it.
-- The model order is `--model`, then the agent's `model:`, then `--smart`, then the command's usual model. `--model-list` prints the installed chat models, first the one that the command would use.
+- The model order is `--model`, then the agent's `model:`, then `--think`, then the command's usual model. `--model-list` prints the installed chat models, first the one that the command would use.
 - `-T` on the command line wins over the agent's `template:`.
 - A key that ttt does not read (such as `tools:` in a Claude Code agent file) gives a warning, and the file still works.
 - `mcp:` gives the model tools, as `-M` does: see "Tools" below. `max_steps:` sets the step limit for them.
@@ -1255,9 +1318,9 @@ rapidocr
 
 ### Flags before the command
 
-`-m` is the short form of `--model`. `-m`, `--model`, `--model-list`, `-T`, `--template` and `--smart` may stand before the command or behind it: `ttt -m fast prompt "hi"` is `ttt prompt -m fast "hi"`.
+`-m` is the short form of `--model`. `-m`, `--model`, `--model-list`, `-T`, `--template` and `--think` may stand before the command or behind it: `ttt -m fast prompt "hi"` is `ttt prompt -m fast "hi"`.
 
-- A flag before `config`, `state` or `changes` is an error (exit 2), and so are `-T` and `--smart` before `classify`. Before `tiiny` each is an error too: the words behind `tiiny` go to the vendor CLI.
+- A flag before `config`, `state` or `changes` is an error (exit 2), and so are `-T` and `--think` before `classify`. Before `tiiny` each is an error too: the words behind `tiiny` go to the vendor CLI.
 - Behind `status`, `top` and `models`, the words go to the vendor CLI as you typed them.
 - A flag that takes a value takes the next word, whatever it is. `ttt -m prompt prompt hi` asks for a model named `prompt`.
 
@@ -1266,7 +1329,7 @@ rapidocr
 `ttt` writes three kinds of line to stderr.
 
 - A **notice** is progress or a confirmation for a command that still succeeds: "loading … on the device…", "… stays loaded", "wrote FILE". `-q` (`--quiet`) hides notices.
-- A **warning** says that the result can differ from the request, for example `--smart` with no reasoning model loaded. `-q` does not hide it.
+- A **warning** says that the result can differ from the request, for example `--think` with no reasoning model loaded. `-q` does not hide it.
 - An **error** always prints. `-q` never changes an exit status.
 
 `-v` (`--verbose`) adds lines that begin with `ttt:`. They name the unit and where its key came from, the model, and each request with its status and time. They never show the key.
@@ -1315,7 +1378,7 @@ This transcript is from a test home with one named device and no real device beh
 
 **The order of values.** A flag wins over the environment. The environment wins over a key for the device in use (`device.NAME.KEY`). That key wins over the general key. The general key wins over the built-in default. The device in use is the one that `-C NAME`, `--device NAME`, `TTT_DEVICE` or the `device` setting names. With `-C FILE`, no device key applies.
 
-**The model setting.** `model` names the chat model for `ask`, `prompt`, `dialog`, `options`, `code`, `review`, `judge` and `decide`. `--model`, the `model:` line of an agent and `--smart` each win over it. It has no effect on other commands, and none with `TTT_VIA_WOOLLAMA=1`.
+**The model setting.** `model` names the chat model for `ask`, `prompt`, `dialog`, `options`, `code`, `review`, `judge` and `decide`. `--model`, the `model:` line of an agent and `--think` each win over it. It has no effect on other commands, and none with `TTT_VIA_WOOLLAMA=1`.
 
 | Key | Environment name | What it sets |
 |---|---|---|
@@ -1599,7 +1662,7 @@ A model that a command loads stays loaded. The second run of the same command lo
 - If the device unloaded other models to fit the new one, `ttt` names them on stderr, with the `ttt load` commands that bring them back.
 - `-R` (`--restore`) on one command puts them back when that command ends. It unloads the new model, then loads the others again. This is slower: two loads on every run.
 - `TTT_RESTORE=1`, in the environment or in the ttt config file, does that on every command.
-- A chat command with no chat model loaded loads one. `ask`, `prompt`, `dialog`, `judge`, `decide` and `duckeye` load `fast`. `code` and `review` load `coder`. With `--smart`, each loads `smart`.
+- A chat command with no chat model loaded loads one. `ask`, `prompt`, `dialog`, `judge`, `decide` and `duckeye` load `fast`. `code` and `review` load `coder`. With `--think`, each loads `smart`.
 - `--keep` on one command keeps the new model for that one run, even with `TTT_RESTORE=1`. Without that setting it changes nothing, because keeping is the default.
 - `TTT_RESTORE` takes `1`, `true`, `yes` or `on`, and `0`, `false`, `no` or `off`. Any other value is an error before a model loads.
 - `ocr` is the exception: with the device engine it makes a model that reads images the loaded chat model, and `-R` does not change it back.

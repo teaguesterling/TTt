@@ -456,7 +456,7 @@ async def converse(question, path, quiet, command, steps=None, system=None):
 
         # paths stay relative to the project, as the model must give them
         return await tiinytools.loop(
-            sq, messages, lambda m, tools: chat(m, tools, max_tokens=900), oai,
+            sq, messages, lambda m, tools: chat(m, tools, max_tokens=int(os.environ.get("TTT_MAX_TOKENS") or 900)), oai,
             max_steps=tiinytools.steps(steps, os.environ.get("TTT_AGENT_STEPS") or None), limit=RESULT_CHARS, timeout=tiinytools.timeout(),
             refuse=gate, rewrite=lambda text: text.replace(WORK + "/", ""))
 

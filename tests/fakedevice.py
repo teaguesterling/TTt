@@ -6,7 +6,7 @@
 
 Knobs: `locked` (everything but /api/v1/connect answers 502), `cut` (the SSE
 stream closes after the first piece), `delay` (seconds per chat reply),
-`finish` (the finish_reason of a chat reply that is not streamed),
+`finish` (the finish_reason of a chat reply, streamed or not),
 `installed` (model ids on the device; default all of TYPES), `pending` (how many
 /models/running polls a started model spends in `pending` first), `npu` ({model:
 percent of the NPU}; unlisted models take 10), `refuse` (models whose start gets
@@ -365,7 +365,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
         for i, piece in enumerate((d.reply[:half], d.reply[half:])):
             last = i == 1
             chunk = {"choices": [{"delta": {"content": piece},
-                                  "finish_reason": "stop" if last else None}]}
+                                  "finish_reason": d.finish if last else None}]}
             self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\n")
             self.wfile.flush()
             if d.cut:
