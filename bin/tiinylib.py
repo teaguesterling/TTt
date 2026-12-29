@@ -290,6 +290,28 @@ def picture_kind(path):
     return PICTURES.get(os.path.splitext(path)[1].lower().lstrip("."), "")
 
 
+def picture_matches(path, head):
+    """Do the first bytes of a file fit the picture type of its name? A type with no signature here (bmp) fits."""
+    kind = picture_kind(path)
+    if kind == "png":
+        return head.startswith(b"\x89PNG\r\n\x1a\n")
+    if kind == "jpeg":
+        return head.startswith(b"\xff\xd8\xff")
+    if kind == "gif":
+        return head.startswith((b"GIF87a", b"GIF89a"))
+    if kind == "webp":
+        return head[:4] == b"RIFF" and head[8:12] == b"WEBP"
+    return True
+
+
+def data_url(path, kind=""):
+    """The data URL of a picture file. kind: the image type; by default the one of the file name."""
+    import base64
+    with open(path, "rb") as f:
+        data = base64.b64encode(f.read()).decode()
+    return "data:image/%s;base64,%s" % (kind or picture_kind(path), data)
+
+
 def attached_pictures():
     """The pictures of --attach and @path for this call (bin/ttt checked them)."""
     if os.environ.get("TTT_PICTURES") != "1":
@@ -299,16 +321,12 @@ def attached_pictures():
 
 def with_pictures(text):
     """The content of a user message: the text, or the text and each attached picture."""
-    import base64
     parts = []
     for path in attached_pictures():
         try:
-            with open(path, "rb") as f:
-                data = base64.b64encode(f.read()).decode()
+            parts.append({"type": "image_url", "image_url": {"url": data_url(path)}})
         except OSError as e:
             raise DeviceError("cannot read the picture %s: %s" % (printable(path), e.strerror), "config") from None
-        parts.append({"type": "image_url",
-                      "image_url": {"url": "data:image/%s;base64,%s" % (picture_kind(path), data)}})
     return [{"type": "text", "text": text}] + parts if parts else text
 
 

@@ -965,14 +965,15 @@ done
 # here, before the device is asked; each message gets them from attach_text.
 # Only ARGS is searched for @path: text from stdin, --text, --file, --batch or a
 # template never names a file to read.
-unset TTT_ATTACH TTT_PICTURES
+unset TTT_ATTACH TTT_ATTACH_SIZES TTT_PICTURES
 case "$cmd" in
   ask|prompt|dialog)
     _a=(); for _w in ${ATTACH[@]+"${ATTACH[@]}"}; do _a+=("--attach=$_w"); done
     _scan=(); [ "$SCAN_N" -lt 0 ] || _scan=("--scan=$SCAN_N")
     _a+=(${_scan[@]+"${_scan[@]}"})
     _out="$("$PY" "$HERE/tiiny-attach.py" files "$cmd" ${_a[@]+"${_a[@]}"} -- ${ARGS[@]+"${ARGS[@]}"})" || exit $?
-    { IFS= read -r TTT_ATTACH; IFS= read -r _n; } <<<"$_out"
+    { IFS= read -r TTT_ATTACH; IFS= read -r _n; IFS= read -r TTT_ATTACH_SIZES; } <<<"$_out"
+    export TTT_ATTACH_SIZES
     # A picture goes to a model that reads pictures (tiinylib.require_picture_model).
     [ "${_n:-0}" = 0 ] || export TTT_PICTURES=1
     # The helpers of these three get the question on their command line, which
