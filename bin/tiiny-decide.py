@@ -207,11 +207,12 @@ def main(argv=None):
     ap.add_argument("--option", action="append", default=[], help="repeat; 2-10, unique")
     ap.add_argument("--criteria", action="append", default=[], help="repeat; optional")
     ap.add_argument("--route", help="model or route to ask; default the resident chat model")
-    ap.add_argument("--think", "--smart", dest="smart", action="store_const", const=True,
+    # One dest, so argparse itself keeps the last of these four flags.
+    ap.add_argument("--think", "--smart", dest="mode", action="store_const", const="think",
                     help="let the model reason, with a longer reply (--smart is the older name)")
-    ap.add_argument("--no-think", dest="smart", action="store_const", const=False,
+    ap.add_argument("--no-think", dest="mode", action="store_const", const="no-think",
                     help="no reasoning, also when the setting chat.think is on")
-    ap.add_argument("--fast", action="store_true",
+    ap.add_argument("--fast", dest="mode", action="store_const", const="fast",
                     help="the fast model and no reasoning, also over the settings model and chat.think")
     ap.add_argument("--json", action="store_true", help="print the record as JSON")
     ap.add_argument("--response", metavar="FILE|-", help="parse this reply; do not call the device")
@@ -220,11 +221,8 @@ def main(argv=None):
     ap.add_argument("-T", "--template", metavar="NAME|FILE",
                     help="put the question where the template says {{input}}")
     a = ap.parse_args(argv)
-    four = [w for w in (sys.argv[1:] if argv is None else argv)
-            if w in ("--fast", "--think", "--smart", "--no-think")]
-    a.fast = bool(four) and four[-1] == "--fast"  # the last of the four wins
-    if a.fast:
-        a.smart = False
+    a.fast = a.mode == "fast"
+    a.smart = None if a.mode is None else a.mode == "think"
     if a.smart is None:  # no flag: the setting chat.think
         a.smart = os.environ.get("TTT_CHAT_THINK") == "1"
 
