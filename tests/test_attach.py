@@ -457,7 +457,59 @@ def trust():
     dev.stop()
 
 
-GROUPS = {f.__name__: f for f in (text, at, picture, model, words, trust)}
+def picture_checks():
+    print("== a picture is read and its first bytes are checked (F5, L1, L3) ==")
+    h = Work()
+    dev = FakeDevice(running=[CHAT], installed=[CHAT, OCR]).start()
+    env = h.legacy(dev)
+    # F5: a picture that cannot be read is exit 2 before the device is asked, also with -M and a text-only model loaded.
+    locked = raw(h, "locked.png", PNG)
+    os.chmod(locked, 0)
+    mcp = h.write("tools.json", '{"mcpServers": {"x": {"command": "/usr/bin/true"}}}')
+    for argv in (("ask", "-a", locked, "hi"), ("ask", "-M", mcp, "-a", locked, "hi"), ("prompt", "-a", locked, "hi")):
+        n = len(dev.requests)
+        r = h.ttt(*argv, env=env)
+        check("`%s` with a picture that cannot be read: exit 2, no device call, no model swap" % " ".join(argv[:2]),
+              r[0] == 2 and "cannot read" in r[2] and "locked.png" in r[2] and not posts(dev, n) and dev.running == [CHAT],
+              (r, posts(dev, n), dev.running))
+    # L1: the first bytes must match the type of the name.
+    sigs = {"png": PNG, "jpg": b"\xff\xd8\xff\xe0" + PNG, "jpeg": b"\xff\xd8\xff" + PNG, "gif": b"GIF89a" + PNG,
+            "webp": b"RIFF\x10\0\0\0WEBPVP8 " + PNG}
+    for kind, data in sigs.items():
+        f = raw(h, "ok." + kind, data)
+        r, c = sent(h, dev, env, "ask", "-a", f, "what?")
+        check("a real .%s is attached" % kind, r[0] == 0 and c and isinstance(c[-1], list), (r, c))
+        name = "jpeg" if kind == "jpg" else kind
+        bad = raw(h, "bad." + kind, b"this is text, not a picture\n")
+        n = len(dev.requests)
+        r = h.ttt("ask", "-a", bad, "what?", env=env)
+        check("text in a file named .%s: exit 2, the message says the file is not a %s, no device call" % (kind, name),
+              r[0] == 2 and "not a %s picture" % name in r[2].lower() and not posts(dev, n), (r, posts(dev, n)))
+    other = raw(h, "swapped.png", b"\xff\xd8\xff" + PNG)
+    r = h.ttt("ask", "-a", other, "what?", env=env)
+    check("a JPEG named .png: exit 2", r[0] == 2 and "not a png picture" in r[2].lower(), r)
+    # L3: the second read opens without blocking and finds a regular file of the same size.
+    import json
+    t = os.path.join(os.path.dirname(HERE), "bin", "tiiny-attach.py")
+    fifo = os.path.join(h.root, "swap.txt")
+    os.mkfifo(fifo)
+    same = h.write("same.txt", "abc\n")
+    for name, path, size in (("a FIFO that took the place of the file", fifo, 4), ("a file that grew", same, 2)):
+        try:
+            p = subprocess.run([sys.executable, "-I", t, "blocks"], capture_output=True, text=True, input="hi", timeout=8,
+                               env=dict(env, TTT_ATTACH=json.dumps([path]), TTT_ATTACH_SIZES=json.dumps([size])))
+            got = (p.returncode, p.stderr)
+        except subprocess.TimeoutExpired:
+            got = ("hang", "")
+        check("second read, %s: exit 2, no hang" % name, got[0] == 2 and "changed" in got[1], got)
+    p = subprocess.run([sys.executable, "-I", t, "blocks"], capture_output=True, text=True, input="hi", timeout=8,
+                       env=dict(env, TTT_ATTACH=json.dumps([same]), TTT_ATTACH_SIZES=json.dumps([4])))
+    check("second read of the same file: the block", p.returncode == 0 and p.stdout == "hi\n\n" + block("same.txt", "abc\n"), p)
+    os.chmod(locked, 0o600)
+    dev.stop()
+
+
+GROUPS = {f.__name__: f for f in (text, at, picture, model, words, trust, picture_checks)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
