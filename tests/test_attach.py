@@ -474,8 +474,12 @@ def trust():
     deny0 = getattr(t0, "deny_rule", lambda *a: "no deny_rule function")
     saved = os.environ.get("TTT_SELECT_CONFIG")
     os.environ["TTT_SELECT_CONFIG"] = "work"
-    got = deny0(os.path.join(os.getcwd(), "work"), "/home/u")
-    check("TTT_SELECT_CONFIG=work (a name, not a path) denies nothing", got is None, got)
+    try:
+        got = deny0(os.path.join(os.getcwd(), "work"), "/home/u")
+    except t0.Refused as e:
+        got = "refused: %s" % e
+    check("TTT_SELECT_CONFIG=work (a name, not a path, with no config of that name) is not a path rule: refused, not denied as a file",
+          str(got).startswith("refused:"), got)
     os.environ["TTT_SELECT_CONFIG"] = "/srv-scratch/dir/c.json"
     got = deny0("/srv-scratch/dir/c.json", "/home/u")
     check("TTT_SELECT_CONFIG=/path/c.json denies that file", bool(got) and "$TTT_SELECT_CONFIG" in got, got)
@@ -736,13 +740,49 @@ def deny4():
     dev.stop()
 
 
+def deny5():
+    print("== the deny list fails closed: an unreadable devices.toml, a selected config that cannot be read, unnamed entries ==")
+    h = Work()
+    dev = FakeDevice(running=[CHAT]).start()
+    env = h.legacy(dev)
+    fine = h.write("data/fine.md", "ok\n")
+    r, c = sent(h, dev, env, "ask", "-a", fine, "read")
+    check("control: no devices.toml is not an error", r[0] == 0 and c, (r, c))
+    h.write(".config/ttt/devices.toml", "[[device\nname = \n")
+    n = len(dev.requests)
+    r = h.ttt("ask", "-a", fine, "hi", env=env)
+    check("devices.toml that does not parse: -a is exit 2, one line that names devices.toml, the device is not asked",
+          r[0] == 2 and "devices.toml" in r[2] and len(r[2].strip().splitlines()) == 1 and not posts(dev, n), (r, posts(dev, n)))
+    h.write("work/a.md", "alpha\n")
+    r = h.ttt("ask", "read @./a.md", env=env)
+    check("devices.toml that does not parse: @path is exit 2 and names devices.toml", r[0] == 2 and "devices.toml" in r[2], r)
+    os.chmod(os.path.join(h.root, ".config/ttt/devices.toml"), 0)
+    r = h.ttt("ask", "-a", fine, "hi", env=env)
+    check("devices.toml that cannot be read: -a is exit 2 and names devices.toml",
+          os.geteuid() == 0 or (r[0] == 2 and "devices.toml" in r[2]), r)
+    os.chmod(os.path.join(h.root, ".config/ttt/devices.toml"), 0o600)
+    # Entries with no name, and two with one name: every config= counts.
+    one = h.write("data/one.json", '{"authKey": "fake-1"}\n')
+    two = h.write("data/two.json", '{"authKey": "fake-2"}\n')
+    three = h.write("data/three.json", '{"authKey": "fake-3"}\n')
+    h.write(".config/ttt/devices.toml", '[[device]]\nconfig = "%s"\n[[device]]\nname = "d"\nconfig = "%s"\n'
+            '[[device]]\nname = "d"\nconfig = "%s"\n' % (one, two, three))
+    for f, what in ((one, "an entry with no name"), (two, "the first of two entries with one name"), (three, "the second of two")):
+        refused(h, dev, env, "-a on the config= file of %s: exit 2" % what, "vendor config", "ask", "-a", f, "hi")
+    # The selected config cannot be read: exit 2 with the cause, and the registry files are still denied by name.
+    ghost = dict(env, TTT_DEVICE="ghost")
+    refused(h, dev, ghost, "TTT_DEVICE names a unit with no config: -a on another file is exit 2 and says why", "ghost", "ask", "-a", fine, "hi")
+    refused(h, dev, ghost, "the same, and a registry config is still denied by its rule", "vendor config", "ask", "-a", one, "hi")
+    dev.stop()
+
+
 def tiinylib_mod():
     sys.path.insert(0, os.path.join(os.path.dirname(HERE), "bin"))
     import tiinylib
     return tiinylib
 
 
-GROUPS = {f.__name__: f for f in (big, deny4, text, at, picture, model, words, trust, picture_checks, ocr_same)}
+GROUPS = {f.__name__: f for f in (big, deny4, deny5, text, at, picture, model, words, trust, picture_checks, ocr_same)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
