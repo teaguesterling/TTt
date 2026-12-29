@@ -34,8 +34,10 @@ ATTACH = ("-a, --attach FILE", "Send FILE with the text. A text file goes into t
           "with its name. A picture (png, jpg, webp, gif, bmp) goes to a model that reads "
           "pictures; when a text-only model is loaded, ttt loads a picture model in its "
           "place and says so. Give it more than once for more files. A word of the typed "
-          "text that starts with @./, @../, @/ or @~/ attaches that file too (@path). "
-          "Text from stdin, --text, --file or a template is never searched for @path.")
+          "text that starts with @./ attaches that file too (@path): a file in the current "
+          "folder or below it, no part of the path starting with a dot. Use -a for another "
+          "file. Text from stdin, --text, --file or a template, and the words after --, are "
+          "never searched for @path.")
 JSON = ("--json", "Machine-readable output.")
 OUT = ("--out FILE", "Where to write the result.")
 PLAY = ("--play", "Play the audio when it is ready.")

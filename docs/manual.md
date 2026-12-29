@@ -530,14 +530,17 @@ ttt chat: secret values removed from the text: OPENAI_API_KEY
 - **A text file** goes after your text as a fenced block. The first line of the fence holds the file name. The fence is longer than each run of backticks in the file.
 - **A picture** is a file that ends in `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif` or `.bmp`. It goes to a model that reads pictures. When a text-only model is loaded, ttt loads a picture model in its place and says so on stderr; `-q` hides that line. The picture model stays loaded.
 - **Any other file** is exit 2. For a document, use `ttt duckeye FILE | ttt ask …`.
-- **A text file above 1 MiB** is exit 2.
+- **The text of all attachments in one message** is at most 96 KiB. A larger total is exit 2, before the device is asked, with one line on stderr. A picture does not count.
 - **`-a` can be given again.** The blocks follow in the order given.
-- **`@path`** is a word of the typed text that starts with `@./`, `@../`, `@/` or `@~/`. ttt replaces the word with the file name and attaches the file. Put a space before a mark such as `?`, or the mark is part of the name. A word such as `@name` or `me@example.com` stays text.
-- **ttt reads `@path` only in the words you type as arguments.** Text from stdin, `--text`, `--file`, `--batch` and a template is never searched. So text from another program cannot make ttt read a file. To attach a file there, use `-a`.
+- **`@path`** is a word of the typed text that starts with `@./`, `@../`, `@/` or `@~/`. ttt replaces the word with the file name and attaches the file. Only `@./` words are read: a file in the current folder or below it, with no part of the path that starts with a dot. So `@./notes.md` and `@./src/a.py` work. `@~/…`, `@/…`, `@../…`, `@./.env` and `@./.ssh/x` are exit 2; use `-a FILE` for such a file. Put a space before a mark such as `?`, or the mark is part of the name. A word such as `@name` or `me@example.com` stays text.
+- **`@path` follows no symbolic link.** A link as the last part of the path is exit 2, even when it points inside the folder. The file and each folder above it must be inside the current folder. `@path` is exit 2 when the current folder is `/` or your home folder.
+- **`-a` may reach outside the current folder**, and follows links. Both `-a` and `@path` refuse a file on the deny list, checked on the real path after links: a file under `~/.ssh`, `~/.config`, `~/.codex`, `~/.pi`, `~/.gnupg`, `/root` or `/etc/borgmatic.d`; the file `/etc/shadow`; a name that ends in `.env`, `.pem` or `.key`; a name that starts with `token`, `secret` or `id_rsa`; and the names `auth.json` and `models.json`. That is exit 2, and the message names the rule.
+- **A picture is checked by its first bytes.** The bytes must fit the ending of the name (PNG, JPEG, GIF or WebP). A picture that cannot be read is exit 2, before the device is asked.
+- **ttt reads `@path` only in the words you type as arguments.** Text that a command substitution gives (`ttt ask "$(cmd)"`) is typed text to ttt, and it is scanned like any typed word. So `@path` is limited to the current folder. Text from stdin, the value of `--text`, `--file`, `--batch` and a template is never searched; use `-a` there. `--` stops the scan: the words after it stay text, as with `--text`.
 - **A missing file, a folder or a pipe** is exit 2, before the device is asked.
 - **With many inputs** (`--batch`, or more than one `--text`), each input gets each attachment.
 - **Not with `--code`, `--path`, `--librarian`, or `-A code` and `-A librarian`.** That is exit 2. These start a helper program, and the arguments of a program can be read by other users of the computer.
-- **Other commands** (`say`, `image`, `options` and the rest) give exit 2 with `-a`. `ttt chat` takes `--attach` in a later version.
+- **Other commands** (`say`, `image`, `options`, `decide`, `classify` and the rest) give exit 2 with `-a`. `ttt chat` takes `--attach` in a later version.
 
 The transcripts below are from the mock device, so the answers are canned. The first line of each block is the command; `[exit N]` is the exit code. In a real run, ttt puts the file in the message.
 
@@ -583,12 +586,14 @@ A file that cannot go is exit 2, and the device is not asked:
 $ ttt ask -a missing.txt hi
 $ ttt ask -a /bin/true hi
 $ ttt ask --code -a recipe.txt hi
+$ ttt ask "read @~/recipe.txt"
 ```
 
 ```text
 ttt ask: --attach: no such file: missing.txt
 ttt ask: --attach: /bin/true is not text; for a document, try: ttt duckeye FILE | ttt ask …
 ttt ask: --attach and @path do not go with --code, --path or --librarian, or an agent that is one of them
+ttt ask: --attach: @~/recipe.txt is outside the current folder; use -a FILE for such a file
 ```
 
 *each command: exit 2, the message on stderr*

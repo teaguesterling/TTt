@@ -145,7 +145,7 @@ def check(path):
 
 def inside(token):
     """The path of an @./ word. Refused: every other @path word, and a path part that starts with a dot."""
-    where = "use -a FILE for a file outside the current folder"
+    where = "use -a FILE for such a file"
     if not token.startswith("@./"):
         raise Refused("%s is outside the current folder; %s" % (shown(token), where))
     cwd = os.path.realpath(os.getcwd())
