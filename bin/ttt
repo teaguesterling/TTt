@@ -1766,14 +1766,12 @@ PYEOF
         need_device
         OCR_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_OCR_MODEL:-ocr}}")" || exit 1
         IMG="$IMG" MODEL="$OCR_MODEL" OUT="$OUT_ARG" tlx - <<'PYEOF'
-import os,sys,base64, tiinylib as t
+import os,sys, tiinylib as t
 img=os.environ["IMG"]; out=os.environ.get("OUT",""); model=os.environ["MODEL"]
-ext=os.path.splitext(img)[1].lower().lstrip(".")
-mime={"jpg":"jpeg","jpeg":"jpeg","png":"png","webp":"webp","gif":"gif","bmp":"bmp"}.get(ext,"png")
-b=base64.b64encode(open(img,"rb").read()).decode()
+url=t.data_url(img, t.picture_kind(img) or "png")      # the same table and URL as --attach
 messages=[{"role":"user","content":[
     {"type":"text","text":"Transcribe ALL text in this image exactly, preserving line breaks and reading order. Output only the transcribed text, nothing else."},
-    {"type":"image_url","image_url":{"url":f"data:image/{mime};base64,{b}"}}]}]
+    {"type":"image_url","image_url":{"url":url}}]}]
 
 def go():
     d=t.resolve()
