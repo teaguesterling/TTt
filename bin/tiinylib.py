@@ -291,7 +291,7 @@ def picture_kind(path):
 
 
 def picture_matches(path, head):
-    """Do the first bytes of a file fit the picture type of its name? A type with no signature here (bmp) fits."""
+    """Do the first bytes of a file fit the picture type of its name?"""
     kind = picture_kind(path)
     if kind == "png":
         return head.startswith(b"\x89PNG\r\n\x1a\n")
@@ -301,6 +301,8 @@ def picture_matches(path, head):
         return head.startswith((b"GIF87a", b"GIF89a"))
     if kind == "webp":
         return head[:4] == b"RIFF" and head[8:12] == b"WEBP"
+    if kind == "bmp":
+        return head.startswith(b"BM")
     return True
 
 
