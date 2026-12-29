@@ -467,8 +467,12 @@ missing() { echo "ttt $cmd: needs $1 — $2" >&2; exit 3; }
 # One chat round trip: device_chat "<text>" [<caller>] [<max_tokens>] -> answer.
 # Thinking is off, and an empty reply is an error rather than an empty answer.
 device_chat() {
-  FULL="$1" WHO="${2:-prompt}" MAXTOK="${3:-}" THINK="$SMART" tlx - <<'PYEOF'
+  # The Python body is stdin, so the message goes in on fd 3, a pipe: no file, and
+  # no environment string, which Linux caps at 128 KiB.
+  WHO="${2:-prompt}" MAXTOK="${3:-}" THINK="$SMART" tlx - 3< <(printf '%s' "$1") <<'PYEOF'
 import os, tiinylib as t
+with os.fdopen(3, encoding="utf-8", errors="surrogateescape") as _f:
+    FULL = _f.read()
 
 def go():
     d = t.resolve()
@@ -476,8 +480,8 @@ def go():
     limit = t.max_tokens(int(os.environ["MAXTOK"] or (16384 if think else 1200)))
     if t.tools_on():     # -M, or an agent with tools: the same question, through the tool loop
         d.require_chat_model()
-        return print(t.tools_answer([{"role": "user", "content": t.with_pictures(os.environ["FULL"])}], limit, think))
-    print(d.ask(t.with_pictures(os.environ["FULL"]), d.require_chat_model(), limit, think=think))
+        return print(t.tools_answer([{"role": "user", "content": t.with_pictures(FULL)}], limit, think))
+    print(d.ask(t.with_pictures(FULL), d.require_chat_model(), limit, think=think))
 
 t.run(os.environ["WHO"], go)
 PYEOF

@@ -28,7 +28,7 @@ import tiinylib  # noqa: E402
 
 AT = re.compile(r"@(?:\./|\.\./|/|~/)\S*\Z")
 MARKS = ".,;:!?)]}'\""          # after a path in a sentence; not part of it
-MAX_TEXT = 96 * 1024            # all text attachments of one message; the message goes in one environment string
+MAX_TEXT = 1024 * 1024          # all text attachments of one message
 SECRET_DIRS = (".ssh", ".config", ".codex", ".pi", ".gnupg", ".claude", ".aws", ".kube", ".docker",
                ".local/tiiny", ".local/share/tiiny-pcsvr")      # under the home folder
 SECRET_HOME_FILES = (".netrc", ".git-credentials", ".npmrc", ".pypirc")
@@ -59,7 +59,7 @@ def open_regular(path, ident=None):
 
 
 def too_large(what):
-    return "%s: the text attachments of one message must total at most 96 KiB" % what
+    return "%s: the text attachments of one message must total at most 1 MiB" % what
 
 
 def under(path, folder):
@@ -230,10 +230,10 @@ def scan_of(flags, count):
 
 
 def total_text(paths):
-    """All text attachments of one message must fit in 96 KiB."""
+    """All text attachments of one message must fit in 1 MiB."""
     total = sum(os.path.getsize(p) for p in paths if not tiinylib.picture_kind(p))
     if total > MAX_TEXT:
-        raise Refused("the text attachments are %d KiB in all; one message takes at most 96 KiB" % (-(-total // 1024)))
+        raise Refused("the text attachments are %d KiB in all; one message takes at most 1 MiB" % (-(-total // 1024)))
 
 
 def main(argv):

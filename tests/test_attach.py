@@ -500,15 +500,15 @@ def trust():
         got = deny_rule(path, "/home/u")
         check("deny_rule(%s) is None" % path, got is None, got)
 
-    # The size of all text attachments in one message: 96 KiB.
-    big = h.write("data/exact.txt", "x" * (96 * 1024))
-    over = h.write("data/over.txt", "x" * (96 * 1024 + 1))
+    # The size of all text attachments in one message: 1 MiB.
+    big = h.write("data/exact.txt", "x" * (1024 * 1024))
+    over = h.write("data/over.txt", "x" * (1024 * 1024 + 1))
     r, c = sent(h, dev, env, "ask", "-a", big, "read")
-    check("96 KiB of text is attached", r[0] == 0 and c and len(c[-1]) > 96 * 1024, (r[0], r[2]))
-    refused(h, dev, env, "96 KiB + 1 of text: exit 2, one line, the device is not asked", "96 KiB", "ask", "-a", over, "hi")
-    half = h.write("data/half.txt", "y" * (50 * 1024))
-    half2 = h.write("data/half2.txt", "z" * (50 * 1024))
-    r = refused(h, dev, env, "two files of 50 KiB: the total is over, exit 2", "96 KiB", "ask", "-a", half, "-a", half2, "hi")
+    check("1 MiB of text is attached", r[0] == 0 and c and len(c[-1]) > 1024 * 1024, (r[0], r[2]))
+    refused(h, dev, env, "1 MiB + 1 of text: exit 2, one line, the device is not asked", "1 MiB", "ask", "-a", over, "hi")
+    half = h.write("data/half.txt", "y" * (600 * 1024))
+    half2 = h.write("data/half2.txt", "z" * (600 * 1024))
+    r = refused(h, dev, env, "two files of 600 KiB: the total is over, exit 2", "1 MiB", "ask", "-a", half, "-a", half2, "hi")
     check("the over-size message is one line", len(r[2].strip().splitlines()) == 1, r[2])
     dev.stop()
 
