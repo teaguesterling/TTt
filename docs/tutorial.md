@@ -179,7 +179,7 @@ The difference is in what each command adds:
 - `ask` is for a question that you type. It can also read more than the text you give: `--code` lets the model read a folder, and `--librarian` lets it read a document corpus. Use `ask` for a question, or when you want one of these.
 - `prompt` is for a step in a pipe. It can show the answer in a window (`--dialog`). Use `prompt` when the text comes from another command, or when a template and a pipe do the work.
 - Both read stdin when you give no text. When you give a text, they ignore stdin.
-- Both take `-T`, `-A`, `-m`, `--file` and `--batch`. A template is the text before your input, and an agent is the system message.
+- Both take `-T`, `-A`, `-m`, `-a`, `--file` and `--batch`. A template is the text before your input, and an agent is the system message.
 
 ## 5. Keep an instruction in a template
 
@@ -383,7 +383,7 @@ A real unit gives its own scores and its own reason. `--criteria TEXT` names wha
 
 ## 11. Pick the model, and keep the set of loaded models
 
-`-m` names the chat model: an id, or a role such as `fast` or `smart`. `--model-list` prints the installed chat models. If the named model is not loaded, `ttt` loads it and says so.
+`-m` names the chat model: an id, or a role such as `fast` or `smart`. `--model-list` prints the installed chat models. If the named model is not loaded, `ttt` loads it and says so. The role `fast` is the exception: it uses a small or default chat model that is already loaded, and loads a small model only when none is loaded. `-m default` names the loaded default model, and loads nothing.
 
 ```bash
 ttt ask --model-list
@@ -441,7 +441,7 @@ saved 5 models to <state-dir>/ttt/kitchen.models
 
 ### Set what a role means
 
-A role is a list of models, best first. The first model on the list that your unit has installed wins. `ttt models --aliases` shows the choice for each role on your unit. Here it shows the first three roles:
+A role is a list of models, best first. The first model on the list that your unit has installed wins. The role `fast` looks first at the models that are loaded: a small one, else a default one. `ttt models --aliases` shows the choice from the installed models, for each role on your unit. Here it shows the first three roles:
 
 ```bash
 ttt models --aliases | head -3
@@ -500,6 +500,8 @@ Qwen/Qwen3-8B
 model = deep  (<config-dir>/ttt/config)
 ```
 
+- `fast` runs with reasoning off. `--think` turns it on. The setting `chat.think` does not turn it on when you name `fast`.
+- `ttt load fast` names the model that `fast` means now, so it loads no other model when a small or default model is loaded.
 - `-m` on one call wins over the setting. An agent's `model:` line wins over the setting too.
 - To undo the example, remove the two lines from `models`. `TTT_MODELS` names another file for it.
 - On a real unit, the roles show your own models, and a model that is not loaded makes `ttt` load it, as above. Use model ids that `ttt ask --model-list` or `ttt models --all` shows.
