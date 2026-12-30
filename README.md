@@ -16,6 +16,8 @@ git clone https://github.com/teaguesterling/TTt.git ~/tiiny-tools
 ~/tiiny-tools/bin/ttt doctor     # checks every hop and names the one that failed
 ```
 
+Later, `ttt update` brings the checkout up to date (fast-forward only), and `ttt install` links `ttt` into `~/.local/bin`.
+
 **Nothing else to configure if you have used the vendor `tiiny` CLI.** It runs
 natively on Linux, and `tiiny scan && tiiny connect && tiiny login` writes the
 vendor config, `~/.local/tiiny/config.json`. `ttt` takes the device's address

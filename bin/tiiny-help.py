@@ -378,6 +378,21 @@ HELP = {
                      ("N", "Show step N."),
                      ("--mock", "Start the mock device in a shell, with the tutorial in it. "
                                 "In the git checkout only.")]),
+    "update": (["ttt update [--check]"],
+               "Bring this git checkout up to origin/main, by fast-forward only. It prints "
+               "the old and new commit and the new subjects. It refuses, with exit 1, if "
+               "tracked files changed, the branch has commits main lacks, there is no origin "
+               "or no branch, or the fetch fails. Untracked files are never touched. On a "
+               "package install it prints how to update the package. Needs no unit and no key. "
+               "Exit codes: 0 done or current, 1 refused, 5 behind (--check).", [
+                   ("--check", "Fetch and report. Change nothing. Exit 5 if behind."),
+                   ("-v", "Show git's own text when the fetch fails.")]),
+    "install": (["ttt install [--dir DIR] [--force]"],
+                "Make ~/.local/bin/ttt a link to this checkout's bin/ttt. It says if the "
+                "folder is not in your PATH. It does not use sudo, the network or your "
+                "shell profile. Needs no unit and no key.", [
+                    ("--dir DIR", "Link in DIR, which must exist."),
+                    ("--force", "Replace a file or link that is there. Not a folder.")]),
     "doctor": (["ttt doctor"],
                "Check the whole path to the device, and that a chat model is loaded. Says "
                "what is wrong. The first lines name the account (from the vendor CLI), the "
@@ -605,6 +620,10 @@ def complete(words):
         if rest[0] in ("get", "set", "unset") and len(rest) == 1:
             with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config-keys.tsv")) as f:
                 return [ln.split("\t")[0] for ln in f if ln.strip() and not ln.startswith("#")]
+    if cmd == "update":
+        return ["--check", "-v"]
+    if cmd == "install":
+        return ["--dir", "--force"]
     if cmd == "tutorial":
         return ["next", "prev", "explain", "restart", "--mock"]
     if prev == "--device":

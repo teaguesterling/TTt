@@ -27,6 +27,11 @@ case "${1:-}" in
   tutorial) exec "$PY" "$HERE/tiiny-tutorial.py" "${@:2}";;
   tn) exec "$PY" "$HERE/tiiny-tutorial.py" next;;
 esac
+# update, install and --version need no unit and no key either. A help request goes on to the help code.
+case "${1:-}" in
+  update|install|--version)
+    case " $* " in *" -h "*|*" --help "*) ;; *) exec "$PY" "$HERE/tiiny-update.py" "$@";; esac;;
+esac
 # Completion leaves first: the words of a half-typed command line are not flags
 # for this run, and a Tab press must not wait on a device or the vendor CLI.
 case "${1:-}" in
@@ -580,6 +585,8 @@ Device
   tiiny ARGS    run the vendor CLI
   completion    Tab completion, bash
   tutorial      a guided first session
+  update        update ttt (git or deb)
+  install       link ttt into your PATH
 
 Options
   -C, --config NAME|FILE
@@ -618,6 +625,7 @@ Environment
 Exit codes
   0 ok          1 failed
   2 bad usage   3 something missing
+  5 update --check: behind
 
 Examples
   ttt ask "why is the sky blue?"
