@@ -14,6 +14,8 @@ ROOT = os.path.dirname(HERE)
 # core.hooksPath), no fsmonitor, no submodule step, no ext:: remote.
 GUARD = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
          "-c", "submodule.recurse=false", "-c", "protocol.ext.allow=never"]
+# The full name: a tag called origin/main must not win over the remote-tracking ref.
+REMOTE_MAIN = "refs/remotes/origin/main"
 PACKAGE_LINE = ("ttt is installed as a package. Update it with your package tool, "
                 "for example: apt install --only-upgrade ttt")
 
@@ -105,13 +107,16 @@ def update(args):
         refuse("HEAD is not on a branch. Check out a branch first.")
     if git("status", "--porcelain", "--untracked-files=no")[1]:
         refuse("tracked files have changes. Commit or restore them, then run it again.")
-    rc, _, err = git("fetch", "--no-tags", "-q", "origin", timeout=60)
+    # An explicit refspec: a remote with no main fails here, and the old ref is never believed.
+    rc, _, err = git("fetch", "--no-tags", "-q", "origin", "+refs/heads/main:" + REMOTE_MAIN, timeout=60)
+    if rc != 0 and "couldn't find remote ref" in err:
+        refuse("origin has no branch main.")
     if rc != 0:
         # git's text can hold the remote URL, and a URL can hold a token: not printed by default.
         if verbose:
             say(err, sys.stderr)
         refuse("fetch failed (git exit %d). Check the network and the remote." % rc)
-    rc, new, _ = git("rev-parse", "origin/main")
+    rc, new, _ = git("rev-parse", "--verify", "-q", REMOTE_MAIN)
     if rc != 0:
         refuse("origin has no branch main.")
     old = git("rev-parse", "HEAD")[1]
@@ -121,12 +126,12 @@ def update(args):
         return
     if git("merge-base", "--is-ancestor", old, new)[0] != 0:
         refuse("this branch has commits that main lacks. Merge or rebase by hand.")
-    n = int(git("rev-list", "--count", "HEAD..origin/main")[1])
-    subjects = git("log", "--reverse", "--format=%s", "HEAD..origin/main")[1].splitlines()
+    n = int(git("rev-list", "--count", "HEAD.." + REMOTE_MAIN)[1])
+    subjects = git("log", "--reverse", "--format=%s", "HEAD.." + REMOTE_MAIN)[1].splitlines()
     if check:
         say("%d commit%s behind origin/main" % (n, "" if n == 1 else "s"))
     else:
-        rc, _, err = git("merge", "--ff-only", "-q", "origin/main")
+        rc, _, err = git("merge", "--ff-only", "-q", REMOTE_MAIN)
         if rc != 0:
             if verbose:
                 say(err, sys.stderr)
@@ -162,7 +167,10 @@ def install(args):
     if not os.path.isdir(bindir):
         if not default:
             refuse("the folder %s is absent." % bindir, "install")
-        os.makedirs(bindir)
+        try:
+            os.makedirs(bindir)
+        except OSError as e:
+            refuse("cannot make %s: %s." % (bindir, e.strerror), "install")
     if os.stat(bindir).st_uid != os.geteuid():
         refuse("%s is not yours." % bindir, "install")
     link, target = os.path.join(bindir, "ttt"), os.path.join(os.path.realpath(ROOT), "bin", "ttt")
@@ -177,8 +185,14 @@ def install(args):
         if not force:
             refuse("%s is %s. Use --force to replace it." % (link, what), "install")
         say("replacing %s (it was %s)" % (link, what))
-        os.unlink(link)
-    os.symlink(target, link)
+        try:
+            os.unlink(link)
+        except OSError as e:
+            refuse("cannot replace %s: %s." % (link, e.strerror), "install")
+    try:
+        os.symlink(target, link)
+    except OSError as e:
+        refuse("cannot link in %s: %s." % (bindir, e.strerror), "install")
     say("installed: %s -> %s" % (link, target))
     note(bindir)
 
