@@ -73,7 +73,8 @@ def env_places():
                               ("TIINY_AUTH_DIR", os.environ.get("TIINY_AUTH_DIR"), True),
                               ("TIINY_TOKEN_FILE", os.environ.get("TIINY_TOKEN_FILE"), False),
                               ("TTT_SELECT_CONFIG", os.environ.get("TTT_SELECT_CONFIG"), False),
-                              ("TTT_CONFIG", os.environ.get("TTT_CONFIG"), False)):
+                              ("TTT_CONFIG", os.environ.get("TTT_CONFIG"), False),
+                              ("PCSVR_DIR", os.environ.get("PCSVR_DIR"), True)):
         if path and (var != "TTT_SELECT_CONFIG" or tiinylib.is_config_path(path)):      # a bare name is not a path
             yield var, os.path.realpath(os.path.expanduser(path)), folder
 
