@@ -3,8 +3,9 @@
 
     python3 tests/test_config_dir.py
 
-Hermetic: a throwaway home. The command prints paths; it makes no folder, opens
-no file and contacts no device.
+Hermetic: a throwaway home. The command prints paths; it makes no folder
+and contacts no device. ttt reads an existing config file on every
+command, as before, so this one reads it too.
 """
 import os
 import sys
@@ -41,8 +42,32 @@ def default_path():
     check("TTT_CONFIG=/x/y/cfg: the folder /x/y", r[0] == 0 and r[1] == "/x/y\n", r)
 
 
+def relative_and_empty():
+    print("== a relative TTT_CONFIG, and an empty XDG_CONFIG_HOME ==")
+    h = td.Home()
+    r = run(h, "dir", TTT_CONFIG="cfg")
+    check("TTT_CONFIG=cfg (no folder part): prints . and not an empty line", r[0] == 0 and r[1] == ".\n", r)
+    r = run(h, "dir", TTT_CONFIG="rel/x/cfg")
+    check("TTT_CONFIG=rel/x/cfg: the folder as given, rel/x", r[0] == 0 and r[1] == "rel/x\n", r)
+    r = run(h, "dir", "--all", XDG_CONFIG_HOME="", TTT_CONFIG=None)
+    rows = dict(l.split(None, 1) for l in r[1].splitlines())
+    check("empty XDG_CONFIG_HOME, TTT_CONFIG unset: devices and models use $HOME/.config",
+          r[0] == 0 and rows.get("devices") == h.root + "/.config/ttt/devices.toml"
+          and rows.get("models") == h.root + "/.config/ttt/models", r)
+
+
+def reads_config_file():
+    print("== ttt reads an existing config file on every command ==")
+    h = td.Home()
+    path = h.write(".config/ttt/config", "garbage\n")
+    r = run(h, "dir")
+    check("a bad line warns on stderr; stdout is still the one path line",
+          r[0] == 0 and r[1] == h.root + "/.config/ttt\n" and "line 1" in r[2], r)
+    check("the file is left as it was", open(path).read() == "garbage\n")
+
+
 def no_effects():
-    print("== it creates nothing, reads nothing, asks no device ==")
+    print("== it creates no folder and asks no device ==")
     h = td.Home()
     before = tree(h.root)
     r = run(h, "dir", XDG_CONFIG_HOME=h.root + "/nope")
@@ -91,7 +116,7 @@ def bad_arguments():
               r[0] == 2 and r[1] == "" and "ttt config" in r[2], r)
 
 
-GROUPS = {g.__name__: g for g in (default_path, no_effects, every_place, bad_arguments)}
+GROUPS = {g.__name__: g for g in (default_path, relative_and_empty, reads_config_file, no_effects, every_place, bad_arguments)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
