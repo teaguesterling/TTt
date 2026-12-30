@@ -52,28 +52,28 @@ def reasoning(body):
 
 def loaded_first():
     print("== fast: a loaded small model, then a loaded default, then an installed small one ==")
-    # Teague: a model that is already loaded is faster than loading a new one.
+    # the fast-role ruling: a model that is already loaded is faster than loading a new one.
     r, dev, b = run([CHAT], [CHAT, OCR, SMALL2], "-m", "fast", "ask", "hi")
     check("step 1: a small model is loaded: fast uses it and loads nothing",
           r[0] == 0 and b.get("model") == CHAT and not dev.paths("/start"), (r, dev.running, b.get("model")))
     r, dev, b = run([SMALL2], [CHAT, OCR, SMALL2], "-m", "fast", "ask", "hi")
     check("step 1: the second small model counts as small too",
           r[0] == 0 and b.get("model") == SMALL2 and not dev.paths("/start"), (r, b.get("model")))
-    # Teague: the default is the next fastest; a swap takes minutes.
+    # the fast-role ruling: the default is the next fastest; a swap takes minutes.
     r, dev, b = run([GEMMA], [GEMMA, OCR, CHAT], "-m", "fast", "ask", "hi")
     check("step 2: a default model is loaded and no small one: fast uses it",
           r[0] == 0 and b.get("model") == GEMMA and not dev.paths("/start"), (r, dev.running, b.get("model")))
     r, dev, b = run([GEMMA, CHAT], [GEMMA, OCR, CHAT], "-m", "fast", "ask", "hi")
     check("a small model beats a default model when both are loaded",
           r[0] == 0 and b.get("model") == CHAT and not dev.paths("/start"), (r, b.get("model")))
-    # Teague: small as the fallback, loaded as today.
+    # the fast-role ruling: small as the fallback, loaded as today.
     r, dev, b = run([EMB], [EMB, OCR, CHAT, SMALL2], "ask", "hi")
     check("step 3: no chat model loaded: ask loads the first small model that is installed",
           r[0] == 0 and b.get("model") == CHAT and started(dev, CHAT), (r, dev.paths("/start")))
     r, dev, b = run([EMB], [EMB, OCR, SMALL2], "-m", "fast", "ask", "hi")
     check("step 3: the first small model is not installed: the second one is loaded",
           r[0] == 0 and b.get("model") == SMALL2, (r, b.get("model")))
-    # Teague: only a general instruct model counts as the default.
+    # the fast-role ruling: only a general instruct model counts as the default.
     r, dev, b = run([CHAT2], [CHAT2, OCR, CHAT], "-m", "fast", "ask", "hi")
     check("a loaded model that is neither small nor a default is not used: fast falls to step 3",
           r[0] == 0 and b.get("model") == CHAT and started(dev, CHAT), (r, dev.paths("/start")))
@@ -83,29 +83,29 @@ def loaded_first():
 
 def reasoning_off():
     print("== fast: reasoning off, unless --think says otherwise ==")
-    # Teague: fast runs with reasoning off; the setting chat.think must not turn it on for fast.
+    # the fast-role ruling: fast runs with reasoning off; the setting chat.think must not turn it on for fast.
     r, dev, b = run([CHAT], [CHAT], "-m", "fast", "ask", "hi", setting=("chat.think", "1"))
     check("-m fast: the request turns reasoning off, even with chat.think=1",
           r[0] == 0 and b and not reasoning(b), (r, b))
     r, dev, b = run([CHAT], [CHAT], "-m", "fast", "ask", "hi")
     check("-m fast alone: the request turns reasoning off", r[0] == 0 and b and not reasoning(b), (r, b))
-    # Teague: an explicit --think wins.
+    # the fast-role ruling: an explicit --think wins.
     r, dev, b = run([CHAT], [CHAT], "-m", "fast", "ask", "--think", "hi")
     check("-m fast --think: the request lets the model reason", r[0] == 0 and b and reasoning(b), (r, b))
     r, dev, b = run([CHAT], [CHAT], "-m", "fast", "--think", "ask", "hi", setting=("chat.think", "1"))
     check("-m fast --think with chat.think=1: reasoning on", r[0] == 0 and b and reasoning(b), (r, b))
-    # Teague: only the fast role changes.
+    # the fast-role ruling: only the fast role changes.
     r, dev, b = run([CHAT], [CHAT], "ask", "hi", setting=("chat.think", "1"))
     check("no -m: chat.think=1 still turns reasoning on", r[0] == 0 and b and reasoning(b), (r, b))
 
 
 def default_name():
     print("== -m default: the loaded default chat model, or one clear line ==")
-    # Teague: the name `default` is the loaded default chat model.
+    # the fast-role ruling: the name `default` is the loaded default chat model.
     r, dev, b = run([OCR], [OCR, CHAT], "-m", "default", "ask", "hi")
     check("-m default with a default model loaded uses it and loads nothing",
           r[0] == 0 and b.get("model") == OCR and not dev.paths("/start"), (r, dev.running, b.get("model")))
-    # Teague: if none is loaded it fails, it does not load anything.
+    # the fast-role ruling: if none is loaded it fails, it does not load anything.
     r, dev, b = run([CHAT], [CHAT, OCR], "-m", "default", "ask", "hi")
     check("-m default with no default model loaded: exit 1, one line, nothing loaded or stopped",
           r[0] == 1 and "default" in r[2] and "loaded" in r[2] and len(r[2].strip().splitlines()) == 1
@@ -129,12 +129,12 @@ def lookup_fails():
             return e
         finally:
             dev.stop()
-    # Teague: fast must keep working where it worked before the lookup existed.
+    # the fast-role ruling: fast must keep working where it worked before the lookup existed.
     check("fast: /v1/models fails: it falls back to the first installed small model",
           resolve("fast", [CHAT, OCR]) == CHAT, resolve("fast", [CHAT, OCR]))
     check("fast: /v1/models fails: the second small model, when the first is not installed",
           resolve("fast", [OCR, SMALL2]) == SMALL2, resolve("fast", [OCR, SMALL2]))
-    # Teague: default loads nothing; with no answer it still gives its one clear line.
+    # the fast-role ruling: default loads nothing; with no answer it still gives its one clear line.
     e = resolve("default", [CHAT, OCR])
     check("default: /v1/models fails: one clear line about the default model",
           isinstance(e, t.DeviceError) and "default" in str(e) and "loaded" in str(e)
@@ -151,7 +151,7 @@ def other_roles_ask_nothing():
     print("== only fast and default look at /v1/models while resolving ==")
     import tiinylib as t
     os.environ["TTT_MODELS"] = os.path.join(HERE, "no-such-models-file")
-    # Teague: other roles change nothing, so they must cost the device no extra request.
+    # the fast-role ruling: other roles change nothing, so they must cost the device no extra request.
     for role in ("smart", "coder", GEMMA):
         h = Home()
         dev = FakeDevice(running=[CHAT], installed=[CHAT, OCR, GEMMA, "Qwen/Qwen3.6-35B-A3B"]).start()
@@ -178,13 +178,13 @@ def unchanged():
     os.environ["TTT_MODELS"] = os.path.join(HERE, "no-such-models-file")
     dev = t.Device("192.0.2.9", "k", "test", "plain")
     have = {OCR, CHAT, GEMMA, "Qwen/Qwen3.6-35B-A3B"}
-    # Teague: smart, coder and the rest keep their order.
+    # the fast-role ruling: smart, coder and the rest keep their order.
     check("smart picks as before", dev.pick("smart", have) == "Qwen/Qwen3.6-35B-A3B", dev.pick("smart", have))
     check("coder picks as before", dev.pick("coder", have) == OCR, dev.pick("coder", have))
     check("the old role `small` lists the same small models, in one tuple",
           tuple(t.ROLES["small"]) == tuple(getattr(t, "SMALL", ())) and t.ROLES["small"][0] == "Qwen/Qwen3-8B",
           getattr(t, "SMALL", None))
-    # Teague: existing aliases keep working.
+    # the fast-role ruling: existing aliases keep working.
     r, dev, b = run([CHAT], [CHAT, CHAT2], "-m", "fast", "ask", "hi", models="fast = %s\n" % CHAT2)
     check("a user alias for fast still wins", r[0] == 0 and b.get("model") == CHAT2, (r, b.get("model")))
     r, dev, b = run([CHAT], [CHAT, OCR], "-m", "Qwen/Qwen3-8B", "ask", "hi")
