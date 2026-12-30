@@ -822,6 +822,9 @@ def deny7():
     wcfg = h.write("work/ttt.cfg", "TIINY_AUTH_KEY = MARK_FAKEKEY\n")
     refused(h, dev, dict(env, TTT_CONFIG=wcfg), "@./ttt.cfg when $TTT_CONFIG names it: exit 2, the rule names it",
             "the file $TTT_CONFIG", "ask", "read @./ttt.cfg")
+    pc = h.write("elsewhere/pcsvr/etc/pcsvr-api.yaml", "fake: 1\n")
+    refused(h, dev, dict(env, PCSVR_DIR=os.path.join(h.root, "elsewhere/pcsvr")), "-a on a file under the folder $PCSVR_DIR names: exit 2, the rule names it",
+            "under $PCSVR_DIR", "ask", "-a", pc, "hi")
     other = h.write("elsewhere/notes.md", "fine\n")
     r, c = sent(h, dev, dict(env, TTT_CONFIG=cfg), "ask", "-a", other, "read")
     check("control: another file is attached when $TTT_CONFIG is set", r[0] == 0 and c, (r, c))
