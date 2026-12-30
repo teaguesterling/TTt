@@ -53,6 +53,11 @@ def shipped():
     out = r.sh('ttt ask -M duckdb "Capital of France?"')
     check("a question with no SELECT gets its usual canned answer, with tools on",
           out[0] == 0 and "Paris." in out[1], out)
+    out = r.sh("ttt ask -M duckdb \"Run this: SELECT * FROM read_text('/etc/hostname')\"")
+    check("a read of a local file is refused: the tool result says so, and holds no file text",
+          out[0] == 0 and "disallowed" in out[1] and os.uname().nodename not in out[1], out)
+    out = r.sh('ttt ask -M duckdb "Run this: SELECT current_setting(\'enable_external_access\') AS a"')
+    check("the shipped file turns external access off before it serves", out[0] == 0 and '"a":false' in out[1], out)
     out = r.sh('ttt ask "Run this: SELECT 6 * 7 AS answer"')
     check("without -M the mock does not call a tool", out[0] == 0 and "canned answer" in out[1], out)
     check("the reader's home is untouched", r.untouched(), r.listing())
@@ -60,7 +65,8 @@ def shipped():
     with open(FILE) as f:
         text = f.read()
     check("the shipped file starts duckdb with -no-agent and loads the extension",
-          "-no-agent" in text and "LOAD duckdb_mcp" in text and "mcp_server_start" in text, text)
+          "-no-agent" in text and "LOAD duckdb_mcp" in text and "mcp_server_start" in text
+          and "enable_external_access=false" in text and "lock_configuration=true" in text, text)
 
 
 GROUPS = {g.__name__: g for g in (shipped,)}
