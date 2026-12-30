@@ -90,6 +90,8 @@ def vendor_configs():
         entries = tiinylib._registry_entries()
     except tiinylib.DeviceError as e:
         raise Refused("%s, so the deny list cannot be checked" % e) from None
+    if not all(isinstance(e["config"], str) for e in entries if "config" in e):
+        raise Refused("devices.toml: config must be a string, so the deny list cannot be checked")
     found = {tiinylib._expand(e["config"]) for e in entries if e.get("config")}
     why = ""
     try:
