@@ -44,6 +44,21 @@ def probe_call():
         dev.stop()
 
 
+def no_token_call():
+    print("== with no token the curl branch still does not use a proxy variable ==")
+    dev = FakeDevice().start()
+    probe = Probe()
+    env = env_for(dev, probe, "http_proxy")
+    env.pop("TIINY_TOKEN")
+    env.pop("TIINY_TOKEN_FILE", None)
+    r = subprocess.run(["bash", SCRIPT, "--once"], env=env, capture_output=True, text=True, timeout=30)
+    check("no token, http_proxy set: the probe listener got zero bytes", not probe.data, probe.data)
+    check("no token: the request reached the device by the second branch of _curl",
+          bool(dev.paths("/v1/embeddings")) and all(not q["auth"] for q in dev.requests),
+          (r, dev.paths("")))
+    dev.stop()
+
+
 def mgmt_call():
     print("== the management reachability check does not send the token through a proxy variable ==")
     dev = FakeDevice(errors={"/v1/embeddings": ""}).start()  # inference fails, so the watchdog checks the management API
@@ -61,7 +76,7 @@ def mgmt_call():
     dev.stop()
 
 
-GROUPS = {g.__name__: g for g in (probe_call, mgmt_call)}
+GROUPS = {g.__name__: g for g in (probe_call, no_token_call, mgmt_call)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
