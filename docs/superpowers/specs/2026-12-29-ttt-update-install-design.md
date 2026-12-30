@@ -24,11 +24,8 @@ Claims are marked **M** (measured, with the file or line) or **I** (inferred).
 | The package holds `bin`, `share`, `examples/duckeye-card.md` (`pathspec`, `build-deb.sh:42`). **It does not hold `VERSION`.** PR #66 adds `docs/tutorial.md`; it is open and is not on `main`. | M |
 | The package version is `<VERSION>+git<UTC time>.<sha7>-1homelab1`, for example `0.1.0+git202612290000.8bb899e-1homelab1`. | M (`build-deb.sh:10`) |
 | The remote is `git@github.com:<owner>/TTt`, an ssh URL. `git fetch origin` worked with no extra setup. The repository is public, so an https URL needs no credential. | M (fetch ran; the URL has no secret) |
-| A global `core.hooksPath` is set. A `post-merge` hook there would run on a `git merge`. | M (`git config --get core.hooksPath` is not empty) |
 | `ttt` writes nothing beside its own files (`build-deb.sh:15`). The package folder can be root-owned. | M |
 | A script that git rewrites while bash reads it can break the read. A test of the inode (`ls -i` before and after a checkout) gave the same number, so it did not decide. | I |
-
-The brief gave `0.3.1 (8bb899e)` as an example. The real file says `0.1.0`. The example is only a form.
 
 ## Terms
 
@@ -44,7 +41,7 @@ One rule, used by all three commands. `ROOT` is `HERE/..`.
 2. Else, if `dpkg-query -W ttt` succeeds, it is a package install.
 3. Else it is neither. `update` says so and exits 1.
 
-This differs from the brief, which tests the path `/usr/lib/ttt`. A path test cannot run in the test suite, because a test cannot write under `/usr/lib`. The `dpkg-query` test can use a fake on `PATH`. (I)
+A path test (for example `/usr/lib/ttt`) cannot run in the test suite, because a test cannot write under `/usr/lib`. The `dpkg-query` test can use a fake on `PATH`. (I)
 
 ## Commands
 
@@ -85,7 +82,7 @@ The fetch failure line does not repeat git's own text. A remote URL can hold a t
 
 `update` never runs `reset`, `stash`, `clean`, `checkout -f` or `rebase`. It sets no timer. No other command calls it.
 
-A checkout that is on a branch other than `main` and is behind `main` is moved by `merge --ff-only origin/main`. That is what the brief says. The line printed names the branch, so it is not silent. (I)
+A checkout that is on a branch other than `main` and is behind `main` is moved by `merge --ff-only origin/main`. The line printed names the branch, so it is not silent. (I)
 
 ### `ttt update --check`
 
@@ -125,12 +122,12 @@ It makes `BIN/ttt` a symlink to `ROOT/bin/ttt`. `BIN` is `~/.local/bin`, or the 
 - After the link, it checks that `BIN` is in `PATH`. If it is not, it prints one line that says so and names no profile file. It edits no profile.
 - No `sudo`, no network, no config read.
 - `--force` replaces a plain file or a link. It does not replace a folder.
-- `--uninstall` is **left out**. It is a `rm` of a link that the reader can type. (The brief allowed it only at two lines of code; it takes more, with the check that the link is ours.)
+- `--uninstall` is **left out**. It is a `rm` of a link that the reader can type. It takes more than a few lines, with the check that the link is ours.
 
 ## Safety
 
 1. **Can a pulled change run code during `update`?** Four ways exist. Each has an answer.
-   - *Hooks.* A hook is not a tracked file, so a pull cannot add one in `.git/hooks`. A global `core.hooksPath` is set (M). It would run `post-merge` and `reference-transaction` hooks of someone's folder. If `hooksPath` named a folder inside the tree, a pull could change it. The design stops both: every `git` call in `update` carries `-c core.hooksPath=/dev/null`. (I: git accepts this; the test proves it.)
+   - *Hooks.* A hook is not a tracked file, so a pull cannot add one in `.git/hooks`. A global `core.hooksPath` would run `post-merge` and `reference-transaction` hooks of someone's folder. If `hooksPath` named a folder inside the tree, a pull could change it. The design stops both: every `git` call in `update` carries `-c core.hooksPath=/dev/null`. (I: git accepts this; the test proves it.)
    - *Filters and `fsmonitor`.* The commands of a filter driver and of `core.fsmonitor` come from config, and config is not tracked. A pull cannot add one. `update` adds `-c core.fsmonitor=false`. A filter that the owner set is the owner's own code. It is not blocked. (I)
    - *Submodules.* `update` does not run `submodule update`, and `-c submodule.recurse=false` is set.
    - *The new `bin/ttt`.* It runs on the next start, as it would after a manual merge. `update` does not run it, and does not run any file of the new tree.
@@ -140,7 +137,7 @@ It makes `BIN/ttt` a symlink to `ROOT/bin/ttt`. `BIN` is `~/.local/bin`, or the 
 5. **Secrets.** No key is read. No device is contacted. The remote URL is not printed unless the reader passes `-v`.
 6. **Nothing is deleted.** The only write of `update` is the fast-forward. The only write of `install` is one link.
 
-## Files that change in phase 2
+## Files that change
 
 | File | Change |
 |---|---|
@@ -162,7 +159,7 @@ It makes `BIN/ttt` a symlink to `ROOT/bin/ttt`. `BIN` is `~/.local/bin`, or the 
 
 Codes 3 and 4 are not used.
 
-## Tests (phase 2: written first)
+## Tests (written first)
 
 Style of `tests/test_tutorial.py`: a decoy `$HOME`, no device, no key, no network. The origin is a bare repository in a temporary folder.
 
@@ -172,7 +169,7 @@ Style of `tests/test_tutorial.py`: a decoy `$HOME`, no device, no key, no networ
 | 2 | 25 new commits: 20 subject lines, then `... and 5 more` | the cap |
 | 3 | Current: `already current`, exit 0, and `HEAD` unchanged | no needless write |
 | 4 | A tracked file changed: exit 1, file and `HEAD` unchanged | never lose work |
-| 5 | An untracked file: not touched, update still runs | brief default |
+| 5 | An untracked file: not touched, update still runs | default |
 | 6 | A local commit that `main` lacks: exit 1, nothing moves | fast-forward only |
 | 7 | No `origin`; detached `HEAD`: exit 1 each, one line each | refusals |
 | 8 | Origin removed after clone: exit 1, one line, no URL in the output | fetch failure |
@@ -187,20 +184,20 @@ Style of `tests/test_tutorial.py`: a decoy `$HOME`, no device, no key, no networ
 | 17 | `update`, `install` and `--version` run with no config and no key, and read none (the decoy home has no files) | no secret read |
 | 18 | The completion output holds the three words | completion |
 
-Test 10 must fail on a build with no `-c core.hooksPath=/dev/null`. Phase 2 shows that first. It is the one claim here that only a test can prove.
+Test 10 must fail on a build with no `-c core.hooksPath=/dev/null`. The test is shown failing first. It is the one claim here that only a test can prove.
 
 ## Left out of version 1
 
 - `--branch` (see decision 1).
 - A package-index check (see decision 2).
-- A timer, an automatic check on another command, a "new version" notice. The brief rules these out.
+- A timer, an automatic check on another command, a "new version" notice.
 - `--uninstall`.
 - Signature checks of commits. `origin` is trusted as much as it is today. (I: the risk is the same as a manual `git merge`.)
 
-## Decisions for the owner
+## Decisions
 
 **1. Should `update` take `--branch NAME` for a branch other than `main`?** Recommendation: **no**. A reader who needs another branch knows `git`. The flag adds a second refusal path (a branch that is not on `origin`), a second test group, and a way to move a checkout to unreviewed code. Cost of "no": a tester of a pull request branch uses `git` by hand, as today.
 
 **2. Should `update --check` also ask the package index?** Recommendation: **no**. It needs a network call to a source that I cannot name (I), a root-owned cache, and a second set of exit rules. A package install already has `apt`. Cost of "no": a package install gets no "behind" signal from `ttt`.
 
-If you do not answer, phase 2 builds as written above: no `--branch`, no index check.
+Both are built as "no": no `--branch`, no index check.
