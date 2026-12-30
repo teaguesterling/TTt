@@ -1112,6 +1112,19 @@ def round9():
                        env=dict(h.env(), HOME=h.root))
     check("words on an @path with no file: exit 2, one line, no traceback",
           p.returncode == 2 and "Traceback" not in p.stderr and len(p.stderr.strip().splitlines()) == 1, (p.returncode, p.stderr))
+    # bin/ttt reads the status of `words`: when it fails, the typed words are not cut and sent.
+    import shutil
+    copy = os.path.join(h.root, "bin-copy")
+    shutil.copytree(os.path.join(os.path.dirname(HERE), "bin"), copy, ignore=shutil.ignore_patterns("__pycache__"))
+    helper = os.path.join(copy, "tiiny-attach.py")
+    src = open(helper).read()
+    assert 'elif mode == "words":\n' in src
+    open(helper, "w").write(src.replace('elif mode == "words":\n', 'elif mode == "words":\n        print("ttt: --attach: simulated", file=sys.stderr)\n        return 2\n', 1))
+    h.write("work/a.md", "alpha\n")
+    n = len(dev.requests)
+    r = subprocess.run([os.path.join(copy, "ttt"), "ask", "read @./a.md"], capture_output=True, text=True, env=env, cwd=h.work)
+    check("ttt ask: when `words` fails the status is read: exit 2, the device is not asked",
+          r.returncode == 2 and "simulated" in r.stderr and not posts(dev, n), (r.returncode, r.stderr, posts(dev, n)))
     dev.stop()
 
 
