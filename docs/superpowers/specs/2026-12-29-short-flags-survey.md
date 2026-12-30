@@ -202,7 +202,7 @@ Two ideas from the owner, 2026-12-30. Neither is in phase 2. They are here so th
 - The model would have to say which row it recommends: one more field in the prompt and the parser, and a retry rule when two rows carry it. Cost: about 25 lines in `tiiny-options.py` and `tiiny-show.py`, plus a test table. Not counted in the effort above.
 - Compatible with option A: the field rides in the JSON list that `dialog --choices -` reads.
 
-**5b. `ttt options` and `-M`.** **It takes `-M` today.** (M, read.) `options` is in `CHAT_CMD` (`bin/ttt:1049`-block), so the global `-M` is accepted and not refused (`:726` refuses only for non-chat commands); its help lists `-M`, `-A` and `--max-steps` (the chat-command loop in `tiiny-help.py`); and `tiiny-options.py:109-110` asks through `tools_answer` when tools are on. I did not run it, since it needs the `fastmcp` module and a device. So there is nothing to add: the line for the proposal is "documented already; the manual could show one example".
+**5b. `ttt options` and `-M`.** **It takes `-M` today.** (M, read.) `options` is in `CHAT_CMD` (`bin/ttt:668`), so the global `-M` is accepted and not refused (the refusal at `bin/ttt:704` is for non-chat commands); its help lists `-M`, `-A` and `--max-steps` (the chat-command loop in `tiiny-help.py`); and `tiiny-options.py:109-110` asks through `tools_answer` when tools are on. I did not run it, since it needs the `fastmcp` module and a device. So there is nothing to add: the line for the proposal is "documented already; the manual could show one example".
 
 **Does the dialog show each choice's detail line?** (M, read, `tiiny-show.py`.)
 
