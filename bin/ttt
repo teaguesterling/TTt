@@ -1088,7 +1088,10 @@ if [ "$cmd" = chat ] && [ "${TTT_CHAT_PLANNED:-}" != "$$" ] && [ -z "$LIST_ARG" 
   exec "$0" "${_again[@]}"
 fi
 # The setting chat.think turns reasoning on when no flag of the call said yes or no.
-if [ -z "$THINK_FLAG" ] && [ "$CHAT_CMD" = 1 ] && [ "${TTT_CHAT_THINK:-0}" = 1 ]; then SMART=1; fi
+# The role fast runs with reasoning off, so the setting does not turn it on there; --think does.
+_named="${MODEL_ARG:-${TTT_CHAT_MODEL:-${TTT_DEFAULT_MODEL:-}}}"
+if [ -z "$THINK_FLAG" ] && [ "$CHAT_CMD" = 1 ] && [ "${TTT_CHAT_THINK:-0}" = 1 ] \
+    && [ "$_named" != fast ] && [ "$_named" != instruct ]; then SMART=1; fi
 # All the words of a chat call are one message.
 if [ "$cmd" = chat ] && [ ${#ARGS[@]} -gt 1 ]; then ARGS=("${ARGS[*]}"); fi
 

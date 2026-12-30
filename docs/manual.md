@@ -269,7 +269,7 @@ def merge(intervals):
 
 Nine commands ask a chat model: `ask`, `prompt`, `dialog`, `options`, `judge`, `decide`, `code`, `review` and `chat`. Each takes the same options.
 
-**`--think` and `--no-think`.** `--think` lets the model reason before it answers. `--no-think` turns reasoning off for one call. The setting `chat.think` (1, true, yes or on) makes `--think` the default; `--no-think` still wins for its call. `--smart` is the older name of `--think` and works as before. `--fast` is the opposite bundle: no reasoning, the normal limit and, when no chat model is loaded, the fast model. It wins over the settings `model` and `chat.think`; `--model` and an agent's model still win over it. On `code` and `review`, `--fast` replaces the coder role with the fast model. When another chat model is loaded, `--fast` does not swap it and says so in one line. Of `--think`, `--no-think` and `--fast`, the last one wins. On a command that asks no chat model, each of these flags is an error (exit 2).
+**`--think` and `--no-think`.** `--think` lets the model reason before it answers. `--no-think` turns reasoning off for one call. The setting `chat.think` (1, true, yes or on) makes `--think` the default; `--no-think` still wins for its call. `--smart` is the older name of `--think` and works as before. `--fast` is the opposite bundle: no reasoning, the normal limit and, when no chat model is loaded, the fast model (see the role `fast` under Model names). It wins over the settings `model` and `chat.think`; `--model` and an agent's model still win over it. On `code` and `review`, `--fast` replaces the coder role with the fast model. When another chat model is loaded, `--fast` does not swap it and says so in one line. Of `--think`, `--no-think` and `--fast`, the last one wins. On a command that asks no chat model, each of these flags is an error (exit 2).
 
 ```bash
 ttt ask --think "which of these two plans has the smaller risk?" --file plans.md
@@ -1796,7 +1796,7 @@ A model that a command loads stays loaded. The second run of the same command lo
 - If the device unloaded other models to fit the new one, `ttt` names them on stderr, with the `ttt load` commands that bring them back.
 - `-R` (`--restore`) on one command puts them back when that command ends. It unloads the new model, then loads the others again. This is slower: two loads on every run.
 - `TTT_RESTORE=1`, in the environment or in the ttt config file, does that on every command.
-- A chat command with no chat model loaded loads one. `ask`, `prompt`, `dialog`, `judge`, `decide` and `duckeye` load `fast`. `code` and `review` load `coder`. With `--think`, each loads `smart`.
+- A chat command with no chat model loaded loads one. `ask`, `prompt`, `dialog`, `judge`, `decide` and `duckeye` load `fast` (the first small model that is installed). `code` and `review` load `coder`. With `--think`, each loads `smart`.
 - `--keep` on one command keeps the new model for that one run, even with `TTT_RESTORE=1`. Without that setting it changes nothing, because keeping is the default.
 - `TTT_RESTORE` takes `1`, `true`, `yes` or `on`, and `0`, `false`, `no` or `off`. Any other value is an error before a model loads.
 - `ocr` is the exception: with the device engine it makes a model that reads images the loaded chat model, and `-R` does not change it back.
