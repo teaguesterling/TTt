@@ -16,9 +16,9 @@ Labels in this file: **M** = measured (I read the line, or ran a command on an e
 | Flags surveyed | 84 distinct long or short spellings, in 337 rows (one row for each command and flag), plus 15 config keys that mirror a flag |
 | Taken short letters | 15: `A C M R T U Y h m n q s t v x` |
 | The four requested | 3 are free: `-f`, `-b`, `-J`. **`-s` collides** with `--seconds` (`ttt listen`, `ttt music`). Proposed: `-S` |
-| Shorts proposed | 12 (the four, and 8 for the most used flags) |
+| Shorts proposed | 11 (the four, and 7 for the most used flags); 12 with `-D`, if option B is chosen |
 | Left long on purpose | 2 of the top 10 by use (`--out`, `--code`), and every dangerous flag |
-| Forks for the owner | 5 (`--out`, `-s`, `-t` for `--text` (collides with `--thread`), many positional inputs, and how long `--pick` stays in the help) |
+| Forks for the owner | 5 (A or B for the picker; `--out`, `-s`, `-t` for `--text` (collides with `--thread`), many positional inputs, and the rest) |
 
 ## How flags are parsed (M, `bin/ttt`)
 
@@ -117,7 +117,7 @@ So an unquoted call such as `ttt ask why is the sky blue` sends `why` today (I).
 
 Options for the owner (Fork 4): (a) keep one positional input, and make the extra words an error (exit 2, "quote the text, or use -i for each input"); (b) many positionals are many inputs, on the `each` commands only; (c) leave as is. **I recommend (a) now.** It removes the silent drop, adds no new meaning, and lets `-i` repeat for several inputs. (b) is the change you describe; it is cheap to build (`WORDS` takes every word, as for `review`) but it needs your yes, because it changes what a typed line means. Default if no answer: A (add `--input`/`-i`), and (a).
 
-## Later request 3: `options --dialog`, `-D`
+## Later request 3: `options --dialog`, `-D` (superseded by request 4; this is option B)
 
 Request, 2026-12-30: `ttt options` should not be a dialog by default. Move the chooser to `--dialog`, with `-D` as its short; keep `--pick` as an alias. Does it work, and is it hard?
 
@@ -145,6 +145,50 @@ Total: 3 source files, about 26 lines of code, about 14 lines of docs, one test 
 
 **Fork 5 (owner):** keep `--pick` documented as an alias, or hide it from the help after one release. Default: keep it in the help, marked as the older name.
 
+## Later request 4: one general picker, `ttt dialog --choices -`
+
+Request, 2026-12-30 (supersedes request 3): `--pick` should be for a general picker; maybe write the options to stderr and the pick to stdout, or remove `--pick`. **Option A:** `ttt options` only prints the list (`--json` for objects). The picker is one thing: `ttt dialog --choices -` reads the choices from stdin, prints the label on stdout, cancel is exit 1. So `ttt options Q --json | ttt dialog --choices - "Q" | next` works. `options --pick` stays as a hidden alias, with no hint. **Option B:** keep `--pick` on `options` (request 3 with `-D`, or as today).
+
+### Measured (M, read; branch base `7146c7f`, nothing run: it needs a window or a device)
+
+- **`--choices` has no stdin form today.** It takes one text each time and repeats (`bin/ttt:936-939`). `--choices -` is a one-character label "-", and a single choice fails with `--choices needs at least two` (`:1113`). So `--choices -` breaks no call that works now. A call with a label of "-" and a second choice would change; I found none (I).
+- **The picker already reads stdin as JSON.** `tiiny-show.py pick` reads a JSON list of `{"label", "detail"}` from stdin (`read_options`, line 256). `ttt options Q --json` prints that exact list for one input (`bin/ttt:2269`; help text `--json`). So the pipe needs no new format. The plain output of `options` (number, label, line, tabs) is **not** a list the picker can read; it would exit 2 with a clear message (default; a line-by-line reader is a later option, I).
+- **`dialog` must take its question as an argument** in this form, since stdin holds the choices. Today the question is `${ARGS[0]:-${TEXT_ARG:-Pick one}}` (the `--choices` block, `bin/ttt:1110-1125`), so it already does.
+- **What the pick UI writes (the "stderr then stdout" idea).** The UI uses neither stream for its screen:
+
+| `--via` | Screen | stdout | stderr |
+|---|---|---|---|
+| `zenity` | a window; zenity's own output is captured by `subprocess` (line 284) | the picked JSON, one line, from `tiiny-show.py`; ttt prints the label (or the object with `--json`) | nothing on success; one `tiiny-show:` line on failure |
+| `terminal` | the numbered list and the prompt go to `/dev/tty`, not to stdout or stderr (line 303: "so stdout and stdin stay free for a pipe") | as above | as above |
+| `tk` | a window | as above | as above |
+
+  So the list does not need to move to stderr: it is not on stdout now. `terminal` reads the answer from `/dev/tty`, so it still works when stdin is a pipe that carries the choices. With no terminal and no display: exit 3 ("no terminal to ask on"). Cancel is exit 1 for all three.
+- **`-D` clash:** none under A: I do not propose `-D` then. `--dialog` on `prompt` stays long. `-p` stays free.
+
+### Effort (counts M; estimates I)
+
+| Part | Option A | Option B |
+|---|---|---|
+| `bin/ttt` | the `--choices` block (`:1110-1125`): when the one value is `-`, read stdin, check it is a list of 2 or more, and use it as `LIST`; refuse `-` with `--choices` repeated; about 12 lines. `options`: no change (`--pick` code stays, hidden) | `-D`/`--dialog` on `options`, a refusal elsewhere, messages: about 18 lines |
+| `bin/tiiny-help.py` | `options`: remove the `--pick`, `--other`, `--via` rows and the `--pick` words in `--json` and the inputs text (`:193-198`, `:450`), about 8 lines; `dialog`: `--choices -`, 3 lines | `options`: rename in 6 places, about 8 lines |
+| Usage string | `bin/ttt:2253`: drop `[--pick [--other]]`, 1 line | same, 1 line |
+| Docs | `--pick` is named on 14 lines (`manual.md` 6, `tutorial.md` 2, `README.md` 2, `utilities.md` 2, `index.md` 2): rewrite to the pipe form and add one paragraph on `dialog --choices -`; about 20 lines | 14 lines, first mention only |
+| Tests | the 29 lines that use `--pick` stay valid (alias kept). New, in `test_output_modes.py` (it has the fake zenity): one table: stdin list gives the label; `--json` gives the object; `--other`; cancel is exit 1; bad JSON, an empty list and one choice are exit 2; no display and no terminal is exit 3; and one test of `options Q --json \| dialog --choices -` against the fake device. About 60 lines | one table, about 40 lines |
+| Total | 3 source files, about 24 lines of code, about 30 lines of docs, one test file | 3 files, about 27 lines, 14 docs, one test file |
+
+### Compare
+
+| | A: `dialog --choices -`, `--pick` hidden | B: keep `--pick` (with `--dialog`/`-D`, request 3) |
+|---|---|---|
+| Verbs | `options` lists; `dialog` picks. One verb for one job | `options` both lists and picks, by a flag |
+| Any list can be picked | yes: `printf` a JSON list, or `options --json` | no: only the model's own list |
+| Existing scripts | unchanged (alias) | unchanged |
+| Code | one new input path (stdin) for `--choices` | a rename |
+| Risk | the new `-` meaning; a user who types `options Q \| dialog --choices -` gets exit 2 (plain text, not JSON) until they add `--json` | none new |
+| Discoverability | worse for `options Q --pick` users: the help no longer shows it | same as today |
+
+**Recommendation: A.** It follows the request, gives the picker to any list, and costs about the same. The one cost is the extra `--json` in the pipe. Default if no answer: A.
+
 ## Proposal
 
 Rule used: one letter for one concept in every command that has the concept. Lowercase for flags used often, uppercase for rare ones. Usage = lines that name the long flag in `docs/tutorial.md`, `docs/manual.md` and `README.md` (M, `rg`, summed).
@@ -160,11 +204,11 @@ Rule used: one letter for one concept in every command that has the concept. Low
 | `--via NAME` | `-V` | 16 | 4 | `-v` is verbose. Uppercase because `-v` and `-V` read alike, and 4 commands only. I accept the near look-alike; the other free letters of "via" do not exist |
 | `--text TEXT` (new alias `--input`) | `-i` | 14 | 12 | "input". `-t` is taken by `--thread` (see "Later request") |
 | `--model-list` | `-L` | 11 | 17 | list of models. Uppercase: it prints and stops. The other list flags (`--voice-list`, `--engine-list`, `--agent-list`) stay long: they are other concepts |
-| `--dialog` (`--pick` stays as an alias) | `-D` | 10 (`--pick`) + 1 (`--dialog`) | `options`, `prompt` | see "Later request 3". Replaces the earlier `-p` for `--pick` |
+| `--pick` (`options`) | none (default A); `-D` with `--dialog` only under option B | 10 | `options` | see "Later request 4" |
 | `--max-tokens N` | `-N` | 9 | 9 chat commands | "N tokens". `-n` counts results, `-N` counts tokens: both are counts, so the pair is a judgment call (I) |
 | `--option TEXT` | `-O` | 7 | `decide`, `classify` | first letter. Same concept in both; `classify` takes `LABEL[=MEANING]` |
 
-That is 12 shorts: 4 requested, 8 more. **Top 10 by use with no short**, after the four: `--think` 24, `--as` 20, `--out` 19, `--via` 16, `--device` 14, `--text` 14, `--model-list` 11, `--pick` 10, `--max-tokens` 9, `--code` 8 (then `--librarian` and `--option` at 7). Of these:
+That is 11 shorts: 4 requested, 7 more. **Top 10 by use with no short**, after the four: `--think` 24, `--as` 20, `--out` 19, `--via` 16, `--device` 14, `--text` 14, `--model-list` 11, `--pick` 10, `--max-tokens` 9, `--code` 8 (then `--librarian` and `--option` at 7). Of these:
 
 - `--device` is the long name of `-C`. It has a short already. Nothing to add.
 - `--out` and `--code` are left long (next section). I took `--option` (7) instead, as the next in the list.
@@ -218,7 +262,7 @@ Not started. It begins on the owner's message. Tests come first.
 **`bin/ttt`**
 
 - Global loop: add `-S` to the label at line 88, `-N` to line 100, `-k` to line 126. As with `-m` (line 133), rewrite each short to its long form and move it behind the command, so that no other parser learns it.
-- Command loop: add `-f|--file`, `-b|--batch`, `-J|--json`, `-a|--as`, `-V|--via`, `-i|--text`, `-L|--model-list`, `-D|--dialog` (and `--pick`, see "Later request 3"). There is no `-f=VALUE` form (as for `-m` today).
+- Command loop: add `-f|--file`, `-b|--batch`, `-J|--json`, `-a|--as`, `-V|--via`, `-i|--text`, `-L|--model-list`. (`-D` only under option B, see "Later request 4".) There is no `-f=VALUE` form (as for `-m` today).
 - Fix D1 in the same loop: each flag with a value checks `$#` and exits 2 with `ttt CMD: FLAG needs a value`. One helper function, not one line for each flag.
 - The `decide` block (lines 781-826, with its own `--as` scan) takes `-a`, `-J` and `-O` by the same rewrite, because `decide` reads its words as typed. `classify` and `tiiny-routes.py` get the same.
 - Place: `-f -b -J -a -V -i -L -p -O` stand after the command only, like their long forms. `-S -k -N` stand before or after, like theirs.
@@ -262,9 +306,9 @@ Not started. It begins on the owner's message. Tests come first.
 
 4. **Many positional inputs?** See "Later request 2". Default: (a), an error for extra words, plus `--input`/`-i`.
 
-5. **`--pick` in the help?** `options --dialog`/`-D` is the name; `--pick` stays as an alias. Default: it stays in the help, marked as the older name.
+5. **The picker: A or B?** See "Later request 4". Default: A (`dialog --choices -`; `--pick` hidden on `options`, no `-D`).
 
-If I get no answer, phase 2 follows this file: `-S`, no `-o`, `-i` with `--input`, extra words refused, `-D` for `--dialog`.
+If I get no answer, phase 2 follows this file: `-S`, no `-o`, `-i` with `--input`, extra words refused, picker A.
 
 ## Not measured
 
