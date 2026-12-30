@@ -57,10 +57,15 @@ NO_CHAT_MODEL = "no chat model loaded — run 'ttt load fast'"
 _Q36, _Q36T = "Qwen/Qwen3.6-35B-A3B", "Qwen/Qwen3.6-35B-A3B-Turbo"
 _Q4 = "Qwen/Qwen4-35B-A3B"
 _GEMMA = "google/gemma-4-26B-A4B-it"
+# The small models, best first: `fast` loads the first one installed, and uses one that is
+# loaded. The general instruct defaults: `fast` uses one that is loaded, and `default` names it.
+SMALL = ("Qwen/Qwen3-8B", "Qwen/Qwen3-4B-Instruct-2507")
+DEFAULTS = (_Q4, _Q36T, _GEMMA)
 ROLES = {
-    "fast": (_Q4, _Q36T, _GEMMA, "openai/gpt-oss-20b", "Qwen/Qwen3-8B",
-             "zai-org/GLM-4.7-Flash", "Qwen/Qwen3-4B-Instruct-2507",
-             "Qwen/Qwen3-30B-A3B-Instruct"),
+    # After the small models, the rest only serve a device that has none of them.
+    "fast": SMALL + DEFAULTS + ("openai/gpt-oss-20b", "zai-org/GLM-4.7-Flash",
+                                "Qwen/Qwen3-30B-A3B-Instruct"),
+    "default": DEFAULTS,  # `-m default` is the loaded one: see Device.resolve_model
     "smart": (_Q36, _Q36T, "Qwen/Qwen3.8-27B", _GEMMA, "openai/gpt-oss-20b",
               "Qwen/Qwen3-30B-A3B-Thinking"),
     "coder": (_Q4, _Q36T, "ornith-ai/Ornith-1.5-35B-A3B-Turbo", _Q36, "Qwen/Qwen3.8-27B",
@@ -81,7 +86,7 @@ ROLES = {
     "classify": ("vllm-sr/d3-lite", "vllm-sr/d3-edge", "vllm-sr/d3-flash", "vllm-sr/d3"),
     # Older alias names, kept so they still work.
     "35b": (_Q36, _Q36T),
-    "small": ("Qwen/Qwen3-8B", "Qwen/Qwen3-4B-Instruct-2507"),
+    "small": SMALL,
 }
 # The voices of Supertone/supertonic-3, the first choice for `tts`. Another TTS
 # model has its own; the device refuses a voice the loaded model does not have.
@@ -911,10 +916,27 @@ class Device:
         """The model `role` means on this device, or "" when none is installed."""
         return user_alias(role) or next((m for m in self.roles(role) if m in installed), "")
 
+    def _loaded_choice(self, role):
+        """The loaded chat model that `fast` or `default` means, or "". `default` with none
+        loaded is an error: it loads nothing. Any other role asks the device nothing."""
+        if role not in ("fast", "default"):
+            return ""
+        loaded = self.chat_models()
+        small = next((m for m in loaded if m in SMALL), "") if role == "fast" else ""
+        model = small or next((m for m in loaded if m in DEFAULTS), "")
+        if not model and role == "default":
+            raise DeviceError("no default chat model is loaded on %s" % self.label, "no-model")
+        return model
+
     def resolve_model(self, name):
         """A model id for a user's alias, a role name, or (unchanged) a model id."""
         if user_alias(name) or not is_role(name):
             return user_alias(name) or name
+        model = self._loaded_choice(SAME_AS.get(name, name))
+        if model:
+            _HOW[model] = "role %s (loaded)" % name
+            trace("role %s -> %s (loaded)" % (name, model))
+            return model
         model = self.pick(name, self.installed())
         if not model:
             first = self.roles(name)[0]

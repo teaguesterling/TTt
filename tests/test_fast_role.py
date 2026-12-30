@@ -13,11 +13,17 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # `python3 -I` drops the script's directory
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "bin"))
 import test_device as td  # noqa: E402
-from fakedevice import CHAT, CHAT2, EMB, OCR, FakeDevice  # noqa: E402
+import urllib.parse  # noqa: E402
+from fakedevice import CHAT, CHAT2, EMB, OCR, TYPES, FakeDevice  # noqa: E402
 from test_device import Home, check  # noqa: E402
 
 GEMMA = "google/gemma-4-26B-A4B-it"  # a default model (_GEMMA) that is not the Turbo
 SMALL2 = "Qwen/Qwen3-4B-Instruct-2507"
+TYPES[SMALL2] = "Text Generation"
+
+
+def started(dev, model):
+    return any(urllib.parse.quote(model, safe="") in p for p in dev.paths("/start"))
 
 
 def run(running, installed, *argv, setting=None, models=None):
@@ -60,14 +66,14 @@ def loaded_first():
     # Teague: small as the fallback, loaded as today.
     r, dev, b = run([EMB], [EMB, OCR, CHAT, SMALL2], "ask", "hi")
     check("step 3: no chat model loaded: ask loads the first small model that is installed",
-          r[0] == 0 and b.get("model") == CHAT and any(CHAT in p for p in dev.paths("/start")), (r, dev.paths("/start")))
+          r[0] == 0 and b.get("model") == CHAT and started(dev, CHAT), (r, dev.paths("/start")))
     r, dev, b = run([EMB], [EMB, OCR, SMALL2], "-m", "fast", "ask", "hi")
     check("step 3: the first small model is not installed: the second one is loaded",
           r[0] == 0 and b.get("model") == SMALL2, (r, b.get("model")))
     # Teague: only a general instruct model counts as the default.
     r, dev, b = run([CHAT2], [CHAT2, OCR, CHAT], "-m", "fast", "ask", "hi")
     check("a loaded model that is neither small nor a default is not used: fast falls to step 3",
-          r[0] == 0 and b.get("model") == CHAT and any(CHAT in p for p in dev.paths("/start")), (r, dev.paths("/start")))
+          r[0] == 0 and b.get("model") == CHAT and started(dev, CHAT), (r, dev.paths("/start")))
     r, dev, b = run([GEMMA], [GEMMA, OCR, CHAT], "ask", "hi")
     check("ask with no -m still uses what is loaded", r[0] == 0 and b.get("model") == GEMMA, (r, b.get("model")))
 
