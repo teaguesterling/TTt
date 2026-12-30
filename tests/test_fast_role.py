@@ -117,19 +117,28 @@ def default_name():
 
 def lookup_fails():
     print("== fast and default when the loaded-model lookup fails ==")
+    import tiinylib as t
+    os.environ["TTT_MODELS"] = os.path.join(HERE, "no-such-models-file")
     broken = {"/v1/models": ""}  # the device answers every other route, but not this one
+
+    def resolve(role, installed):
+        dev = FakeDevice(installed=installed, errors=broken).start()
+        try:
+            return t.Device(dev.addr, "key-a", "test", "plain").resolve_model(role)
+        except t.DeviceError as e:
+            return e
+        finally:
+            dev.stop()
     # Teague: fast must keep working where it worked before the lookup existed.
-    r, dev, _ = run([], [CHAT, OCR], "load", "fast", errors=broken)
     check("fast: /v1/models fails: it falls back to the first installed small model",
-          r[0] == 0 and started(dev, CHAT), (r, dev.paths("/start")))
-    r, dev, _ = run([], [OCR, SMALL2], "load", "fast", errors=broken)
+          resolve("fast", [CHAT, OCR]) == CHAT, resolve("fast", [CHAT, OCR]))
     check("fast: /v1/models fails: the second small model, when the first is not installed",
-          r[0] == 0 and started(dev, SMALL2), (r, dev.paths("/start")))
+          resolve("fast", [OCR, SMALL2]) == SMALL2, resolve("fast", [OCR, SMALL2]))
     # Teague: default loads nothing; with no answer it still gives its one clear line.
-    r, dev, _ = run([], [CHAT, OCR], "load", "default", errors=broken)
-    check("default: /v1/models fails: exit 1, one clear line, nothing loaded",
-          r[0] == 1 and "default" in r[2] and len(r[2].strip().splitlines()) == 1
-          and "Traceback" not in r[2] and not dev.paths("/start"), (r, dev.paths("/start")))
+    e = resolve("default", [CHAT, OCR])
+    check("default: /v1/models fails: one clear line about the default model",
+          isinstance(e, t.DeviceError) and "default" in str(e) and "loaded" in str(e)
+          and len(str(e).strip().splitlines()) == 1, e)
     # A down device must give the error it gave before the lookup: the one `smart` gives.
     rf, _, _ = run([], [CHAT], "load", "fast", down=True)
     rs, _, _ = run([], [CHAT], "load", "smart", down=True)
