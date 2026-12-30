@@ -965,13 +965,119 @@ def swap8():
     dev.stop()
 
 
+def pin8():
+    """Each layer of the round-8 fix is the only guard in one case, so removing any one of them fails a case."""
+    print("== the swap window: each guard alone ==")
+    import contextlib
+    import io
+    import json
+    h = Work()
+    t = scanner()
+    secret = h.write(".ssh/id_x", "FAKE-SECRET-TEXT\n")
+    here = os.path.join(os.path.dirname(HERE), "bin", "tiiny-attach.py")
+
+    def blocks(path, ident, pictures="0"):
+        """`tiiny-attach.py blocks` as a process: path and identity as bin/ttt hands them over."""
+        e = dict(h.env(), HOME=h.root, TTT_ATTACH=json.dumps([path]), TTT_ATTACH_SIZES=json.dumps([ident]), TTT_PICTURES=pictures)
+        return subprocess.run([sys.executable, "-I", here, "blocks"], capture_output=True, text=True, input="hi", env=e, cwd=h.work)
+
+    # 1. A link to a denied file, and the identity of that denied file itself: only the deny list can refuse it.
+    link = os.path.join(h.work, "l.md")
+    os.symlink(secret, link)
+    r = blocks(link, ident(secret))
+    check("blocks: a link to ~/.ssh/id_x with the identity of that file is exit 2, under ~/.ssh, no secret in the output",
+          r.returncode == 2 and "under ~/.ssh" in r.stderr and "FAKE-SECRET-TEXT" not in r.stdout, (r.returncode, r.stdout, r.stderr))
+    # 2. The same for a picture name: `blocks` never opens a picture, so the deny list at the send is the only guard.
+    plink = os.path.join(h.work, "p.png")
+    os.symlink(secret, plink)
+    r = blocks(plink, ident(secret), "1")
+    check("blocks: a picture link to ~/.ssh/id_x is exit 2, under ~/.ssh (the deny list at the send)",
+          r.returncode == 2 and "under ~/.ssh" in r.stderr, (r.returncode, r.stdout, r.stderr))
+    # 3. The deny list on the open file: the name is harmless, the file that opens is denied.
+    fine = h.write("data/fine.md", "harmless\n")
+    real_open, home = t.open_regular, os.environ.get("HOME")
+    t.open_regular = lambda path, ident=None: real_open(secret, None)
+    os.environ["HOME"] = h.root
+    try:
+        t.text_of(fine)
+        got = "no Refused"
+    except t.Refused as e:
+        got = str(e)
+    finally:
+        t.open_regular = real_open
+        if home is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = home
+    check("text_of: a harmless name that opens ~/.ssh/id_x is refused by the deny list on the open file (not by the name)",
+          "under ~/.ssh" in got or "deny list" in got, got)
+    # 4. The identity of a text attachment is the one of the file that was checked: a swap to another harmless file is seen.
+    a = h.write("data/a.md", "alpha\n")
+    b = h.write("data/b.md", "bravo, a longer file\n")
+    lk = os.path.join(h.work, "s.md")
+    os.symlink(a, lk)
+    real_total = t.total_text
+
+    def swap_to_b(paths):
+        os.unlink(lk)
+        os.symlink(b, lk)
+        return real_total(paths)
+
+    def files(link_path):
+        out = io.StringIO()
+        saved = os.environ.get("HOME")
+        os.environ["HOME"] = h.root
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                rc = t.main(["files", "ask", "--attach=" + link_path, "--"])
+        finally:
+            if saved is None:
+                os.environ.pop("HOME", None)
+            else:
+                os.environ["HOME"] = saved
+        return rc, out.getvalue().splitlines()
+
+    t.total_text = swap_to_b
+    try:
+        rc, lines = files(lk)
+    finally:
+        t.total_text = real_total
+    r = blocks(lk, json.loads(lines[2])[0]) if rc == 0 and len(lines) >= 3 else None
+    check("a text link swapped to another harmless file between the check and the identity record: the send refuses it",
+          r is not None and r.returncode == 2 and "changed since" in r.stderr and "bravo" not in r.stdout, (rc, lines, r and (r.returncode, r.stdout, r.stderr)))
+    # 5. The same for a picture: the identity is the one of the picture that was checked.
+    pa = raw(h, "data/pa.png", PNG)
+    pb = raw(h, "data/pb.png", PNG + b"more bytes")
+    pl = os.path.join(h.work, "q.png")
+    os.symlink(pa, pl)
+
+    def swap_pic(paths):
+        os.unlink(pl)
+        os.symlink(pb, pl)
+        return real_total(paths)
+
+    t.total_text = swap_pic
+    try:
+        rc, lines = files(pl)
+    finally:
+        t.total_text = real_total
+    lib = tiinylib_mod()
+    try:
+        lib.data_url(pl, "png", json.loads(lines[2])[0] if rc == 0 and len(lines) >= 3 else None)
+        got = "no Changed"
+    except lib.Changed as e:
+        got = "Changed: %s" % e
+    check("a picture link swapped to another picture between the check and the identity record: the send sees a changed file",
+          got.startswith("Changed"), (rc, lines, got))
+
+
 def tiinylib_mod():
     sys.path.insert(0, os.path.join(os.path.dirname(HERE), "bin"))
     import tiinylib
     return tiinylib
 
 
-GROUPS = {f.__name__: f for f in (big, deny4, deny5, deny6, deny7, swap8, text, at, picture, model, words, trust, picture_checks, ocr_same)}
+GROUPS = {f.__name__: f for f in (big, deny4, deny5, deny6, deny7, swap8, pin8, text, at, picture, model, words, trust, picture_checks, ocr_same)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
