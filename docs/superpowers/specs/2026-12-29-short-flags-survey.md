@@ -145,7 +145,9 @@ Total: 3 source files, about 26 lines of code, about 14 lines of docs, one test 
 
 **Fork 5 (owner):** keep `--pick` documented as an alias, or hide it from the help after one release. Default: keep it in the help, marked as the older name.
 
-## Later request 4: one general picker, `ttt dialog --choices -`
+## Later request 4: one general picker, `ttt dialog --choices -` (decided: option A, 2026-12-30)
+
+The owner agreed on 2026-12-30: no `ttt choices` command; the picker stays `ttt dialog --choices -` (stdin); `options` only prints the list; `--pick` is a hidden alias. Request 5 below adds two optional lines.
 
 Request, 2026-12-30 (supersedes request 3): `--pick` should be for a general picker; maybe write the options to stderr and the pick to stdout, or remove `--pick`. **Option A:** `ttt options` only prints the list (`--json` for objects). The picker is one thing: `ttt dialog --choices -` reads the choices from stdin, prints the label on stdout, cancel is exit 1. So `ttt options Q --json | ttt dialog --choices - "Q" | next` works. `options --pick` stays as a hidden alias, with no hint. **Option B:** keep `--pick` on `options` (request 3 with `-D`, or as today).
 
@@ -188,6 +190,29 @@ Request, 2026-12-30 (supersedes request 3): `--pick` should be for a general pic
 | Discoverability | worse for `options Q --pick` users: the help no longer shows it | same as today |
 
 **Recommendation: A.** It follows the request, gives the picker to any list, and costs about the same. The one cost is the extra `--json` in the pipe. Default if no answer: A.
+
+## Later request 5: optional lines, marked later, not built
+
+Two ideas from the owner, 2026-12-30. Neither is in phase 2. They are here so that the design leaves room.
+
+**5a. A `recommended` field.** `options --json` may give one object a `recommended` field, and the picker would pre-select that row.
+
+- Today there is no such field. `tiiny-options.py:80-96` keeps `label` and `detail` only, and `read_options` in `tiiny-show.py:256-266` drops any other key. So both would change (M, read).
+- Pick UIs today: `tk` selects row 1 already (`selection_set(0)`, line 340). `terminal` has no default: **Enter cancels** (line 311, "Enter to cancel"). So a default on Enter would change what Enter means; a marker and `Enter = the recommended one` needs the owner's yes. `zenity --list`: I know of no flag that selects a row (I; check in phase 2).
+- The model would have to say which row it recommends: one more field in the prompt and the parser, and a retry rule when two rows carry it. Cost: about 25 lines in `tiiny-options.py` and `tiiny-show.py`, plus a test table. Not counted in the effort above.
+- Compatible with option A: the field rides in the JSON list that `dialog --choices -` reads.
+
+**5b. `ttt options` and `-M`.** **It takes `-M` today.** (M, read.) `options` is in `CHAT_CMD` (`bin/ttt:1049`-block), so the global `-M` is accepted and not refused (`:726` refuses only for non-chat commands); its help lists `-M`, `-A` and `--max-steps` (the chat-command loop in `tiiny-help.py`); and `tiiny-options.py:109-110` asks through `tools_answer` when tools are on. I did not run it, since it needs the `fastmcp` module and a device. So there is nothing to add: the line for the proposal is "documented already; the manual could show one example".
+
+**Does the dialog show each choice's detail line?** (M, read, `tiiny-show.py`.)
+
+| UI | Detail |
+|---|---|
+| `zenity` | third column, shown (`--column=` with `--hide-header`, line 277 and 284) |
+| `terminal` | `N  label  —  detail` (line 309) |
+| `tk` | `label  —  detail` in the list (line 338) |
+
+All three show it **when the list has one**. The choices of `ttt dialog --choices A --choices B` have an empty detail (`bin/ttt:1119` writes `"detail": ""`), so that form shows labels only. The stdin form (`--choices -`) takes the detail from the JSON, so `options Q --json | ttt dialog --choices -` shows it. A flag-form detail (`--choices LABEL=DETAIL`) is not proposed.
 
 ## Proposal
 
@@ -306,7 +331,7 @@ Not started. It begins on the owner's message. Tests come first.
 
 4. **Many positional inputs?** See "Later request 2". Default: (a), an error for extra words, plus `--input`/`-i`.
 
-5. **The picker: A or B?** See "Later request 4". Default: A (`dialog --choices -`; `--pick` hidden on `options`, no `-D`).
+5. **The picker: decided, A.** See "Later request 4" (`dialog --choices -`; `--pick` hidden on `options`, no `-D`).
 
 If I get no answer, phase 2 follows this file: `-S`, no `-o`, `-i` with `--input`, extra words refused, picker A.
 
