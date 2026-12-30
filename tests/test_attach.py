@@ -811,13 +811,34 @@ def deny6():
     dev.stop()
 
 
+def deny7():
+    print("== $TTT_CONFIG is a place the deny list knows; a read error is a refusal, not a traceback ==")
+    h = Work()
+    dev = FakeDevice(running=[CHAT]).start()
+    env = h.legacy(dev)
+    cfg = h.write("elsewhere/ttt.cfg", "TIINY_AUTH_KEY = MARK_FAKEKEY\n")
+    refused(h, dev, dict(env, TTT_CONFIG=cfg), "-a on the file $TTT_CONFIG names (outside ~/.config): exit 2, the rule names it",
+            "the file $TTT_CONFIG", "ask", "-a", cfg, "hi")
+    wcfg = h.write("work/ttt.cfg", "TIINY_AUTH_KEY = MARK_FAKEKEY\n")
+    refused(h, dev, dict(env, TTT_CONFIG=wcfg), "@./ttt.cfg when $TTT_CONFIG names it: exit 2, the rule names it",
+            "the file $TTT_CONFIG", "ask", "read @./ttt.cfg")
+    other = h.write("elsewhere/notes.md", "fine\n")
+    r, c = sent(h, dev, dict(env, TTT_CONFIG=cfg), "ask", "-a", other, "read")
+    check("control: another file is attached when $TTT_CONFIG is set", r[0] == 0 and c, (r, c))
+    n = len(dev.requests)
+    r = h.ttt("ask", "-a", "/proc/self/mem", "hi", env=env)
+    check("-a /proc/self/mem: exit 2, \"cannot read\", no traceback, the device is not asked",
+          r[0] == 2 and "cannot read" in r[2] and "Traceback" not in r[2] and not posts(dev, n), (r, posts(dev, n)))
+    dev.stop()
+
+
 def tiinylib_mod():
     sys.path.insert(0, os.path.join(os.path.dirname(HERE), "bin"))
     import tiinylib
     return tiinylib
 
 
-GROUPS = {f.__name__: f for f in (big, deny4, deny5, deny6, text, at, picture, model, words, trust, picture_checks, ocr_same)}
+GROUPS = {f.__name__: f for f in (big, deny4, deny5, deny6, deny7, text, at, picture, model, words, trust, picture_checks, ocr_same)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
