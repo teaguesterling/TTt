@@ -529,6 +529,9 @@ def picture_checks():
     for argv in (("ask", "-a", locked, "hi"), ("ask", "-M", mcp, "-a", locked, "hi"), ("prompt", "-a", locked, "hi")):
         n = len(dev.requests)
         r = h.ttt(*argv, env=env)
+        if "-M" in argv and r[0] == 3 and "fastmcp" in r[2]:
+            print("  skip  `ask -M` case: no python on this host has fastmcp (run test_attach on a host that has it)")
+            continue
         check("`%s` with a picture that cannot be read: exit 2, no device call, no model swap" % " ".join(argv[:2]),
               r[0] == 2 and "cannot read" in r[2] and "locked.png" in r[2] and not posts(dev, n) and dev.running == [CHAT],
               (r, posts(dev, n), dev.running))
@@ -835,13 +838,113 @@ def deny7():
     dev.stop()
 
 
+def swap8():
+    print("== a swap between the check and the identity record; /proc and /sys; help ==")
+    import contextlib
+    import io
+    h = Work()
+    t = scanner()
+    secret = h.write(".ssh/id_x", "FAKE-SECRET-TEXT\n")
+    fine = h.write("data/fine.md", "harmless\n")
+    link = os.path.join(h.work, "l.md")
+    os.symlink(fine, link)
+    saved_home, saved_env = os.environ.get("HOME"), {k: os.environ.pop(k, None) for k in ("TTT_ATTACH", "TTT_ATTACH_SIZES")}
+    os.environ["HOME"] = h.root
+    real_total = t.total_text
+
+    def swapping(paths):                 # runs after every check and before the identity record
+        os.unlink(link)
+        os.symlink(secret, link)
+        return real_total(paths)
+
+    t.total_text = swapping
+    out, err = io.StringIO(), io.StringIO()
+    old_stdin = sys.stdin
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = t.main(["files", "ask", "--attach=" + link, "--"])
+        lines = out.getvalue().splitlines()
+        sent_text, blocks_rc, blocks_err = "", None, ""
+        if rc == 0 and len(lines) >= 3:
+            os.environ["TTT_ATTACH"], os.environ["TTT_ATTACH_SIZES"] = lines[0], lines[2]
+            sys.stdin = io.StringIO("hi")
+            o2, e2 = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(o2), contextlib.redirect_stderr(e2):
+                blocks_rc = t.main(["blocks"])
+            sent_text, blocks_err = o2.getvalue(), e2.getvalue()
+    finally:
+        sys.stdin = old_stdin
+        t.total_text = real_total
+        for k, v in saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        if saved_home is None:
+            os.environ.pop("HOME", None)
+        else:
+            os.environ["HOME"] = saved_home
+    check("a link swapped to a denied file after the checks: the secret text is never in the message",
+          "FAKE-SECRET-TEXT" not in sent_text and (rc == 2 or blocks_rc == 2), (rc, out.getvalue(), err.getvalue(), blocks_rc, sent_text, blocks_err))
+
+    h2 = Work()
+    dev = FakeDevice(running=[CHAT]).start()
+    env = h2.legacy(dev)
+    for path in ("/proc/self/environ", "/proc/self/status", "/sys/kernel/hostname"):
+        r = h2.ttt("ask", "-a", path, "hi", env=env)
+        check("-a %s is refused by the deny list, not by what the file holds" % path,
+              r[0] == 2 and "deny list" in r[2] and ("under /proc" in r[2] or "under /sys" in r[2]), r)
+
+    # An environment place is compared by its real path: a variable set through a link still denies.
+    t = scanner()
+    real_dir = os.path.join(h.root, "real-auth")
+    os.makedirs(real_dir)
+    inner = h.write("real-auth/k.json", "fake\n")
+    os.symlink(real_dir, os.path.join(h.root, "auth-link"))
+    cfgfile = h.write("real-cfg/ttt.cfg", "fake\n")
+    os.symlink(cfgfile, os.path.join(h.root, "cfg-link"))
+    keep = {k: os.environ.get(k) for k in ("TIINY_AUTH_DIR", "TTT_CONFIG")}
+    try:
+        os.environ["TIINY_AUTH_DIR"] = os.path.join(h.root, "auth-link")
+        got = t.deny_rule(os.path.realpath(inner), "/home/u")
+        check("TIINY_AUTH_DIR set through a link: a file under the real folder is denied", bool(got) and "$TIINY_AUTH_DIR" in got, got)
+        os.environ["TTT_CONFIG"] = os.path.join(h.root, "cfg-link")
+        got = t.deny_rule(os.path.realpath(cfgfile), "/home/u")
+        check("TTT_CONFIG set through a link: the real file is denied", bool(got) and "$TTT_CONFIG" in got, got)
+    finally:
+        for k, v in keep.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+    # A picture does not count toward the 1 MiB of text (the manual says so); text alone is limited.
+    big_png = raw(h, "big.png", PNG + b"\0" * (2 * 1024 * 1024))
+    small = h.write("data/small.txt", "x\n")
+    try:
+        t.total_text([big_png, small])
+        ok = True
+    except t.Refused as e:
+        ok = str(e)
+    check("a 2 MiB picture and a small text file: the total is not over", ok is True, ok)
+    over = h.write("data/over.txt", "x" * (1024 * 1024 + 1))
+    try:
+        t.total_text([big_png, over])
+        ok = "no Refused"
+    except t.Refused:
+        ok = True
+    check("a picture and text over 1 MiB: the text alone is over", ok is True, ok)
+    r = h2.ttt("ask", "--help", env=env)
+    check("the help of ask lists jpeg with the picture types", "jpeg" in r[1], r[1][-300:])
+    dev.stop()
+
+
 def tiinylib_mod():
     sys.path.insert(0, os.path.join(os.path.dirname(HERE), "bin"))
     import tiinylib
     return tiinylib
 
 
-GROUPS = {f.__name__: f for f in (big, deny4, deny5, deny6, deny7, text, at, picture, model, words, trust, picture_checks, ocr_same)}
+GROUPS = {f.__name__: f for f in (big, deny4, deny5, deny6, deny7, swap8, text, at, picture, model, words, trust, picture_checks, ocr_same)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
