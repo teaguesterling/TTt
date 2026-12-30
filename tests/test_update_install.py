@@ -446,7 +446,78 @@ def docs():
     check("the README install part names ttt update", "ttt update" in open(os.path.join(REPO, "README.md")).read(), None)
 
 
-GROUPS = {g.__name__: g for g in (update_paths, refusals, check_flag, installs, versions, safety, docs)}
+def followups():
+    """TTt PR 69 review findings F1, F2, F4, F5: each pins the intent named in its label."""
+    # F1: a fetch that succeeds must not leave a stale origin/main to be believed
+    for args in (("update", "--check"), ("update",)):
+        w = World()
+        w.fake_dpkg(None)
+        w.push_commits(1)
+        other = os.path.join(w.root, "other")
+        os.makedirs(other)
+        git(other, "init", "-q", "-b", "dev")
+        commit(other, "d.txt")
+        git(w.root, "clone", "-q", "--bare", other, os.path.join(w.root, "dev-only.git"))
+        git(w.co, "fetch", "-q", "origin")           # origin/main is now one commit ahead
+        git(w.co, "remote", "set-url", "origin", os.path.join(w.root, "dev-only.git"))
+        before = w.head()
+        out = w.run(*args)
+        check("F1 %s: origin without main exits 1 with one line, not 'behind', HEAD kept" % " ".join(args),
+              out[0] == 1 and one_line(out[2]) and "behind" not in out[1] and w.head() == before, out)
+    # F5: a tag named origin/main must not change the answer
+    w = World()
+    w.fake_dpkg(None)
+    w.push_commits(1)
+    git(w.co, "tag", "origin/main", "HEAD")           # the tag sits on the old commit
+    out = w.run("update", "--check")
+    check("F5 a tag named origin/main does not hide that the checkout is behind",
+          out[0] == 5 and "1 commit behind" in out[1], out)
+    out = w.run("update")
+    check("F5 update moves to the remote-tracking commit, not the tag's",
+          out[0] == 0 and w.head() == git(w.pusher, "rev-parse", "HEAD"), out)
+    # F2: an unwritable folder gives one line, never a traceback
+    w = World()
+    w.fake_dpkg(None)
+    probe = os.path.join(w.root, "probe")
+    os.makedirs(probe)
+    os.chmod(probe, 0o555)
+    bites = not os.access(probe, os.W_OK)
+    os.chmod(probe, 0o755)
+    if not bites:
+        print("  skip  F2 read-only folder: chmod 555 does not stop this user (euid %d); not tested" % os.geteuid())
+    else:
+        ro = os.path.join(w.root, "ro")
+        os.makedirs(ro)
+        os.chmod(ro, 0o555)
+        out = w.run("install", "--dir", ro)
+        check("F2 symlink into a read-only folder: exit 1, one line, no traceback",
+              out[0] == 1 and one_line(out[2]) and "Traceback" not in out[2], out)
+        os.chmod(ro, 0o755)
+        with open(os.path.join(ro, "ttt"), "w") as f:
+            f.write("mine\n")
+        os.chmod(ro, 0o555)
+        out = w.run("install", "--dir", ro, "--force")
+        check("F2 --force unlink in a read-only folder: exit 1, one line, no traceback, file kept",
+              out[0] == 1 and "Traceback" not in out[2] and open(os.path.join(ro, "ttt")).read() == "mine\n"
+              and one_line(out[2]), out)
+        os.chmod(ro, 0o755)
+        os.chmod(w.home, 0o555)                     # default dir ~/.local/bin cannot be made
+        out = w.run("install")
+        check("F2 makedirs of the default folder under a read-only HOME: exit 1, one line, no traceback",
+              out[0] == 1 and one_line(out[2]) and "Traceback" not in out[2], out)
+        os.chmod(w.home, 0o755)
+    # F4: --version is offered by Tab; the help synopsis matches the usage line
+    w = World()
+    w.fake_dpkg(None)
+    out = w.run("__complete", "-")
+    check("F4 Tab on '-' offers --version", "--version" in out[1].split(), out[1][:200])
+    out = w.run("update", "--bogus")
+    usage_line = out[2].strip()
+    check("F4 the update synopsis in help is the usage line",
+          usage_line.startswith("usage: ") and usage_line[len("usage: "):] in w.run("update", "--help")[1], (usage_line, out))
+
+
+GROUPS = {g.__name__: g for g in (update_paths, refusals, check_flag, installs, versions, safety, docs, followups)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
