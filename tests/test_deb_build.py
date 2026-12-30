@@ -181,13 +181,14 @@ def package_shape(tmp):
                 "tiiny-import-model.sh", "tiiny-unlock.sh", "tiiny-device", "resolve-device-ip.py", "discover.py")
     check("the workstation and daemon scripts are left out", not [n for n in member if os.path.basename(n) in left_out],
           [n for n in member if os.path.basename(n) in left_out])
-    check("launcher, wine, litinf, deploy, tests and docs sources are left out",
-          not [n for n in member if re.match(r"(usr/lib/ttt/)?(launcher|wine|litinf|deploy|tests|docs)(/|$)", n)], list(member)[:40])
+    check("launcher, wine, litinf, deploy and tests are left out; of docs only tutorial.md ships",
+          not [n for n in member if re.match(r"(usr/lib/ttt/)?(launcher|wine|litinf|deploy|tests)(/|$)", n)]
+          and sorted(n for n in member if re.match(r"(usr/lib/ttt/)?docs/.", n)) == ["usr/lib/ttt/docs/tutorial.md"], list(member)[:40])
     check("no __pycache__, no .git, no virtualenv", not [n for n in member if re.search(r"__pycache__|\.git|\.venv|\.pyc$", n)])
     bad = [n for n, (mode, owner) in member.items()
            if owner != "root/root" or (mode[0] == "-" and mode[1:] not in ("rwxr-xr-x", "rw-r--r--")) or (mode[0] == "d" and mode[1:] != "rwxr-xr-x")]
     check("every member is root:root, files 0755 or 0644, folders 0755", not bad, bad[:5])
-    tracked = run(["git", "-C", repo, "ls-tree", "-r", "HEAD", "--", "bin", "share", "examples/duckeye-card.md"]).stdout.splitlines()
+    tracked = run(["git", "-C", repo, "ls-tree", "-r", "HEAD", "--", "bin", "share", "examples/duckeye-card.md", "docs/tutorial.md"]).stdout.splitlines()
     execbit = {"usr/lib/ttt/" + ln.split("\t")[1]: ln.split()[0] == "100755" for ln in tracked}
     wrong = [n for n, x in execbit.items() if n in member and (member[n][0] == "-rwxr-xr-x") != x]
     check("a file is executable exactly when git says so, and bin/ttt is", not wrong and member["usr/lib/ttt/bin/ttt"][0] == "-rwxr-xr-x", wrong)
@@ -346,6 +347,14 @@ def installed_layout(tmp, deb):
     r = run([ttt, "ask", "--code", "x"], cwd=home.root, env=env, timeout=30, stdin=subprocess.DEVNULL)
     check("a part that is not installed is said, with exit 3, not a trace",
           r.returncode == 3 and "needs" in r.stderr and "Traceback" not in r.stderr, (r.returncode, r.stderr[-300:]))
+    r = run([ttt, "tutorial"], cwd=home.root, env=env, timeout=30, stdin=subprocess.DEVNULL)
+    step1 = re.search(r"^## 1\. (.+)$", open(os.path.join(REPO, "docs", "tutorial.md")).read(), re.M).group(1).strip()
+    check("`ttt tutorial` prints step 1 from the package, exit 0, no network and no git checkout",
+          r.returncode == 0 and step1 in r.stdout, (r.returncode, r.stdout[:200], r.stderr[-300:]))
+    r = run([ttt, "tutorial", "--mock"], cwd=home.root, env=env, timeout=30, stdin=subprocess.DEVNULL)
+    check("`ttt tutorial --mock` says the mock device is in the git checkout only, exit 3, no trace",
+          r.returncode == 3 and "git checkout" in r.stderr and len(r.stderr.strip().splitlines()) == 1 and "Traceback" not in r.stderr,
+          (r.returncode, r.stderr[-300:]))
     r = run([ttt, "image", "x"], cwd=home.root, env=env, timeout=30, stdin=subprocess.DEVNULL)
     check("the vendor CLI missing is said, with exit 3", r.returncode == 3 and "tiiny" in r.stderr and "Traceback" not in r.stderr,
           (r.returncode, r.stderr[-300:]))
