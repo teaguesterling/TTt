@@ -33,7 +33,7 @@ SECRET_DIRS = (".ssh", ".config", ".codex", ".pi", ".gnupg", ".claude", ".aws", 
                ".local/tiiny", ".local/share/tiiny-pcsvr")      # under the home folder
 SECRET_HOME_FILES = (".netrc", ".git-credentials", ".npmrc", ".pypirc")
 SECRET_HOME_PREFIXES = (".claude.json",)      # the file and its backups
-SECRET_TREES = ("/root", "/etc/borgmatic.d")
+SECRET_TREES = ("/root", "/etc/borgmatic.d", "/proc", "/sys")
 SECRET_FILES = ("/etc/shadow",)
 SECRET_ENDS = (".env", ".pem", ".key", ".p12", ".pfx", ".kdbx", ".tfvars", ".jks", ".keystore", ".ppk")
 SECRET_STARTS = ("token", "secret", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", ".env", "service-account")
@@ -157,8 +157,20 @@ def check_deny(path):
         raise Refused("%s is on the deny list (%s)" % (shown(path), rule))
 
 
+def opened(path, ident=None):
+    """The open file of a regular file, and its stat. The deny list is checked on the file that is open
+    (its real path from the descriptor), so a link swapped after check_deny cannot lead round it."""
+    f, st = open_regular(path, ident)
+    real = os.path.realpath("/proc/self/fd/%d" % f.fileno())
+    rule = deny_rule(real, os.path.expanduser("~"))
+    if rule:
+        f.close()
+        raise Refused("%s is on the deny list (%s)" % (shown(path), rule))
+    return f, st
+
+
 def text_of(path, ident=None):
-    """The text of a file that can go into a message. Refused: every other file."""
+    """(the text of a file that can go into a message, its identity from the open file). Refused: every other file."""
     try:
         st = os.stat(path)
     except OSError:
@@ -169,7 +181,7 @@ def text_of(path, ident=None):
         raise Refused("%s is not a regular file" % shown(path))
     if st.st_size > MAX_TEXT:
         raise Refused(too_large(shown(path)))
-    f, st = open_regular(path, ident)
+    f, st = opened(path, ident)
     with f:
         try:
             raw = f.read(MAX_TEXT + 1)
@@ -180,17 +192,17 @@ def text_of(path, ident=None):
     try:
         if b"\0" in raw:
             raise ValueError
-        return raw.decode("utf-8")
+        return raw.decode("utf-8"), tiinylib.identity(st)
     except ValueError:
         raise Refused("%s is not text; for a document, try: ttt duckeye FILE | ttt ask …" % shown(path)) from None
 
 
 def check(path):
-    """Can this file go with a message? A picture is only looked at, not read."""
+    """Can this file go with a message? A picture is only looked at, not read.
+    The identity that comes back is the one of the open file that was checked, not of a new stat by path."""
     check_deny(path)
     if not tiinylib.picture_kind(path):
-        text_of(path)
-        return
+        return text_of(path)[1]
     try:
         st = os.stat(path)
     except OSError:
@@ -199,11 +211,12 @@ def check(path):
         raise Refused("%s is not a regular file" % shown(path))
     if not st.st_size:
         raise Refused("%s is empty" % shown(path))
-    f, _ = open_regular(path)
+    f, st = opened(path)
     with f:
         head = f.read(16)
     if not tiinylib.picture_matches(path, head):
         raise Refused("%s is not a %s picture" % (shown(path), tiinylib.picture_kind(path)))
+    return tiinylib.identity(st)
 
 
 def inside(token):
@@ -250,7 +263,7 @@ def split(word, scan=True):
 def block(path, ident=None):
     """The fenced block of a text file. ident: what the first read saw; a file that is not that file now is refused."""
     try:
-        text = text_of(path, ident)
+        text = text_of(path, ident)[0]
     except Refused as e:
         if ident is None or "changed since" in str(e):
             raise
@@ -285,15 +298,14 @@ def main(argv):
         try:
             for word in words[:scan_of(rest[:cut], len(words))]:
                 paths += [path for _, path in split(word) if path]
-            for path in paths:
-                check(path)
+            idents = [check(path) for path in paths]
             total_text(paths)
         except Refused as e:
             print("ttt %s: --attach: %s" % (who, e), file=sys.stderr)
             return 2
         print(json.dumps([os.path.abspath(p) for p in paths]))
         print(sum(1 for p in paths if tiinylib.picture_kind(p)))
-        print(json.dumps([tiinylib.identity(os.stat(p)) for p in paths]))
+        print(json.dumps(idents))
     elif mode == "words":
         n = scan_of(rest[:1], len(rest) - 1) if rest[:1] and rest[0].startswith("--scan=") else len(rest)
         words = rest[1:] if rest[:1] and rest[0].startswith("--scan=") else rest
@@ -303,6 +315,8 @@ def main(argv):
         paths = json.loads(os.environ.get("TTT_ATTACH") or "[]")
         idents = json.loads(os.environ.get("TTT_ATTACH_SIZES") or "[]") or [None] * len(paths)
         try:
+            for p in paths:         # a second guard: the deny list again, at the send
+                check_deny(p)
             blocks = [block(p, n) for p, n in zip(paths, idents) if not tiinylib.picture_kind(p)]
         except Refused as e:
             print("ttt: --attach: %s" % e, file=sys.stderr)
