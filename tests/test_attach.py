@@ -499,7 +499,7 @@ def trust():
                       ("/etc/shadow", "/etc/shadow"), ("/home/u/.ssh/k", "~/.ssh"), ("/home/u/.pi/agent/m", "~/.pi")):
         got = deny_rule(path, "/home/u")
         check("deny_rule(%s) names %s" % (path, why), bool(got) and why in got, got)
-    for path in ("/rootless/x.md", "/etc/shadow-notes/x", "/etc/hostname", "/home/u/.sshx/k", "/home/u/mytoken.txt",
+    for path in ("/rootless/x.md", "/etc/shadow-notes/x", "/etc/hostname", "/home/u/.sshx/k", "/home/u/proj/.git/HEAD", "/etc/ssh/ssh_config", "/home/u/service.json",
                  "/home/u/a.environment", "/home/u/notes.md"):
         got = deny_rule(path, "/home/u")
         check("deny_rule(%s) is None" % path, got is None, got)
@@ -1071,13 +1071,57 @@ def pin8():
           got.startswith("Changed"), (rc, lines, got))
 
 
+def round9():
+    print("== more names, a cap for a picture, and `words` that refuses ==")
+    h = Work()
+    dev = FakeDevice(running=[CHAT], installed=[CHAT, OCR]).start()
+    env = h.legacy(dev)
+    t = scanner()
+    for group, paths in (
+            ("token, secret or service[-_]account anywhere in the name, any case",
+             ("/home/u/mytoken.txt", "/home/u/work/api_token", "/home/u/work/service_account.json", "/home/u/work/My-Secret.TXT",
+              "/home/u/work/Service-Account-prod.json")),
+            ("a folder of the home folder", ("/home/u/.azure/x", "/home/u/.password-store/a.gpg")),
+            ("a file of the home folder", ("/home/u/.vault-token", "/home/u/.dockercfg", "/home/u/.s3cfg", "/home/u/.boto",
+                                           "/home/u/.terraform.d/credentials.tfrc.json")),
+            ("a file of /etc", ("/etc/shadow-", "/etc/gshadow", "/etc/ssh/ssh_host_rsa_key", "/etc/ssh/ssh_host_ed25519_key")),
+            ("the config of a git checkout", ("/home/u/proj/.git/config", "/srv/x/y/.git/config"))):
+        got = {path: t.deny_rule(path, "/home/u") for path in paths}
+        check("deny list: %s" % group, all(got.values()), got)
+    # A picture has a cap of 32 MiB, checked from the size before the file is read.
+    cap = 32 * 1024 * 1024
+    for size, ok in ((cap, True), (cap + 1, False)):
+        path = os.path.join(h.root, "cap%d.png" % size)
+        with open(path, "wb") as f:
+            f.write(PNG)
+            f.truncate(size)
+        try:
+            t.check(path)
+            got = True
+        except t.Refused as e:
+            got = str(e)
+        check("a picture of %s: %s" % ("32 MiB" if ok else "32 MiB + 1", "accepted" if ok else "exit 2 with the cap named"),
+              got is True if ok else (got is not True and "32 MiB" in got), got)
+    n = len(dev.requests)
+    r = h.ttt("ask", "-a", os.path.join(h.root, "cap%d.png" % (cap + 1)), "hi", env=env)
+    check("ask -a of a picture over 32 MiB: exit 2, the cap named, the device is not asked",
+          r[0] == 2 and "32 MiB" in r[2] and not posts(dev, n), (r[0], r[2], posts(dev, n)))
+    # `words` is a mode like the others: a refusal is exit 2 and one line, not a traceback.
+    here = os.path.join(os.path.dirname(HERE), "bin", "tiiny-attach.py")
+    p = subprocess.run([sys.executable, "-I", here, "words", "read @./nosuch"], capture_output=True, text=True, cwd=h.work,
+                       env=dict(h.env(), HOME=h.root))
+    check("words on an @path with no file: exit 2, one line, no traceback",
+          p.returncode == 2 and "Traceback" not in p.stderr and len(p.stderr.strip().splitlines()) == 1, (p.returncode, p.stderr))
+    dev.stop()
+
+
 def tiinylib_mod():
     sys.path.insert(0, os.path.join(os.path.dirname(HERE), "bin"))
     import tiinylib
     return tiinylib
 
 
-GROUPS = {f.__name__: f for f in (big, deny4, deny5, deny6, deny7, swap8, pin8, text, at, picture, model, words, trust, picture_checks, ocr_same)}
+GROUPS = {f.__name__: f for f in (big, deny4, deny5, deny6, deny7, swap8, pin8, round9, text, at, picture, model, words, trust, picture_checks, ocr_same)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
