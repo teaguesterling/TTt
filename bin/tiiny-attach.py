@@ -154,8 +154,9 @@ def deny_rule(real, home):
         return "name is " + name
     if SECRET_PARTS.search(name):
         return "name holds token, secret or service-account"
-    if real.endswith("/.git/config"):
-        return "the config of a git checkout"
+    parts = real.split("/")
+    if parts[-1] in ("config", "config.worktree") and any(p == ".git" or p.endswith(".git") for p in parts[:-1]):
+        return "the config of a git repository"
     if os.path.dirname(real) == "/etc/ssh" and fnmatch.fnmatch(name, "ssh_host_*_key"):
         return "a host key of ssh"
     return None
