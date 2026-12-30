@@ -1229,6 +1229,23 @@ You wrote that the beans go in after the last frost.
 - With `TTT_VIA_WOOLLAMA=1`, `-M` and `--max-steps` are refused on `code`, `review`, `judge` and `decide`.
 - `--max-steps` with no tools is exit 2. `ttt ask --code` and `ttt ask --librarian` have their own tools and take no `-M`.
 
+#### An example server: `duckdb_mcp`
+
+`duckdb_mcp` is a DuckDB community extension that serves SQL tools over MCP. It is the example server of this repository, and nothing of it is copied here. `examples/mcp-duckdb.json` starts it:
+
+```
+{"mcpServers": {"duckdb": {"command": "duckdb", "args": ["-no-agent", "-c", "INSTALL duckdb_mcp FROM community; LOAD duckdb_mcp; SET enable_external_access=false; SET lock_configuration=true; SELECT mcp_server_start('stdio');"]}}}
+```
+
+Run `ttt ask -M examples/mcp-duckdb.json "..."` from a git checkout, with `fastmcp` in a Python that `ttt` finds, and `duckdb` on `PATH`. The package does not ship `examples/`. On the mock device, `ttt ask -M duckdb "Run this: SELECT 6 * 7 AS answer"` runs it, and `tests/test_mcp_example.py` checks that.
+
+- Measured (M), on DuckDB 2.0.1 and `fastmcp` 4.2.12, with a new `HOME`: the entry above installs the extension and starts the server. A `fastmcp` client sees five tools: `database_info`, `list_tables`, `export`, `describe` and `query`. `query` with `SELECT 6*7 AS answer` gave `[{"answer":42}]`.
+- Measured (M): `ttt -v ask -M duckdb` on the mock device lists the same five tools, calls `query` one time, and prints the result. The mock chooses the call. A real model was not tried.
+- `INSTALL` needs a network the first time (M). Inferred (I): the extension is kept in `~/.duckdb` of the `HOME` that the server gets, and a later start finds it there.
+- The entry sets `enable_external_access=false` and `lock_configuration=true` after the extension loads, so the model's SQL cannot read or write local files, attach a database, or change those settings. Measured (M), with and without the two settings: through `query`, `read_text`, `read_csv`, `read_blob`, `glob`, `COPY`, `ATTACH`, `INSTALL`, `LOAD` and `SET` are refused. The extension refuses them by itself, and the settings are a second guard. A tool list of five does not include a tool that runs DDL. The `export` tool gave its result back and wrote no file on disk (M, one try). Inferred (I): the extension's own checks are not a complete guard, so keep the two settings.
+- The entry opens no database file, so the data is in memory and goes with the run. Read only data that you make in the query.
+- `-no-agent` is for DuckDB 2.0. It keeps the output the same when `AI_AGENT` or `CLAUDECODE` is set.
+
 ### Many inputs: `--text`, `--file`, `--batch`
 
 The commands that take a text take more than one. `--text` and `--file` can be given again, and `--batch FILE` gives one input for each line of a file.

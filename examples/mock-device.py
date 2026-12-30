@@ -17,6 +17,7 @@ shell, as usual.
 """
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -43,11 +44,31 @@ ANSWERS = (
     ("example", "For example: [1, 2, 3] is a list, and (1, 2, 3) is a tuple."),
     ("sky blue", "Rayleigh scattering: air scatters blue light more than red light."),
 )
+TOOL_QUERY = "query"  # the SQL tool of duckdb_mcp: with -M, a text that has a SELECT calls it
 TERSE = "Air scatters blue light most."  # for the sky question, when an agent asks for one short sentence
 
 
-def answer(messages):
+def tool_reply(messages, tools):
+    """With the tool `query` on offer: the call for a text that has a SELECT, then the answer
+    that holds the result of the tool. None: not a case of the example tool."""
+    if not any((t.get("function") or {}).get("name") == TOOL_QUERY for t in tools or []):
+        return None
+    if messages and messages[-1].get("role") == "tool":
+        return "The tool said: %s" % messages[-1].get("content")
+    asked = [str(m.get("content")) for m in messages if m.get("role") == "user"]
+    found = re.search(r"\bselect\b.*", asked[-1], re.I | re.S) if asked else None
+    if not found:
+        return None
+    return {"role": "assistant", "content": None,
+            "tool_calls": [{"id": "call-1", "type": "function",
+                            "function": {"name": TOOL_QUERY, "arguments": json.dumps({"sql": found.group(0)})}}]}
+
+
+def answer(messages, tools=None):
     """The canned answer for the messages of one chat request."""
+    called = tool_reply(messages, tools)
+    if called is not None:
+        return called
     system = " ".join(str(m.get("content")) for m in messages if m.get("role") == "system")
     asked = [str(m.get("content")) for m in messages if m.get("role") == "user"]
     last = asked[-1] if asked else ""
@@ -79,7 +100,7 @@ class Canned(list):
 
     def __getitem__(self, _):
         body = self.dev.requests[-1]["body"] if self.dev and self.dev.requests else None
-        return answer((body or {}).get("messages") or [])
+        return answer((body or {}).get("messages") or [], (body or {}).get("tools"))
 
 
 def say(text):
@@ -113,6 +134,8 @@ def main(argv):
     h, env = c.u.h, c.u.env
     shutil.rmtree(os.path.join(h.root, ".config/ttt/templates"))  # the template of the tests
     h.vendor(".local/tiiny/config.json", c.dev.addr, c.dev.key)  # as after `tiiny login`
+    # The tutorial step "Give the model tools": `ttt ask -M duckdb` starts the duckdb_mcp server.
+    h.write(".config/ttt/mcp/duckdb.json", open(os.path.join(REPO, "examples", "mcp-duckdb.json")).read())
     h.write(".bashrc", "PS1='(ttt mock) \\w \\$ '\n")
     os.mkdir(os.path.join(h.root, "tmp"))
     # `ttt chat save` takes a state folder that only the owner can write. With an open umask,

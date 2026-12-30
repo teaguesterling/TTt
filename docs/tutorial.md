@@ -242,7 +242,26 @@ On the mock device, that line prints the fixed sentence two times. `--yaml` give
 
 `-M FILE` gives the model tools on the chat commands. The tools come from an MCP file, and each server in it is a program that `ttt` starts. An agent can name such a file with a line `mcp:`.
 
-This step has no command here: `-M` needs the `fastmcp` package, which is an extra install, so it does not run on a bare mock device. Read [Tools](manual.md#tools-m-and-an-mcp-file) in the manual before you use `-M`.
+`-M` needs the `fastmcp` package, which is an extra install: `pip install fastmcp`. The example server is `duckdb_mcp`, a DuckDB extension that gives the model SQL tools. You need the `duckdb` program, and a network the first time, because the extension is installed then. In the mock shell, the file `duckdb` names the server, so one command runs the step:
+
+```bash
+ttt -v ask -M duckdb "Run this: SELECT 6 * 7 AS answer"
+```
+
+```text
+The tool said: [{"answer":42}]
+[stderr]
+ttt: device - at <unit-ip>, key from TIINY_AUTH_KEY
+ttt: GET /v1/models 200 2 ms
+ttt: GET /v1/models 200 1 ms
+ttt: tools: database_info list_tables export describe query
+ttt: model Qwen/Qwen3-8B (the loaded chat model)
+ttt: POST /v1/chat/completions 200 1 ms
+ttt: tool query 0.0 s
+ttt: POST /v1/chat/completions 200 1 ms
+```
+
+On the mock device, the canned model calls `query` for a text with a SELECT, and the answer holds what the tool gave back. A real model writes the SQL itself. The mock shell makes `duckdb` for you. On your own unit, copy `examples/mcp-duckdb.json` to `$cfg/mcp/duckdb.json`: the example file is in a git checkout, not in the package. Then read [Tools](manual.md#tools-m-and-an-mcp-file) in the manual.
 
 ## 9. Let the model lay out choices
 
