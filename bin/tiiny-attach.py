@@ -72,7 +72,8 @@ def env_places():
     for var, path, folder in (("XDG_CONFIG_HOME", os.environ.get("XDG_CONFIG_HOME"), True),
                               ("TIINY_AUTH_DIR", os.environ.get("TIINY_AUTH_DIR"), True),
                               ("TIINY_TOKEN_FILE", os.environ.get("TIINY_TOKEN_FILE"), False),
-                              ("TTT_SELECT_CONFIG", os.environ.get("TTT_SELECT_CONFIG"), False)):
+                              ("TTT_SELECT_CONFIG", os.environ.get("TTT_SELECT_CONFIG"), False),
+                              ("TTT_CONFIG", os.environ.get("TTT_CONFIG"), False)):
         if path and (var != "TTT_SELECT_CONFIG" or tiinylib.is_config_path(path)):      # a bare name is not a path
             yield var, os.path.realpath(os.path.expanduser(path)), folder
 
@@ -169,7 +170,10 @@ def text_of(path, ident=None):
         raise Refused(too_large(shown(path)))
     f, st = open_regular(path, ident)
     with f:
-        raw = f.read(MAX_TEXT + 1)
+        try:
+            raw = f.read(MAX_TEXT + 1)
+        except OSError as e:
+            raise Refused("cannot read %s: %s" % (shown(path), e.strerror)) from None
     if len(raw) > MAX_TEXT:
         raise Refused(too_large(shown(path)))
     try:
