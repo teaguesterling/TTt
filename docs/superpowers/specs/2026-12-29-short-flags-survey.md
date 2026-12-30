@@ -18,7 +18,7 @@ Labels in this file: **M** = measured (I read the line, or ran a command on an e
 | The four requested | 3 are free: `-f`, `-b`, `-J`. **`-s` collides** with `--seconds` (`ttt listen`, `ttt music`). Proposed: `-S` |
 | Shorts proposed | 12 (the four, and 8 for the most used flags) |
 | Left long on purpose | 2 of the top 10 by use (`--out`, `--code`), and every dangerous flag |
-| Forks for the owner | 3 (`--out`, `-s`, and `-t` for `--text`, which collides with `--thread`) |
+| Forks for the owner | 4 (`--out`, `-s`, `-t` for `--text` (collides with `--thread`), and many positional inputs) |
 
 ## How flags are parsed (M, `bin/ttt`)
 
@@ -94,6 +94,29 @@ Request, 2026-12-29: also propose `-t` for `--text` if it does not collide. **It
 
 **Proposal stays `-i`.** Options for the owner (Fork 3 below): (a) `-i` (proposed); (b) `-t` for text on every command except `chat`, with `chat` keeping `-t` as thread. I advise against (b): it breaks default 2. A third way, moving `chat`'s `-t`, removes a working short (default 1), so I do not offer it.
 
+## Later request 2: `--input`, and many positional inputs
+
+Request, 2026-12-30: allow many positional inputs instead of requiring `--text`, and `--input` is probably a better name than `--text`. I read this as two proposals and answer each. Please say if you meant one.
+
+**A. `--input` as the name, `-i` as its short.** (I) This fits: `-i` is "input", and `--file` and `--batch` are inputs too. Cost: a second long name. Default 1 keeps `--text` forever, so `--input` would be an added alias, as `--think` and `--smart` are. It is free of collisions in ttt's own parsers (M, `rg`). The word appears once: `tiiny-duckeye.py:70` lists duckeye's `--input` among the flags that a plan may not use. That is not a ttt flag, and a `ttt duckeye` plan stays refused. Phase 2 adds `--input`, `--input=*` next to `--text` in the command loop (lines 886-887) and in `tiiny-help.py` (`-i, --input TEXT`; the help would say "--text is the older name"). `-i` then needs no `--text` special case.
+
+**B. Many positional inputs.** Measured on current main (M, read: `bin/ttt` near "The words that are inputs"):
+
+| Command | Positional words today |
+|---|---|
+| `review` | every word is an input (a file each) |
+| `embed`, `rerank` | every word is an input (`embed`: one line each; `rerank`: query, then candidates) |
+| `chat` | all words are joined into one message |
+| `dialog`, `do` | joined, one input |
+| `ask`, `prompt`, `code`, `options`, `image`, `say`, `music` | **only the first word is an input**; I found no refusal or warning for the others (I: not run, since a run needs a device) |
+
+So an unquoted call such as `ttt ask why is the sky blue` sends `why` today (I). Two risks if many positionals became many inputs:
+
+1. That same call would send five inputs and five answers. Today's silent drop is a fault, but the fix is not harmless: a person who forgets the quotes would pay for five calls.
+2. `--text` exists so that a text can start with `-` or look like a command word (`ttt chat -- list`). Positionals cannot do that without `--`.
+
+Options for the owner (Fork 4): (a) keep one positional input, and make the extra words an error (exit 2, "quote the text, or use -i for each input"); (b) many positionals are many inputs, on the `each` commands only; (c) leave as is. **I recommend (a) now.** It removes the silent drop, adds no new meaning, and lets `-i` repeat for several inputs. (b) is the change you describe; it is cheap to build (`WORDS` takes every word, as for `review`) but it needs your yes, because it changes what a typed line means. Default if no answer: A (add `--input`/`-i`), and (a).
+
 ## Proposal
 
 Rule used: one letter for one concept in every command that has the concept. Lowercase for flags used often, uppercase for rare ones. Usage = lines that name the long flag in `docs/tutorial.md`, `docs/manual.md` and `README.md` (M, `rg`, summed).
@@ -107,7 +130,7 @@ Rule used: one letter for one concept in every command that has the concept. Low
 | `--think` | `-k` | 24 | 9 chat commands | most used flag with no short. `-t`/`-T` are taken; `-r` is a hazard (see above); `-k` is a letter of "think" |
 | `--as FORM` | `-a` | 20 | 13 | first letter. `-A` is the agent, distinct by case as `-m`/`-M` are |
 | `--via NAME` | `-V` | 16 | 4 | `-v` is verbose. Uppercase because `-v` and `-V` read alike, and 4 commands only. I accept the near look-alike; the other free letters of "via" do not exist |
-| `--text TEXT` | `-i` | 14 | 12 | "input". `-t` is taken by `--thread` (see "Later request") |
+| `--text TEXT` (new alias `--input`) | `-i` | 14 | 12 | "input". `-t` is taken by `--thread` (see "Later request") |
 | `--model-list` | `-L` | 11 | 17 | list of models. Uppercase: it prints and stops. The other list flags (`--voice-list`, `--engine-list`, `--agent-list`) stay long: they are other concepts |
 | `--pick` | `-p` | 10 | `options` | first letter |
 | `--max-tokens N` | `-N` | 9 | 9 chat commands | "N tokens". `-n` counts results, `-N` counts tokens: both are counts, so the pair is a judgment call (I) |
@@ -209,7 +232,9 @@ Not started. It begins on the owner's message. Tests come first.
 
 3. **`--text`: `-i` (proposed) or `-t`?** `-t` is `--thread` on `chat`, which also takes `--text`. See "Later request". Default: `-i`.
 
-If I get no answer, phase 2 follows this file: `-S`, no `-o`, `-i`.
+4. **Many positional inputs?** See "Later request 2". Default: (a), an error for extra words, plus `--input`/`-i`.
+
+If I get no answer, phase 2 follows this file: `-S`, no `-o`, `-i` with `--input`, extra words refused.
 
 ## Not measured
 
