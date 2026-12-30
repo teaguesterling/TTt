@@ -7,6 +7,7 @@ that is installed. Reasoning is off. `default` names the loaded default chat mod
 Hermetic like test_device.py, whose harness it borrows.
 """
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -26,16 +27,18 @@ def started(dev, model):
     return any(urllib.parse.quote(model, safe="") in p for p in dev.paths("/start"))
 
 
-def run(running, installed, *argv, setting=None, models=None):
+def run(running, installed, *argv, setting=None, models=None, down=False, **devkw):
     """ttt on a fake device -> (result, the device, the model of the last chat request)."""
     h = Home()
-    dev = FakeDevice(running=list(running), installed=list(installed)).start()
+    dev = FakeDevice(running=list(running), installed=list(installed), **devkw).start()
     extra = {"TTT_CHAT_SCOPE": "t"}
     if models:  # the user's own `alias = model` lines
         extra["TTT_MODELS"] = h.write("models", models)
     env = h.legacy(dev, **extra)
     if setting:
         h.ttt("config", "set", *setting, env=env)
+    if down:
+        dev.stop()
     r = h.ttt(*argv, env=env)
     bodies = [q["body"] for q in dev.requests if q["path"].endswith("/chat/completions")]
     dev.stop()
@@ -112,6 +115,54 @@ def default_name():
           r[0] == 1 and "default" in r[2] and not dev.paths("/start"), (r, dev.paths("/start")))
 
 
+def lookup_fails():
+    print("== fast and default when the loaded-model lookup fails ==")
+    broken = {"/v1/models": ""}  # the device answers every other route, but not this one
+    # Teague: fast must keep working where it worked before the lookup existed.
+    r, dev, _ = run([], [CHAT, OCR], "load", "fast", errors=broken)
+    check("fast: /v1/models fails: it falls back to the first installed small model",
+          r[0] == 0 and started(dev, CHAT), (r, dev.paths("/start")))
+    r, dev, _ = run([], [OCR, SMALL2], "load", "fast", errors=broken)
+    check("fast: /v1/models fails: the second small model, when the first is not installed",
+          r[0] == 0 and started(dev, SMALL2), (r, dev.paths("/start")))
+    # Teague: default loads nothing; with no answer it still gives its one clear line.
+    r, dev, _ = run([], [CHAT, OCR], "load", "default", errors=broken)
+    check("default: /v1/models fails: exit 1, one clear line, nothing loaded",
+          r[0] == 1 and "default" in r[2] and len(r[2].strip().splitlines()) == 1
+          and "Traceback" not in r[2] and not dev.paths("/start"), (r, dev.paths("/start")))
+    # A down device must give the error it gave before the lookup: the one `smart` gives.
+    rf, _, _ = run([], [CHAT], "load", "fast", down=True)
+    rs, _, _ = run([], [CHAT], "load", "smart", down=True)
+    check("fast on a down device: the same failure as smart, no crash in the lookup",
+          rf[0] == rs[0] != 0 and "Traceback" not in rf[2] and re.sub(r":\d+", "", rf[2]) == re.sub(r":\d+", "", rs[2]),
+          (rf, rs))
+
+
+def other_roles_ask_nothing():
+    print("== only fast and default look at /v1/models while resolving ==")
+    import tiinylib as t
+    os.environ["TTT_MODELS"] = os.path.join(HERE, "no-such-models-file")
+    # Teague: other roles change nothing, so they must cost the device no extra request.
+    for role in ("smart", "coder", GEMMA):
+        h = Home()
+        dev = FakeDevice(running=[CHAT], installed=[CHAT, OCR, GEMMA, "Qwen/Qwen3.6-35B-A3B"]).start()
+        d = t.Device(dev.addr, "key-a", "test", "plain")
+        try:
+            d.resolve_model(role)
+        except t.DeviceError:
+            pass
+        check("resolve_model(%r) makes no /v1/models request" % role,
+              not [q for q in dev.requests if q["path"].endswith("/v1/models")], dev.paths("/v1/models"))
+        dev.stop()
+    h = Home()
+    dev = FakeDevice(running=[CHAT], installed=[CHAT]).start()
+    d = t.Device(dev.addr, "key-a", "test", "plain")
+    d.resolve_model("fast")
+    check("control: resolve_model('fast') does ask /v1/models",
+          bool([q for q in dev.requests if q["path"].endswith("/v1/models")]), dev.paths(""))
+    dev.stop()
+
+
 def unchanged():
     print("== other roles and the user's own names are unchanged ==")
     import tiinylib as t
@@ -131,7 +182,7 @@ def unchanged():
     check("a long model id still works", r[0] == 0 and b.get("model") == CHAT, (r, b.get("model")))
 
 
-GROUPS = {f.__name__: f for f in (loaded_first, reasoning_off, default_name, unchanged)}
+GROUPS = {f.__name__: f for f in (loaded_first, reasoning_off, default_name, lookup_fails, other_roles_ask_nothing, unchanged)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
