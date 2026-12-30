@@ -2470,7 +2470,7 @@ PYEOF
       # No fixed address is tried: the key goes only to the resolved device.
       # For the USB link, set TIINY_LOGS_BASE.
       logs_code() {
-        code="$(curl -s -m 6 --connect-timeout 2 -o /dev/null -w '%{http_code}' "$1/model-logs/sessions" \
+        code="$(curl -s --noproxy '*' -m 6 --connect-timeout 2 -o /dev/null -w '%{http_code}' "$1/model-logs/sessions" \
                 -H @<(bearer) 2>/dev/null || true)"
         if [ "$code" = "401" ]; then refused=2; fi
         [ "$code" = "200" ]
@@ -2493,7 +2493,7 @@ PYEOF
       echo "ttt logs: no route to the device's log API (tried TIINY_LOGS_BASE and ${MGMT}, and the device's :8800 if that answered 404)" >&2
       exit 1
     fi
-    SID="${SESSION_ARG:-$(curl -s -m 15 "${LOGS}/model-logs/sessions" -H @<(bearer) 2>/dev/null \
+    SID="${SESSION_ARG:-$(curl -s --noproxy '*' -m 15 "${LOGS}/model-logs/sessions" -H @<(bearer) 2>/dev/null \
       | "$PY" -c "
 import json,sys
 try: items=json.load(sys.stdin).get('items') or []
@@ -2519,7 +2519,7 @@ print(run[0]['session_id'] if run else '')" 2>/dev/null)}"
     URL="${LOGS}/model-logs/sessions/${SID}/entries?order=desc&limit=${N_ARG:-40}"
     if [ -n "$Q" ]; then URL="$URL&q=$("$PY" -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1]))" "$Q")"; fi
     if [ "$ERRORS" = 1 ]; then URL="$URL&level=error"; fi
-    curl -s -m 30 "$URL" -H @<(bearer) | "$PY" -c "
+    curl -s --noproxy '*' -m 30 "$URL" -H @<(bearer) | "$PY" -c "
 import json,sys
 try: d=json.load(sys.stdin)
 except Exception: sys.exit('ttt logs: unparseable response from the device')

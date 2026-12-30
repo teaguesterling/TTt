@@ -642,7 +642,12 @@ class Device:
     def auth_base(self):
         if self.direct:
             return self.base + "/api/v1"
-        return "http://%s/api/v1" % (os.environ.get("TIINY_AUTH_HOST") or "auth.api.tiiny")
+        if os.environ.get("TIINY_AUTH_HOST"):
+            return "http://%s/api/v1" % os.environ["TIINY_AUTH_HOST"]
+        # Same guard as mgmt: a host that is not the bridge serves /api/v1 itself.
+        if not host_only(self.addr).endswith(".tiiny"):
+            return self.base + "/api/v1"
+        return "http://auth.api.tiiny/api/v1"
 
     @property
     def auth_headers(self):
@@ -654,7 +659,9 @@ class Device:
     @property
     def direct_8800(self):
         """The model service's own port, for the routes the gateway cuts or 404s."""
-        host = host_only(self.addr) if self.direct else _vendor_address(_expand(VENDOR_DEFAULT))
+        # A host that is not the bridge is the unit itself, as in mgmt.
+        own = self.direct or not host_only(self.addr).endswith(".tiiny")
+        host = host_only(self.addr) if own else _vendor_address(_expand(VENDOR_DEFAULT))
         return "http://%s:8800" % url_host(check_address(host_only(host))) if host else ""
 
     # --- requests -------------------------------------------------------------

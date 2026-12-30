@@ -152,6 +152,7 @@ def discover_all(window=2.5):
 
 def main():
     ap = argparse.ArgumentParser(
+        allow_abbrev=False,
         description="Find the Tiiny device and write its address for TiinyOS. "
                     "With no arguments it rewrites the hosts file and pcsvr-api.yaml.")
     ap.add_argument("--dry-run", action="store_true",
