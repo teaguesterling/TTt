@@ -274,11 +274,11 @@ image	--sprite		N	bin/ttt:921	Make a sprite of N pixels on this computer (older 
 image	--px		N	bin/ttt:923	Older name of --sprite.		0		1		0	
 image	--tmp			bin/ttt:922	Write the picture to a temporary file only.		0		1		0	
 image	--open			bin/ttt:935	Open the picture with the desktop's program.		0		2		0	
-prompt	--dialog			bin/ttt:871	Ask and answer as ttt dialog does.		0		1		0	
+prompt	--dialog			bin/ttt:871	Ask and answer as ttt dialog does.	-D	0		1		0	
 dialog	--choices		TEXT	bin/ttt:936,938	Give it twice or more: the dialog shows the choices.		2		2		0	
 dialog	--other			bin/ttt:940	Also take an answer that you type.		0		1		0	
 options	--other			bin/ttt:940	Also take an answer that you type.		0		1		0	
-options	--pick			bin/ttt:941	Show the choices and ask for one.	-p	2		6		2	
+options	--pick			bin/ttt:941	Show the choices and ask for one.	-D	2		6		2	
 options	-n		N	bin/ttt:903	Ask for exactly N choices, 2 to 9.		0		5		0	
 logs	-n		N	bin/ttt:903	How many lines.		0		5		0	
 changes	-n		N	bin/tiinychanges.py:113	Show the last N changes.		0		5		0	

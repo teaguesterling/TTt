@@ -18,7 +18,7 @@ Labels in this file: **M** = measured (I read the line, or ran a command on an e
 | The four requested | 3 are free: `-f`, `-b`, `-J`. **`-s` collides** with `--seconds` (`ttt listen`, `ttt music`). Proposed: `-S` |
 | Shorts proposed | 12 (the four, and 8 for the most used flags) |
 | Left long on purpose | 2 of the top 10 by use (`--out`, `--code`), and every dangerous flag |
-| Forks for the owner | 4 (`--out`, `-s`, `-t` for `--text` (collides with `--thread`), and many positional inputs) |
+| Forks for the owner | 5 (`--out`, `-s`, `-t` for `--text` (collides with `--thread`), many positional inputs, and how long `--pick` stays in the help) |
 
 ## How flags are parsed (M, `bin/ttt`)
 
@@ -117,6 +117,34 @@ So an unquoted call such as `ttt ask why is the sky blue` sends `why` today (I).
 
 Options for the owner (Fork 4): (a) keep one positional input, and make the extra words an error (exit 2, "quote the text, or use -i for each input"); (b) many positionals are many inputs, on the `each` commands only; (c) leave as is. **I recommend (a) now.** It removes the silent drop, adds no new meaning, and lets `-i` repeat for several inputs. (b) is the change you describe; it is cheap to build (`WORDS` takes every word, as for `review`) but it needs your yes, because it changes what a typed line means. Default if no answer: A (add `--input`/`-i`), and (a).
 
+## Later request 3: `options --dialog`, `-D`
+
+Request, 2026-12-30: `ttt options` should not be a dialog by default. Move the chooser to `--dialog`, with `-D` as its short; keep `--pick` as an alias. Does it work, and is it hard?
+
+**It works, and it is small.** (M, read, branch base `8bb899e`.)
+
+- **Default is already a list.** `ttt options Q` prints number, label and line. The chooser opens only with `--pick` (`bin/ttt:2257`, `tiiny-help.py:193`). So nothing changes by default; only the name of the switch.
+- **`--dialog` exists** and is parsed for every command (`bin/ttt:871`, `DIALOG=1`). Only `prompt` reads it (`bin/ttt:962`, `2296`, `2595`). On `ask --dialog` it is dropped without a word (I: no refusal found by `rg`; not run).
+- **One concept.** `prompt --dialog`: "ask and answer in a window". `options --dialog`: "ask for the choice in a window". Both show the result to a person. One letter fits (default 2). `--via` and `--other` keep their meaning (`prompt --dialog` takes `--via zenity|terminal|browser|tk`; `options --dialog` takes `zenity|terminal|tk`, as `--pick` does).
+- **`-D` against every command (M, `rg` over `bin/`).** `-D` is in no parser of ttt, and in no help text. The one hit is `bin/tiiny-duckeye.py:61`: `-D` and `--document` are in the table of **duckeye's own flags that a plan may not use**. That does **not** clash: it is the vendor tool's word, ttt never reads it from the command line, and a plan with `-D` stays refused. One related effect: `ttt duckeye "..." -D` would be taken by ttt's loop as `--dialog` and so never reach the plan (the same today for `--dialog`). Phase 2 refuses `-D`/`--dialog` on any command but `prompt` and `options` (exit 2), which also fixes the silent drop above. For `status`, `top` and `models`, `-D` and `--dialog` join the pass-through list at `bin/ttt:864-868` (the words are the vendor CLI's).
+- `-D` is uppercase and rare, as the style asks. `-d` stays free. Where it may stand: after the command only, like its long form (before the command `-D` would read as a command word, as `-n` does).
+- `--pick` and `-p`: `--pick` is kept for good (default 1). I drop the `-p` I proposed: a second short for the same flag breaks one letter, one concept, and `-D` is the one that matches `prompt`.
+
+**Effort (M for the counts; the estimate is I).**
+
+| Part | Where | Size |
+|---|---|---|
+| Parser | `bin/ttt:871` (`--dialog|-D`), `:941` (`--pick`): on `options` both set `PICK=1`; a refusal for other commands next to `:1127`; pass-through list `:864-868` | about 10 lines |
+| Messages and usage | `bin/ttt:964-965`, `:1126-1127`, `:2253` (usage string), `:2259`, `:2266`: say `--dialog` first | about 8 lines |
+| `MULTI` | `bin/ttt:2596` is already keyed on `PICK`; no change if `PICK` is set | 0 |
+| Help and completion | `bin/tiiny-help.py:193-198` and `:450`: `-D, --dialog`, "--pick is the older name"; completion reads the string, no code | about 8 lines |
+| Docs | `--pick` is named on 14 lines: `manual.md` 6, `tutorial.md` 2, `README.md` 2, `utilities.md` 2, `index.md` 2. Change the first mention, keep the rest | about 14 lines |
+| Tests | Existing tests use `--pick` on 29 lines in 4 files (`test_options.py` 16, `test_output_modes.py` 7, `test_text_options.py` 4, `test_shared_flags.py` 2). **None of them pins an error text that names `--pick`** (`rg`), so they stay as they are and keep proving the alias. New: one table-driven case, `--pick`, `--dialog` and `-D` give the same exit code, picked label and fake-chooser calls; `prompt -D` equals `prompt --dialog`; `ask -D` exits 2; `status -D` passes through | about 40 lines, one file |
+
+Total: 3 source files, about 26 lines of code, about 14 lines of docs, one test file. About half an hour of work; the risk is low because the old spelling stays. The one change that a person can see is the refusal of `--dialog` on a command that ignored it before (I: could break a script that passes `--dialog` to `ask` by habit; I found none in the repo docs or tests).
+
+**Fork 5 (owner):** keep `--pick` documented as an alias, or hide it from the help after one release. Default: keep it in the help, marked as the older name.
+
 ## Proposal
 
 Rule used: one letter for one concept in every command that has the concept. Lowercase for flags used often, uppercase for rare ones. Usage = lines that name the long flag in `docs/tutorial.md`, `docs/manual.md` and `README.md` (M, `rg`, summed).
@@ -132,7 +160,7 @@ Rule used: one letter for one concept in every command that has the concept. Low
 | `--via NAME` | `-V` | 16 | 4 | `-v` is verbose. Uppercase because `-v` and `-V` read alike, and 4 commands only. I accept the near look-alike; the other free letters of "via" do not exist |
 | `--text TEXT` (new alias `--input`) | `-i` | 14 | 12 | "input". `-t` is taken by `--thread` (see "Later request") |
 | `--model-list` | `-L` | 11 | 17 | list of models. Uppercase: it prints and stops. The other list flags (`--voice-list`, `--engine-list`, `--agent-list`) stay long: they are other concepts |
-| `--pick` | `-p` | 10 | `options` | first letter |
+| `--dialog` (`--pick` stays as an alias) | `-D` | 10 (`--pick`) + 1 (`--dialog`) | `options`, `prompt` | see "Later request 3". Replaces the earlier `-p` for `--pick` |
 | `--max-tokens N` | `-N` | 9 | 9 chat commands | "N tokens". `-n` counts results, `-N` counts tokens: both are counts, so the pair is a judgment call (I) |
 | `--option TEXT` | `-O` | 7 | `decide`, `classify` | first letter. Same concept in both; `classify` takes `LABEL[=MEANING]` |
 
@@ -190,7 +218,7 @@ Not started. It begins on the owner's message. Tests come first.
 **`bin/ttt`**
 
 - Global loop: add `-S` to the label at line 88, `-N` to line 100, `-k` to line 126. As with `-m` (line 133), rewrite each short to its long form and move it behind the command, so that no other parser learns it.
-- Command loop: add `-f|--file`, `-b|--batch`, `-J|--json`, `-a|--as`, `-V|--via`, `-i|--text`, `-L|--model-list`, `-p|--pick`. There is no `-f=VALUE` form (as for `-m` today).
+- Command loop: add `-f|--file`, `-b|--batch`, `-J|--json`, `-a|--as`, `-V|--via`, `-i|--text`, `-L|--model-list`, `-D|--dialog` (and `--pick`, see "Later request 3"). There is no `-f=VALUE` form (as for `-m` today).
 - Fix D1 in the same loop: each flag with a value checks `$#` and exits 2 with `ttt CMD: FLAG needs a value`. One helper function, not one line for each flag.
 - The `decide` block (lines 781-826, with its own `--as` scan) takes `-a`, `-J` and `-O` by the same rewrite, because `decide` reads its words as typed. `classify` and `tiiny-routes.py` get the same.
 - Place: `-f -b -J -a -V -i -L -p -O` stand after the command only, like their long forms. `-S -k -N` stand before or after, like theirs.
@@ -234,7 +262,9 @@ Not started. It begins on the owner's message. Tests come first.
 
 4. **Many positional inputs?** See "Later request 2". Default: (a), an error for extra words, plus `--input`/`-i`.
 
-If I get no answer, phase 2 follows this file: `-S`, no `-o`, `-i` with `--input`, extra words refused.
+5. **`--pick` in the help?** `options --dialog`/`-D` is the name; `--pick` stays as an alias. Default: it stays in the help, marked as the older name.
+
+If I get no answer, phase 2 follows this file: `-S`, no `-o`, `-i` with `--input`, extra words refused, `-D` for `--dialog`.
 
 ## Not measured
 
