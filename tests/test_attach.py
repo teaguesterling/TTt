@@ -1128,13 +1128,29 @@ def round9():
     dev.stop()
 
 
+def git9b():
+    print("== the config of a git repository, in every layout ==")
+    t = scanner()
+    for layout, paths in (
+            ("a checkout", ("/home/u/proj/.git/config",)),
+            ("a bare repository", ("/srv/x/y/repo.git/config", "/srv/x/y/.git/config")),
+            ("a worktree", ("/home/u/proj/.git/worktrees/w1/config.worktree", "/home/u/proj/.git/config.worktree")),
+            ("a submodule", ("/home/u/proj/.git/modules/sub/config", "/home/u/proj/.git/modules/sub/modules/inner/config"))):
+        got = {path: t.deny_rule(path, "/home/u") for path in paths}
+        check("deny list: the config of %s" % layout, all(got.values()), got)
+    got = {path: t.deny_rule(path, "/home/u") for path in ("/home/u/proj/config", "/home/u/proj/.github/config",
+                                                           "/home/u/proj/.git/HEAD", "/home/u/x.gitignore/config", "/home/u/proj/config.worktree")}
+    check("deny list: a file named config with no .git in its path, and other files of .git, are not denied by this rule",
+          not any(got.values()), got)
+
+
 def tiinylib_mod():
     sys.path.insert(0, os.path.join(os.path.dirname(HERE), "bin"))
     import tiinylib
     return tiinylib
 
 
-GROUPS = {f.__name__: f for f in (big, deny4, deny5, deny6, deny7, swap8, pin8, round9, text, at, picture, model, words, trust, picture_checks, ocr_same)}
+GROUPS = {f.__name__: f for f in (big, deny4, deny5, deny6, deny7, swap8, pin8, round9, git9b, text, at, picture, model, words, trust, picture_checks, ocr_same)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
