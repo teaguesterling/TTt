@@ -346,8 +346,8 @@ def shell_default():
 
 
 def where(args):
-    """Print paths. Nothing is made or opened."""
-    folder = os.path.dirname(settings_file())
+    """Print paths. No folder is made and no device is asked."""
+    folder = os.path.dirname(settings_file()) or "."    # a bare name has its folder here
     if not args.all:
         print(folder)
         return
