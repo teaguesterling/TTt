@@ -17,6 +17,7 @@ not the words after `--`. A text from a pipe, --file or a template is never sear
 An @path reads a regular file inside the current folder tree only; -a has no such rule.
 Both -a and @path obey the deny list (deny_rule).
 """
+import fnmatch
 import json
 import os
 import re
@@ -29,12 +30,15 @@ import tiinylib  # noqa: E402
 AT = re.compile(r"@(?:\./|\.\./|/|~/)\S*\Z")
 MARKS = ".,;:!?)]}'\""          # after a path in a sentence; not part of it
 MAX_TEXT = 1024 * 1024          # all text attachments of one message
-SECRET_DIRS = (".ssh", ".config", ".codex", ".pi", ".gnupg", ".claude", ".aws", ".kube", ".docker",
+MAX_PICTURE = 32 * 1024 * 1024  # one picture
+SECRET_DIRS = (".ssh", ".config", ".codex", ".pi", ".gnupg", ".claude", ".aws", ".kube", ".docker", ".azure", ".password-store",
                ".local/tiiny", ".local/share/tiiny-pcsvr")      # under the home folder
-SECRET_HOME_FILES = (".netrc", ".git-credentials", ".npmrc", ".pypirc")
+SECRET_HOME_FILES = (".netrc", ".git-credentials", ".npmrc", ".pypirc", ".vault-token", ".dockercfg", ".s3cfg", ".boto",
+                     ".terraform.d/credentials.tfrc.json")
 SECRET_HOME_PREFIXES = (".claude.json",)      # the file and its backups
 SECRET_TREES = ("/root", "/etc/borgmatic.d", "/proc", "/sys")
-SECRET_FILES = ("/etc/shadow",)
+SECRET_FILES = ("/etc/shadow", "/etc/shadow-", "/etc/gshadow")
+SECRET_PARTS = re.compile(r"token|secret|service[-_]account", re.I)      # anywhere in the last part of the name
 SECRET_ENDS = (".env", ".pem", ".key", ".p12", ".pfx", ".kdbx", ".tfvars", ".jks", ".keystore", ".ppk")
 SECRET_STARTS = ("token", "secret", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", ".env", "service-account")
 SECRET_NAMES = ("auth.json", "models.json", "credentials", "credentials.json", "kubeconfig", ".pgpass", ".my.cnf",
@@ -148,6 +152,12 @@ def deny_rule(real, home):
             return "name starts with " + start
     if name in SECRET_NAMES:
         return "name is " + name
+    if SECRET_PARTS.search(name):
+        return "name holds token, secret or service-account"
+    if real.endswith("/.git/config"):
+        return "the config of a git checkout"
+    if os.path.dirname(real) == "/etc/ssh" and fnmatch.fnmatch(name, "ssh_host_*_key"):
+        return "a host key of ssh"
     return None
 
 
@@ -211,6 +221,8 @@ def check(path):
         raise Refused("%s is not a regular file" % shown(path))
     if not st.st_size:
         raise Refused("%s is empty" % shown(path))
+    if st.st_size > MAX_PICTURE:
+        raise Refused("%s is a picture of %d MiB; the most is 32 MiB" % (shown(path), -(-st.st_size // (1024 * 1024))))
     f, st = opened(path)
     with f:
         head = f.read(16)
@@ -309,8 +321,12 @@ def main(argv):
     elif mode == "words":
         n = scan_of(rest[:1], len(rest) - 1) if rest[:1] and rest[0].startswith("--scan=") else len(rest)
         words = rest[1:] if rest[:1] and rest[0].startswith("--scan=") else rest
-        for i, word in enumerate(words):
-            sys.stdout.write("".join(text for text, _ in split(word, i < n)) + "\0")
+        try:
+            out = ["".join(text for text, _ in split(word, i < n)) + "\0" for i, word in enumerate(words)]
+        except Refused as e:
+            print("ttt: --attach: %s" % e, file=sys.stderr)
+            return 2
+        sys.stdout.write("".join(out))
     elif mode == "blocks":
         paths = json.loads(os.environ.get("TTT_ATTACH") or "[]")
         idents = json.loads(os.environ.get("TTT_ATTACH_SIZES") or "[]") or [None] * len(paths)

@@ -987,7 +987,9 @@ case "$cmd" in
       echo "ttt ask: --attach and @path do not go with --code, --path or --librarian, or an agent that is one of them" >&2; exit 2
     fi
     if [ "$TTT_ATTACH" != "[]" ] && [ ${#ARGS[@]} -gt 0 ]; then
-      mapfile -d '' -t ARGS < <("$PY" "$HERE/tiiny-attach.py" words ${_scan[@]+"${_scan[@]}"} "${ARGS[@]}")
+      exec {_wfd}< <("$PY" "$HERE/tiiny-attach.py" words ${_scan[@]+"${_scan[@]}"} "${ARGS[@]}"); _wpid=$!
+      mapfile -d '' -t ARGS <&"$_wfd"; exec {_wfd}<&-
+      wait "$_wpid" || exit 2             # the helper has said why; words are never cut and sent
     fi
     export TTT_ATTACH;;
   chat) [ ${#ATTACH[@]} -eq 0 ] || { echo "ttt chat: --attach (-a) is not built for ttt chat yet" >&2; exit 2; };;
