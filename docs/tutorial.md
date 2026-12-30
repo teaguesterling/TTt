@@ -122,6 +122,31 @@ ttt: POST /v1/chat/completions 200 1 ms
 
 `-q` hides the progress lines. The times and the model id are your unit's own, and a real unit takes longer to answer than the mock device. `ttt ask` has no memory: each call is a new question. Step 14 has the command that continues.
 
+### Send a file with the question
+
+`ttt ask` can send a text file with the question. Make a small file, then give it with `-a`:
+
+```bash
+printf 'Lentil soup\n- 1 onion\n- 1 carrot\n- 200 g lentils\nCook for 30 minutes.\n' > recipe.txt
+ttt ask -a recipe.txt "how long does the recipe take?"
+```
+
+```text
+Cook the lentils with an onion and a carrot for 30 minutes. Add salt.
+```
+
+ttt puts the file after your question, as a block with its name. You can also write the file in the question, as `@./recipe.txt`:
+
+```bash
+ttt ask "is @./recipe.txt good for a Monday?"
+```
+
+```text
+Cook the lentils with an onion and a carrot for 30 minutes. Add salt.
+```
+
+A file that is not text, or is not there, is exit 2. The manual has [the rules and the pictures](manual.md#attachments-attach-and-path).
+
 ## 4. Put it in a pipe
 
 `prompt` is the form for pipes: text in, text out. A bare argument is the text, `-` or a pipe is stdin, and `--file` names a file.

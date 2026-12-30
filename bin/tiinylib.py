@@ -285,6 +285,91 @@ def printable(text):
     return re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", text)
 
 
+PICTURES = {"png": "png", "jpg": "jpeg", "jpeg": "jpeg", "webp": "webp", "gif": "gif", "bmp": "bmp"}
+
+
+def picture_kind(path):
+    """The image type that the ending of a file name means, or "": not a picture."""
+    return PICTURES.get(os.path.splitext(path)[1].lower().lstrip("."), "")
+
+
+def picture_matches(path, head):
+    """Do the first bytes of a file fit the picture type of its name?"""
+    kind = picture_kind(path)
+    if kind == "png":
+        return head.startswith(b"\x89PNG\r\n\x1a\n")
+    if kind == "jpeg":
+        return head.startswith(b"\xff\xd8\xff")
+    if kind == "gif":
+        return head.startswith((b"GIF87a", b"GIF89a"))
+    if kind == "webp":
+        return head[:4] == b"RIFF" and head[8:12] == b"WEBP"
+    if kind == "bmp":
+        return head.startswith(b"BM")
+    return True
+
+
+class Changed(Exception):
+    """A file that was checked is not that file now."""
+
+
+def identity(st):
+    """What the first read records of a file, and the second read compares: size, device, inode, mtime."""
+    return [st.st_size, st.st_dev, st.st_ino, st.st_mtime_ns]
+
+
+def open_regular(path, ident=None):
+    """The open file of a regular file, and its stat. O_NONBLOCK: a FIFO that took the file's place
+    cannot hang us. ident: what the check saw (identity); another file is Changed."""
+    import stat
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError as e:
+        if ident is None:
+            raise
+        raise Changed("%s changed since it was checked (%s)" % (printable(path), e.strerror)) from None
+    st = os.fstat(fd)
+    if ident is not None and (not stat.S_ISREG(st.st_mode) or identity(st) != list(ident)):
+        os.close(fd)
+        raise Changed("%s changed since it was checked" % printable(path))
+    if not stat.S_ISREG(st.st_mode):
+        os.close(fd)
+        raise OSError(22, "not a regular file")
+    return os.fdopen(fd, "rb"), st
+
+
+def data_url(path, kind="", ident=None):
+    """The data URL of a picture file. kind: the image type; by default the one of the file name.
+    ident: what the check saw; a file that is not that file now is Changed."""
+    import base64
+    f, _ = open_regular(path, ident)
+    with f:
+        data = base64.b64encode(f.read()).decode()
+    return "data:image/%s;base64,%s" % (kind or picture_kind(path), data)
+
+
+def attached_pictures():
+    """The pictures of --attach and @path for this call (bin/ttt checked them)."""
+    if os.environ.get("TTT_PICTURES") != "1":
+        return []
+    return [p for p in json.loads(os.environ.get("TTT_ATTACH") or "[]") if picture_kind(p)]
+
+
+def with_pictures(text):
+    """The content of a user message: the text, or the text and each attached picture."""
+    parts = []
+    sizes = dict(zip(json.loads(os.environ.get("TTT_ATTACH") or "[]"), json.loads(os.environ.get("TTT_ATTACH_SIZES") or "[]")))
+    for path in attached_pictures():
+        try:
+            parts.append({"type": "image_url", "image_url": {"url": data_url(path, ident=sizes.get(path))}})
+        except Changed as e:
+            print("ttt: --attach: %s" % e, file=sys.stderr)
+            sys.exit(2)
+        except OSError as e:
+            raise DeviceError("cannot read the picture %s: %s" % (printable(path), e.strerror), "config") from None
+    return [{"type": "text", "text": text}] + parts if parts else text
+
+
 def is_service_model(model):
     return bool(SERVICE_RE.search(model))
 DEVICES_TOML = "ttt/devices.toml"
@@ -454,17 +539,25 @@ def _vendor_key(path):
     raise DeviceError("cannot get the device key: %s failed (%s)" % (shown, why), "config")
 
 
-def _registry():
+def _registry_entries():
+    """Each [[device]] entry of devices.toml, as written: none when the file is missing; DeviceError when it cannot be read."""
     path = os.path.join(os.environ.get("XDG_CONFIG_HOME") or _expand("~/.config"), DEVICES_TOML)
     if not os.path.exists(path):
-        return {}
+        return []
     try:
         import tomllib
         with open(path, "rb") as f:
             data = tomllib.load(f)
     except (ImportError, OSError, ValueError) as e:  # tomllib is 3.11+
         raise DeviceError("cannot read %s: %s" % (path, e), "config") from None
-    return {d["name"]: d for d in data.get("device", []) if d.get("name")}
+    entries = data.get("device", [])
+    if not isinstance(entries, list) or not all(isinstance(d, dict) for d in entries):
+        raise DeviceError("cannot read %s: device must be [[device]] tables" % path, "config")
+    return entries
+
+
+def _registry():
+    return {d["name"]: d for d in _registry_entries() if d.get("name")}
 
 
 def _vendor_units():
@@ -715,6 +808,8 @@ class Device:
         `image`, `music` and others can take the chat model out for a while and load
         it again, all under the lock. So no model is only final once we had our turn.
         """
+        if role is None and os.environ.get("TTT_PICTURES") == "1":
+            return self.require_picture_model()
         want = os.environ.get("TTT_CHAT_MODEL")     # --model on a chat command
         if want:
             return self._named_chat_model(want)
@@ -740,6 +835,27 @@ class Device:
                             % (model, role)))
             self._start_and_wait(model, lambda: model in self.chat_models())
         return model
+
+    def require_picture_model(self):
+        """The chat model for a message with a picture: --model or the agent's model,
+        else a loaded model that reads pictures, else the setting ocr.model, else the
+        role ocr. A text-only model that is loaded goes, as with `ttt ocr`; one line says so."""
+        want = os.environ.get("TTT_CHAT_MODEL")
+        if want:
+            return self._named_chat_model(want)
+        target = self.resolve_model(os.environ.get("TTT_OCR_MODEL") or "ocr")
+        loaded = self.chat_models()
+        for model in loaded:
+            if model == target or model in ROLES["ocr"]:
+                return model
+        self.require_installed(target)
+        if loaded:
+            note(printable("ttt: a picture needs a model that reads pictures; loading %s in place of %s "
+                           "(about a minute)…" % (target, ", ".join(loaded))))
+        else:
+            note(printable("no chat model loaded; loading %s (ocr) on the device…" % target))
+        self.ensure_chat_model(target)
+        return target
 
     def _named_chat_model(self, name):
         """The chat model that --model names: an id, an alias or a role. If it is
@@ -1308,10 +1424,15 @@ def _from_vendor_file(path, name=""):
     return Device(addr, key, source, name, vendor_config=path, selected=True)
 
 
+def is_config_path(value):
+    """Is a TTT_SELECT_CONFIG value a path (it has a separator or ends in .json), not a device name?"""
+    return bool(value) and (os.sep in value or value.endswith(".json"))
+
+
 def selected_vendor_config():
     """The vendor config file for the selected device; "" when nothing is selected."""
     sel, name = os.environ.get("TTT_SELECT_CONFIG"), os.environ.get("TTT_DEVICE")
-    if sel and (os.sep in sel or sel.endswith(".json")):
+    if is_config_path(sel):
         path = os.path.abspath(_expand(sel))
         if not os.path.isfile(path):
             raise DeviceError("--config: no such file: %s" % path, "config")

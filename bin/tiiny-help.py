@@ -30,6 +30,14 @@ CUTOFF = ("-x, --cutoff ok|warn|error|fail", "What an answer that the limit cut 
           "warn: a warning. error (the default): the warning and exit code 4; the answer is "
           "still printed. fail: as error, and no answer. -q hides the warning. The setting "
           "chat.cutoff gives the default.")
+ATTACH = ("-a, --attach FILE", "Send FILE with the text. A text file goes into the message "
+          "with its name. A picture (png, jpg, jpeg, webp, gif, bmp) goes to a model that reads "
+          "pictures; when a text-only model is loaded, ttt loads a picture model in its "
+          "place and says so. Give it more than once for more files. A word of the typed "
+          "text that starts with @./ attaches that file too (@path): a file in the current "
+          "folder or below it, no part of the path starting with a dot. Use -a for another "
+          "file. Text from stdin, --text, --file or a template, and the words after --, are "
+          "never searched for @path.")
 JSON = ("--json", "Machine-readable output.")
 OUT = ("--out FILE", "Where to write the result.")
 PLAY = ("--play", "Play the audio when it is ready.")
@@ -114,10 +122,10 @@ HELP = {
                 ("--chars N", "With --librarian: longest passage."),
                 ("--corpus FILE", "With --librarian: tiibrarian's paths file."),
                 ("--raw", "With --librarian: show the passages only."),
-                CHATMODEL, SMART, MAXTOKENS, CUTOFF, AS]),
+                ATTACH, CHATMODEL, SMART, MAXTOKENS, CUTOFF, AS]),
     "prompt": (["ttt prompt [TEXT]"],
                "Text in, text out, for pipes. Reads stdin when there is no argument." + FAST, [
-                   TEMPLATE,
+                   TEMPLATE, ATTACH,
                    ("--dialog", "Ask and answer as ttt dialog does, with its --as and --via."),
                    AS,
                    ("--as plain|rich", "With --dialog: see ttt dialog."),
@@ -168,7 +176,7 @@ HELP = {
                "the model wrote it, so a dialog also works in a pipe." + FAST, [
                    ("--out FILE", "Also write the answer to FILE. Stdout then gets it only "
                                   "with --via terminal."),
-                   TEMPLATE,
+                   TEMPLATE, ATTACH,
                    ("--as plain|rich", "plain (the default) shows the answer as written. rich "
                     "lays it out: headings, lists, tables, code. The layout comes from "
                     "duckeye, else from the Python rich module."),
