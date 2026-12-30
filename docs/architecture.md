@@ -223,6 +223,7 @@ queue_timeout       = 90           # cold load measured at 33s; the 30s default 
 # EVERY chat model that could be resident. A list matching nothing resident
 # falls OPEN to the unfiltered resident set — see the fail-open trap below.
 models = [
+  "Qwen/Qwen4-35B-A3B",
   "Qwen/Qwen3.6-35B-A3B-turbo",
   "Qwen/Qwen3-Coder-30B-A3B-Instruct",
   "Qwen/Qwen3-30B-A3B-Instruct",
@@ -231,7 +232,7 @@ models = [
 ]
 
   [inferencers.tiiny-chat.virtual]
-  default = "Qwen/Qwen3.6-35B-A3B-turbo"
+  default = "Qwen/Qwen4-35B-A3B"
 ```
 
 Measured: **cold on-demand load 33 s, warm 0.65 s.** Before pooling, the device

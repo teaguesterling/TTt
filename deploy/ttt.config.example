@@ -60,7 +60,7 @@
 
 # device model for engine=tiiny. Must be an Image-Text-to-Text model whose vision
 # is actually ENABLED on-device. Confirmed working 2026-08-27:
-#   Qwen/Qwen3.6-35B-A3B-turbo   (MoE, 3B active — fast; the built-in default)
+#   Qwen/Qwen3.6-35B-A3B-turbo   (MoE, 3B active — fast; the model tested here)
 # Also Image-Text-to-Text but UNVERIFIED here: Qwen3.6-27B, Qwen3.5/3.6-35B-A3B.
 # AVOID google/gemma-4-26B-A4B-it — it is the smallest (12.5 GiB), but it does
 # not serve images here. Test any model you pick before relying on it.
