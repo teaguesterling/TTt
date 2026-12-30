@@ -88,6 +88,8 @@ ttt config default mytiiny
 
 With a default set, `TIINY_IP` and `TIINY_HOST` are ignored, as they are with `-C`. If a unit's address changes, run `ttt -C NAME tiiny scan` and `connect` again.
 
+`TIINY_AUTH_HOST` names the host for the unlock call. For a device that is not direct, the key goes to that host, so set it only to a host you trust.
+
 These commands are tested on a fake device only; none is captured from a unit here.
 
 The help index fits a phone screen (40 columns).
