@@ -378,7 +378,7 @@ HELP = {
                      ("N", "Show step N."),
                      ("--mock", "Start the mock device in a shell, with the tutorial in it. "
                                 "In the git checkout only.")]),
-    "update": (["ttt update [--check]"],
+    "update": (["ttt update [--check] [-v]"],
                "Bring this git checkout up to origin/main, by fast-forward only. It prints "
                "the old and new commit and the new subjects. It refuses, with exit 1, if "
                "tracked files changed, the branch has commits main lacks, there is no origin "
@@ -496,7 +496,7 @@ def template_names():
 # The flags come from HELP, so help and completion cannot disagree.
 
 GLOBAL = ["-C", "--config", "--device", "-R", "--restore", "--keep", "--why", "-q", "--quiet",
-          "-v", "--verbose"]
+          "-v", "--verbose", "--version"]
 PICKS = {"--engine": ["tiiny", "rapidocr"], "--batch-format": ["lines", "jsonl", "yaml"]}
 LISTS = {"--model": "--model-list", "--voice": "--voice-list", "--engine": "--engine-list",
          "--agent": "--agent-list"}
