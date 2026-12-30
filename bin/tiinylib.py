@@ -928,7 +928,10 @@ class Device:
         loaded is an error: it loads nothing. Any other role asks the device nothing."""
         if role not in ("fast", "default"):
             return ""
-        loaded = self.chat_models()
+        try:
+            loaded = self.chat_models()
+        except DeviceError:  # a failed lookup is "none loaded": the real call fails later as before
+            loaded = []
         small = next((m for m in loaded if m in SMALL), "") if role == "fast" else ""
         model = small or next((m for m in loaded if m in DEFAULTS), "")
         if not model and role == "default":
