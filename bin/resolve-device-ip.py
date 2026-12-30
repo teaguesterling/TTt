@@ -19,6 +19,7 @@ Writes:
 Discovery uses pcsvr's own protocol natively (Linux UDP works fine): broadcast
 the RequestToken on UDP 39217 and read the JSON reply. Exit 0 on success.
 """
+import argparse
 import json
 import os
 import re
@@ -150,10 +151,19 @@ def discover_all(window=2.5):
 
 
 def main():
+    ap = argparse.ArgumentParser(
+        description="Find the Tiiny device and write its address for TiinyOS. "
+                    "With no arguments it rewrites the hosts file and pcsvr-api.yaml.")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="discover and print the IP that would be written; write nothing")
+    args = ap.parse_args()
     ip, name = discover()
     if not ip:
         print("no Tiiny device replied to UDP discovery", file=sys.stderr)
         sys.exit(1)
+    if args.dry_run:
+        print("would write %s (%s) -> %s" % (ip, name, HOSTS))
+        return
     write_target(ip)
     print("found %s at %s -> %s" % (name, ip, HOSTS))
 
