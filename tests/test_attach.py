@@ -833,8 +833,35 @@ def deny7():
     check("control: another file is attached when $TTT_CONFIG is set", r[0] == 0 and c, (r, c))
     n = len(dev.requests)
     r = h.ttt("ask", "-a", "/proc/self/mem", "hi", env=env)
-    check("-a /proc/self/mem: exit 2, \"cannot read\", no traceback, the device is not asked",
-          r[0] == 2 and "cannot read" in r[2] and "Traceback" not in r[2] and not posts(dev, n), (r, posts(dev, n)))
+    check("-a /proc/self/mem: exit 2, one line, no traceback, the device is not asked (the deny list names /proc)",
+          r[0] == 2 and "deny list" in r[2] and "Traceback" not in r[2] and not posts(dev, n), (r, posts(dev, n)))
+    # A read error of a file that is not denied is a refusal that says "cannot read", not a traceback.
+    t = scanner()
+    plain = h.write("data/plain.txt", "ok\n")
+
+    class Broken:
+        def read(self, n):
+            raise OSError(5, "Input/output error")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def close(self):
+            pass
+
+    real_opened = t.opened
+    t.opened = lambda path, ident=None: (Broken(), os.stat(path))
+    try:
+        t.text_of(plain)
+        got = "no Refused"
+    except t.Refused as e:
+        got = str(e)
+    finally:
+        t.opened = real_opened
+    check("a read error of an attached file is Refused with \"cannot read\"", got.startswith("cannot read") and "Input/output error" in got, got)
     dev.stop()
 
 
