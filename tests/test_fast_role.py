@@ -139,6 +139,11 @@ def lookup_fails():
     check("default: /v1/models fails: one clear line about the default model",
           isinstance(e, t.DeviceError) and "default" in str(e) and "loaded" in str(e)
           and len(str(e).strip().splitlines()) == 1, e)
+    # The same, through the CLI: `load default` must stop at the one line, with no traceback and no /start.
+    r, dev, _ = run([], [CHAT, OCR], "load", "default", errors=broken)
+    check("default: /v1/models fails: `ttt load default` exits 1, one stderr line, no Traceback, nothing loaded",
+          r[0] == 1 and "default" in r[2] and len(r[2].strip().splitlines()) == 1
+          and "Traceback" not in r[2] and not dev.paths("/start"), (r, dev.paths("/start")))
     # A down device must give the error it gave before the lookup: the one `smart` gives.
     rf, _, _ = run([], [CHAT], "load", "fast", down=True)
     rs, _, _ = run([], [CHAT], "load", "smart", down=True)
