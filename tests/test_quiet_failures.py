@@ -78,6 +78,17 @@ def cut():
     dev.stop()
 
 
+def blocked_on(f, limit=30):
+    """Wait until another process sleeps in flock() on the open file `f` (/proc/locks shows it as `->`)."""
+    tail = ":%d " % os.fstat(f.fileno()).st_ino
+    end = time.time() + limit
+    while time.time() < end:
+        with open("/proc/locks") as locks:
+            if any("->" in line and "FLOCK" in line and tail in line for line in locks):
+                return
+        time.sleep(0.02)
+
+
 def turns():
     print("== a chat model that another ttt has out for a moment is waited for ==")
     h = Home()
@@ -92,10 +103,11 @@ def turns():
             fcntl.flock(f, fcntl.LOCK_EX)
 
             def give_back():
+                blocked_on(f)  # not on a timer: under load `ttt` can start later than any fixed wait
                 dev.running.append(CHAT)
                 fcntl.flock(f, fcntl.LOCK_UN)
 
-            timer = threading.Timer(1.5, give_back)
+            timer = threading.Thread(target=give_back)
             timer.start()
             r = h.ttt(*argv, env=h.legacy(dev))
             timer.join()
