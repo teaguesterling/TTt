@@ -639,6 +639,7 @@ Environment
 Exit codes
   0 ok          1 failed
   2 bad usage   3 something missing
+  4 answer cut by the limit
   5 update --check: behind
 
 Examples

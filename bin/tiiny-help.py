@@ -422,7 +422,8 @@ HELP = {
 COMMON = ("Any command takes -C NAME|FILE (or --device NAME) to pick the device, "
           "-q to hide progress lines, and -v to show each request. "
           "-m, -T, --think and --max-tokens may stand before the command or behind it. "
-          "Exit codes: 0 ok, 1 failed, 2 bad usage, 3 something is missing.")
+          "Exit codes: 0 ok, 1 failed, 2 bad usage, 3 something is missing, 4 the limit "
+          "cut the answer, 5 update --check is behind.")
 
 
 # Short examples under a command's flags. Keep each line short: it must fit a phone.
