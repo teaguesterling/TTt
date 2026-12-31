@@ -5,9 +5,11 @@
     tiiny-names.py agent VALUE          the fields of an agent file, one on a line
     tiiny-names.py agent-body PATH      its system prompt
     tiiny-names.py agent-list           NAME<TAB>DESCRIPTION
+    tiiny-names.py template-list        NAME<TAB>DESCRIPTION
+    tiiny-names.py template-text PATH   a template without its front matter
 
 A value with a `/` is a path. Any other value is a name: KIND/NAME.EXT in the
-ttt config directory, and for an agent also the shipped ones beside bin/. A
+ttt config directory, and for a template or an agent also the shipped ones beside bin/. A
 file in the current folder is never found by its bare name: an agent or MCP
 file can start a program, so the person types `./NAME` for it.
 """
@@ -29,7 +31,7 @@ def config_dir():
 
 
 def shipped_dir(kind):
-    return os.path.join(os.path.dirname(HERE), "share", kind) if kind == "agents" else None
+    return os.path.join(os.path.dirname(HERE), "share", kind) if kind in ("agents", "templates") else None
 
 
 def places(kind, name):
@@ -191,6 +193,77 @@ def agent_list():
     return out
 
 
+SHOWN = re.compile(r"\x1b\][^\x07\x1b]*(\x07|\x1b\\)?|\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b.?|[\x00-\x1f\x7f-\x9f]")
+
+
+def split_template(text):
+    """(fields, body) of a template. The first line is exactly `---`, then `key: value`
+    lines, then `---`. A block that does not parse is not front matter: ({}, all of text).
+    Only role and description are read; any other key (a model too) is ignored."""
+    lines = text.split("\n")
+    if lines[0].rstrip("\r") != "---":
+        return {}, text
+    for end in range(1, len(lines)):
+        if lines[end].rstrip("\r") == "---":
+            break
+    else:
+        return {}, text
+    fields = {}
+    for raw in lines[1:end]:
+        line = raw.rstrip()
+        if not line.strip():
+            continue
+        m = re.match(r"([A-Za-z_][A-Za-z0-9_-]*):(.*)$", line)
+        if not m or m.group(1) in fields:
+            return {}, text
+        fields[m.group(1)] = _scalar(m.group(2))
+    return {k: fields[k] for k in ("role", "description") if k in fields}, "\n".join(lines[end + 1:])
+
+
+def read_template(path):
+    if not os.path.isfile(path) or os.path.getsize(path) > LIMIT:
+        raise NotFound("%s is not a template file of at most 4 MiB" % path)
+    try:
+        with open(path, encoding="utf-8-sig", newline="") as f:
+            return split_template(f.read())
+    except UnicodeDecodeError:
+        raise NotFound("%s is not UTF-8 text" % path) from None
+
+
+def shown(text):
+    """TEXT on one line with no control character or escape sequence, for a terminal."""
+    return " ".join(SHOWN.sub(" ", text).split())
+
+
+def template_meta(name):
+    """{"text", "role", "description"} of the template NAME: the person's folder, then the
+    shipped one. NAME is a plain name; a path or a `..` is refused."""
+    if not NAME.match(name or ""):
+        raise NotFound("not a template name: %r (letters, digits, dot, dash, underscore)" % shown(name or ""))
+    fields, body = read_template(find("templates", name))
+    return {"text": body, "role": shown(fields.get("role", "")), "description": shown(fields.get("description", ""))}
+
+
+def template_list():
+    """NAME<TAB>DESCRIPTION, the person's templates first, then the shipped ones not replaced."""
+    seen, out = set(), []
+    for d in (os.path.join(config_dir(), "templates"), shipped_dir("templates")):
+        try:
+            names = sorted(f[:-3] for f in os.listdir(d) if f.endswith(".md") and NAME.match(f[:-3]))
+        except OSError:
+            continue
+        for name in names:
+            if name in seen:
+                continue
+            seen.add(name)
+            try:
+                text = template_meta(name)["description"]
+            except (NotFound, OSError):
+                text = "(this file cannot be read as a template)"
+            out.append("%s\t%s" % (name, text))
+    return out
+
+
 def main(argv):
     try:
         if len(argv) == 3 and argv[0] == "find":
@@ -199,11 +272,16 @@ def main(argv):
             print("\n".join(agent(argv[1])))
         elif len(argv) == 2 and argv[0] == "agent-body":
             sys.stdout.write(split_agent(argv[1])[1])
+        elif argv == ["template-list"]:
+            for line in template_list():
+                print(line)
+        elif len(argv) == 2 and argv[0] == "template-text":
+            sys.stdout.write(read_template(argv[1])[1])
         elif argv == ["agent-list"]:
             for line in agent_list():
                 print(line)
         else:
-            print("ttt: usage: tiiny-names.py find KIND VALUE | agent VALUE | agent-body PATH | agent-list",
+            print("ttt: usage: tiiny-names.py find KIND VALUE | agent VALUE | agent-body PATH | agent-list | template-list | template-text PATH",
                   file=sys.stderr)
             return 2
     except (NotFound, BadAgent, OSError) as e:

@@ -1129,7 +1129,7 @@ template_path() {
 # placeholder, the template, a blank line, the text. The text goes in as it is.
 fill_template() {
   [ -n "${TEMPLATE_FILE:-}" ] || { printf '%s' "$1"; return 0; }
-  local t full; t="$(cat "$TEMPLATE_FILE")"
+  local t full; t="$("$PY" "$HERE/tiiny-names.py" template-text "$TEMPLATE_FILE")" || exit 2
   full=${t//'{{input}}'/"$1"}
   if [ "$full" = "$t" ]; then full="$t"$'\n\n'"$1"; fi
   printf '%s' "$full"

@@ -406,7 +406,7 @@ def template():
     # bin/ttt runs the python3 on PATH: a wrapper there counts the lookup helper.
     count = os.path.join(u.h.root, "names.count")
     td.script(os.path.join(u.h.bin, "python3"),
-              '#!/bin/sh\ncase " $* " in *tiiny-names.py*) echo x >> %s;; esac\nexec %s "$@"\n'
+              '#!/bin/sh\ncase " $* " in *tiiny-names.py\ find\ *) echo x >> %s;; esac\nexec %s "$@"\n'
               % (count, shutil.which("python3")))
     put(os.path.join(u.cwd, "pantry.md"), "Here: {{input}}\n")
     r = u.ttt("prompt", "-T", "./pantry.md", "hi")

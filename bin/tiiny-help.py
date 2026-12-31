@@ -496,8 +496,11 @@ def config_names(kind, ext):
 
 
 def template_names():
-    """The names that -T takes: templates/NAME.md in the ttt config directory."""
-    return config_names("templates", ".md")
+    """The names that -T takes: templates/NAME.md in the ttt config directory, then the shipped ones."""
+    try:
+        return [ln.split("\t")[0] for ln in lib().names().template_list()]
+    except Exception:
+        return config_names("templates", ".md")
 
 
 # --- completion ----------------------------------------------------------------

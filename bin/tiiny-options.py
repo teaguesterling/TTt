@@ -143,8 +143,7 @@ def main(argv):
     question = sys.stdin.read() if a.stdin else a.question
     extra = ""
     if a.template:
-        with open(a.template) as f:
-            extra = f.read()
+        extra = tiinylib.template_body(a.template)
 
     def go():
         d = tiinylib.resolve()

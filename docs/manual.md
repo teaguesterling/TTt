@@ -197,9 +197,13 @@ An answer stops at 1200 tokens, and stderr says so when that happens. While the 
 
 `-T` (or `--template`) takes a name or a file, on every command that takes a text:
 
-- A name, such as `-T pantry`, is `templates/pantry.md` in the ttt config directory (`$XDG_CONFIG_HOME/ttt/`, or `.config/ttt/` in your home).
+- A name, such as `-T pantry`, is `templates/pantry.md` in the ttt config directory (`$XDG_CONFIG_HOME/ttt/`, or `.config/ttt/` in your home). If that file is not there, ttt looks in the `share/templates` folder that ships with it. Your file wins.
 - A value with a `/` is a file. `-T ./card.md` is `card.md` in the current folder.
 - A file in the current folder is never found by its bare name. `-T card.md` is an error, and the message gives `./card.md`.
+
+ttt ships these templates: `summarize`, `explain`, `translate`, `proofread`, `bullets`, `commit-message` and `options`. Tab completion for `-T` lists them with your own.
+
+A template can start with a front matter block. The first line is exactly `---`. Then come `key: value` lines, then a line `---`. ttt reads two keys: `role` (the default role for this template) and `description` (help text for completion). Other keys are ignored; a template never names a model. The block is not sent to the model. If the block does not parse, it stays part of the text. A template is only data: ttt fills `{{input}}` and runs nothing.
 
 On `say`, `music` and `image` the template is plain text work: no model reads it. A template `A rain-wet street at night. In the scene: {{input}}` gives each picture the same scene. `embed` fills the template for each item, and `rerank` for each candidate, not the query.
 
