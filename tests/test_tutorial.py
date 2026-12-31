@@ -213,7 +213,77 @@ def help_():
     check("Tab completes the words", set(out[1].split()) >= {"next", "prev", "explain", "restart"}, out)
 
 
-GROUPS = {g.__name__: g for g in (moves, files, page, mock, help_)}
+def lows():
+    """Low findings of the #60 review: state file safety, linear regexes, fence-aware steps, save after show."""
+    r = Reader()
+    r.run("tutorial")                                  # makes the state folder
+    sf = os.path.join(r.state, "ttt", "tutorial")
+    os.unlink(sf)
+    victim = os.path.join(r.root, "victim")
+    os.symlink(victim, sf)
+    out = r.run("tutorial", "next")
+    check("a symlink at the state file is not followed", not os.path.exists(victim) and "Traceback" not in out[2], out)
+    os.unlink(sf)
+    os.mkdir(sf)
+    out = r.run("tutorial", "next")
+    check("a folder in place of the state file: step shown, no trace",
+          out[0] == 0 and "Step " in out[1] and "Traceback" not in out[2], out)
+    os.rmdir(sf)
+    open(sf, "w").close()
+    os.chmod(sf, 0)
+    out = r.run("tutorial", "next")
+    os.chmod(sf, 0o600)
+    check("a mode-000 state file: step shown, no trace",
+          os.getuid() == 0 or (out[0] == 0 and "Step " in out[1] and "Traceback" not in out[2]), out)
+
+    def page_run(text, *argv, timeout=15, manual=False):
+        with tempfile.TemporaryDirectory() as d:
+            shutil.copytree(os.path.join(REPO, "bin"), os.path.join(d, "bin"))
+            os.makedirs(os.path.join(d, "docs"))
+            with open(os.path.join(d, "docs", "tutorial.md"), "w") as f:
+                f.write(text)
+            if manual:
+                open(os.path.join(d, "docs", "manual.md"), "w").close()
+            env = dict(r.env, XDG_STATE_HOME=os.path.join(d, "state"))
+            try:
+                p = subprocess.run([sys.executable, os.path.join(d, "bin", "tiiny-tutorial.py"), *argv], env=env,
+                                   capture_output=True, text=True, timeout=timeout)
+            except subprocess.TimeoutExpired:
+                return None
+            return p.returncode, p.stdout, p.stderr
+    out = page_run("## 1. A\n\n" + "[a" * 200000 + "\n")
+    check("200000 open brackets in a page: done in 15 s", out is not None and out[0] == 0, out)
+    out = page_run("## 1. A\n\n" + "```bash\n" * 30000)
+    check("30000 unclosed fences in a page: done in 15 s", out is not None and out[0] == 0, out)
+    out = page_run("## 1. A\n\n```text\n## 2. Fake\n```\n\nDone.\n")
+    check("a numbered heading inside a code block is not a step",
+          out is not None and "Step 1 of 1:" in out[1], out)
+    out = page_run("## 1. A\n\nx\n\n## 2. B\n\ny\n", "2")
+    check("control: two steps, the second shown", out is not None and "Step 2 of 2: B" in out[1], out)
+    link = "## 1. A\n\nSee [the manual](manual.md#x).\n\n## 2. B\n\ny\n"
+    out = page_run(link)
+    check("an install without docs/manual.md prints no pointer to it",
+          out is not None and "the manual" in out[1] and "manual.md" not in out[1], out)
+    out = page_run(link, manual=True)
+    check("a checkout with docs/manual.md keeps the pointer",
+          out is not None and "docs/manual.md, section x" in out[1], out)
+    out = page_run("## 1. A\n\ny\n", "next")
+    check("at the last step the install is not sent to the manual",
+          out is not None and "last step" in out[1] and "manual.md" not in out[1], out)
+    out = page_run("## 1. A\n\ny\n", "next", manual=True)
+    check("at the last step a checkout is sent to the manual",
+          out is not None and "last step" in out[1] and "docs/manual.md" in out[1], out)
+    r2 = Reader()
+    r2.run("tutorial")
+    before = r2.pos()
+    with open("/dev/full", "w") as full:
+        p = subprocess.run([r2.ttt, "tutorial", "next"], env=r2.env, cwd=r2.root, stdout=full,
+                           stderr=subprocess.PIPE, text=True, timeout=60)
+    check("the place moves only after the step was written", r2.pos() == before and p.returncode != 0,
+          (before, r2.pos(), p.returncode))
+
+
+GROUPS = {g.__name__: g for g in (moves, files, page, mock, help_, lows)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
