@@ -21,11 +21,19 @@ FLAGS YOU MAY USE (anything else is rejected)
   -T           the table of contents, one heading per line
   -P RANGE     PDF page or range: 3, 1-5, -10, 5-
   -t FMT       output as md, text or blocks (default is terminal ansi)
-  -n N         cap the rows a listing prints
+  -l N         cap the rows a listing prints
   -f FMT       read the input as FMT instead of guessing: md, html, pdf, zim…
   -d           read as DATA (parquet, csv, json, xlsx): SELECT * FROM file
   -z           summarize the data columns          (implies -d)
   -Z           column profile with sparklines      (implies -d)
+
+WEB PAGES (.html) — ADD --reader WHENEVER THE REQUEST IS ABOUT A PAGE'S CONTENT.
+--reader drops site navigation, header, sidebar and footer, and puts the page
+title in front matter. Without it a docs page starts with its menu.
+  --reader     main content only; combine with -t md, -T, -S or -s
+  -E table:N   the Nth table as rows (use with -t csv)
+  -Q a         every link, each with its URL      -Q img   every image, with src
+  -t html      output as HTML    -t blocks   output as duck_blocks JSON
 
 PICK ONE PRIMARY MODE. -Q, -S, -s, -T, -z and -Z do not combine with each
 other. -t, -n, -P and -f are modifiers you may add to a primary mode.
@@ -53,6 +61,11 @@ CHOOSING
   - "everywhere X is mentioned"-> -s X
   - "what's in this csv"       -> -Z
   - a question about a PDF page-> -P N
+  - a web page as markdown     -> --reader -t md
+  - the title of a web page    -> --reader -t md   (title is in the front matter)
+  - the links / images on page -> -Q a  /  -Q img      (no --reader: keep all links)
+  - a table on a web page      -> -E table:N -t csv
+  - a question about a web page-> --reader -S X  or  --reader -s X
 
 EXAMPLES
   where do we call db.execute in corpus.py
@@ -67,6 +80,11 @@ EXAMPLES
     {"file": "data/export.parquet", "args": ["-Z"], "why": "column profile"}
   functions in parser.py that catch errors
     {"file": "parser.py", "args": ["-Q", ".func:has(.catch)"], "why": "functions containing catch"}
+
+  the article in page.html as markdown, no menus
+    {"file": "page.html", "args": ["--reader", "-t", "md"], "why": "main content as markdown"}
+  the second table on page.html as csv
+    {"file": "page.html", "args": ["-E", "table:2", "-t", "csv"], "why": "one table as rows"}
 
 FILES YOU MAY CHOOSE FROM (choose exactly one, copied character for character)
 {{files}}

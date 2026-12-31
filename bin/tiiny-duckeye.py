@@ -55,12 +55,16 @@ ALLOWED = {
     "-T": False, "--toc": False,
     "-P": True,  "--pages": True,
     "-t": True,  "--to": True,
-    "-n": True,  "--limit": True,
+    "-l": True,  "--limit": True,
+    "-n": False, "--number": False,   # numbers lines; the row cap is -l
     "-f": True,  "--from": True,
     "-d": False, "--data": False,
     "-D": False, "--document": False,
     "-z": False, "--summary": False,
     "-Z": False, "--profile": False,
+    # Web pages: main content only, and one table as rows.
+    "--reader": False,
+    "-E": True,  "--extract": True,
 }
 WHERE = {"-w": True, "--where": True}
 # Named so the refusal can say WHY, instead of "unknown flag".

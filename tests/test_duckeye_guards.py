@@ -129,6 +129,32 @@ if not ok:
 print("  %-4s rc=%d lines=%d  %s" % ("OK" if ok else "FAIL", r.returncode,
                                      len(msg.splitlines()), msg[:72]))
 
+print("\n== web-page flags reach duckeye ==")
+# Measured 2026-12-31 on the device: without --reader and -E the model cannot
+# ask for a page's main content or for one table, and --answer then reads the
+# site's navigation menu (the first 6000 characters of a docs page). Held-out
+# web tasks went from 7/21 to 14/21 once the card and this list allowed them.
+for name, plan_args in [("reader", ["--reader", "-t", "md"]),
+                        ("extract", ["-E", "table:1", "-t", "csv"]),
+                        ("limit", ["-d", "-l", "5"]),
+                        # duckeye's -n numbers lines and takes no value (it was
+                        # the row cap before duckeye 0.26, which is now -l).
+                        ("number", ["-n"])]:
+    rc, msg = run_plan({"file": "README.md", "args": plan_args}, ["--dry-run"])
+    ok = rc == 0 and all(dk.q(a) in msg for a in plan_args)
+    if not ok:
+        fails.append(("web-flag", name, str(rc), msg[:200]))
+    print("  %-4s %-8s rc=%d  %s" % ("OK" if ok else "FAIL", name, rc, msg[-72:]))
+
+print("\n== the card tells the model about web pages ==")
+card = open(os.path.join(REPO, "examples", "duckeye-card.md")).read()
+for name, ok in [("mentions --reader", "--reader" in card),
+                 ("mentions -E table:N", "-E table:N" in card),
+                 ("no stale '-n N' row cap", "-n N " not in card)]:
+    if not ok:
+        fails.append(("card", name, "", ""))
+    print("  %-4s %s" % ("OK" if ok else "FAIL", name))
+
 print("\n%d failure(s)" % len(fails))
 for f in fails:
     print("  ", f)
