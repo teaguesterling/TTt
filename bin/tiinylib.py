@@ -273,14 +273,23 @@ def with_agent(messages):
     return [{"role": "system", "content": body}] + list(messages)
 
 
+def template_body(path):
+    """The text of a template file without its front matter (bin/tiiny-names.py reads it)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "tiiny_names", os.path.join(os.path.dirname(os.path.abspath(__file__)), "tiiny-names.py"))
+    names = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(names)
+    return names.read_template(path)[1]
+
+
 def fill_template(text):
     """`text` where the -T template says {{input}}; with no placeholder, the
     template, a blank line, the text. bin/ttt names the file in TTT_TEMPLATE_FILE."""
     path = os.environ.get("TTT_TEMPLATE_FILE")
     if not path:
         return text
-    with open(path, encoding="utf-8") as f:
-        template = f.read().rstrip("\n")
+    template = template_body(path).rstrip("\n")
     full = template.replace("{{input}}", text)
     return full if full != template else template + "\n\n" + text
 
