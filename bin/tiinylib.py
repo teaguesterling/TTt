@@ -286,8 +286,8 @@ def fill_template(text):
 
 
 def printable(text):
-    """Replace control characters, so device or model text cannot drive the terminal."""
-    return re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", text)
+    """Replace control characters and bidi marks, so device or model text cannot drive the terminal."""
+    return re.sub("[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]", " ", text)
 
 
 PICTURES = {"png": "png", "jpg": "jpeg", "jpeg": "jpeg", "webp": "webp", "gif": "gif", "bmp": "bmp"}
@@ -996,7 +996,7 @@ class Device:
                 return
             if time.monotonic() >= end:
                 raise DeviceError("%s did not report loaded within %ds — check 'ttt models'"
-                                  % (model, limit), "load")
+                                  % (printable(model), limit), "load")
             time.sleep(float(os.environ.get("TTT_LOAD_POLL") or 3))
 
     def _no_room_notice(self, model):

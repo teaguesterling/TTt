@@ -2041,6 +2041,8 @@ ttt review: not a file: nothing.py
 | 1 | it failed |
 | 2 | bad usage (for `decide`, also a bad reply) |
 | 3 | something is missing, such as a Python package |
+| 4 | the limit cut the answer (see `--max-tokens`) |
+| 5 | `ttt update --check`: this checkout is behind |
 
 | Symptom | Try |
 |---|---|
