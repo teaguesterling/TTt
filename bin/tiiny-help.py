@@ -361,6 +361,12 @@ HELP = {
     "unload": (["ttt unload NAME"], "Unload a model. NAME is a model ID, an alias, or the part of an ID "
                "after the / if only one model has it. "
                + VENDOR, [("--all", "Unload every model."), JSON]),
+    "model": (["ttt model list", "ttt model aliases", "ttt model load NAME",
+               "ttt model unload NAME", "ttt model fits NAME", "ttt model state",
+               "ttt model disk", "ttt model changes"],
+              "Everything about the models on the device. Each word is the older top-level "
+              "word (models, load, unload, fits, state, disk, changes), which still works; "
+              "ttt model WORD --help shows its page.", []),
     "state": (["ttt state", "ttt state save", "ttt state load [FILE]"],
               "The set of loaded models. Alone, it prints their IDs. save writes them to "
               "a file for this device; load stops every model that is not in the file and "
@@ -608,6 +614,11 @@ def complete_chat(before, cur, flags):
     return []
 
 
+# The words of `ttt model`, each with the older top-level word it stands for.
+MODEL_WORDS = {"list": "models", "aliases": "models", "load": "load", "unload": "unload",
+               "fits": "fits", "state": "state", "disk": "disk", "changes": "changes"}
+
+
 def complete(words):
     """Candidates for the last of `words`, the one being typed. Local files only."""
     cur, before = (words[-1], words[:-1]) if words else ("", [])
@@ -632,6 +643,11 @@ def complete(words):
         return ["--check", "-v"]
     if cmd == "install":
         return ["--dir", "--force"]
+    if cmd == "model":
+        rest = [w for w in before[before.index("model") + 1:] if not w.startswith("-")]
+        if not rest:
+            return list(MODEL_WORDS)
+        cmd = MODEL_WORDS.get(rest[0], cmd)
     if cmd == "tutorial":
         return ["next", "prev", "explain", "restart", "--mock"]
     if prev == "--device":
