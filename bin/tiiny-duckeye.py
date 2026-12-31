@@ -46,6 +46,7 @@ import tiinylib  # noqa: E402  (which device, its key, and the request)
 
 CARD = os.path.join(os.path.dirname(HERE), "examples", "duckeye-card.md")
 ROUTE = os.environ.get("TIINY_ROUTE", "default")   # 'default' = whatever is loaded
+RETRIES = 1  # --answer: further commands after one that does not answer
 
 # Flags the model may use. True = the flag takes a value, False = boolean.
 ALLOWED = {
@@ -267,35 +268,65 @@ def main():
         print(join(argv))
         return 0
 
-    # shell=False: args reach duckeye exactly as the model wrote them.
-    r = subprocess.run(argv, capture_output=True, text=True)
-    out = r.stdout
-    # -Q, -S and -s exit 1 on no match. That is a result, not a failure: the
-    # selector was simply wrong or too narrow (a model asked for calls to
-    # "http" will match nothing, because the callee is named urlopen).
-    empty = r.returncode != 0 and not out.strip()
-    if empty:
-        msg = (r.stderr or "").strip() or "no match"
-        print(f"tiiny-duckeye: duckeye found nothing ({msg})", file=sys.stderr)
-        if not a.answer:
-            return r.returncode
-        # In --answer mode the caller asked a QUESTION, so an empty extract still
-        # gets answered — "that selector matched nothing" is the honest answer,
-        # and going silent here would look like the command did nothing at all.
-    elif not a.answer:
-        sys.stdout.write(out)
-        return 0
+    # --answer gets RETRIES more commands when the extract misses. Measured
+    # 2026-12-31: asked who created SQLite, the device searched for "created",
+    # matched nothing, and named `-s 'D. Richard Hipp'` as the better search --
+    # which nothing then ran. One retry runs it; more would only spend time.
+    tries = 0
+    while True:
+        # shell=False: args reach duckeye exactly as the model wrote them.
+        r = subprocess.run(argv, capture_output=True, text=True)
+        out = r.stdout
+        # -Q, -S and -s exit 1 on no match. That is a result, not a failure: the
+        # selector was simply wrong or too narrow (a model asked for calls to
+        # "http" will match nothing, because the callee is named urlopen).
+        empty = r.returncode != 0 and not out.strip()
+        if empty:
+            msg = (r.stderr or "").strip() or "no match"
+            print(f"tiiny-duckeye: duckeye found nothing ({msg})", file=sys.stderr)
+            if not a.answer:
+                return r.returncode
+            # In --answer mode the caller asked a QUESTION, so an empty extract still
+            # gets answered — "that selector matched nothing" is the honest answer,
+            # and going silent here would look like the command did nothing at all.
+        elif not a.answer:
+            sys.stdout.write(out)
+            return 0
 
-    clipped = out[:6000]
-    note = "\n[output truncated]" if len(out) > len(clipped) else ""
-    extract = f"{clipped}{note}" if not empty else "(the command matched nothing)"
-    follow = (f"Answer the question using ONLY the extract below. Quote the names and "
-              f"line numbers you rely on. If the extract does not answer it, say so "
-              f"plainly and name a better selector to try.\n\n"
-              f"Question: {a.request}\n\nFrom {q(os.path.relpath(target, root))} "
-              f"({join(args)}):\n{extract}")
-    print(chat(follow, max_tokens=1200))
-    return 0
+        last = tries >= RETRIES
+        clipped = out[:6000]
+        note = "\n[output truncated]" if len(out) > len(clipped) else ""
+        extract = f"{clipped}{note}" if not empty else "(the command matched nothing)"
+        miss = ("say so plainly and name a better selector to try" if last else
+                "reply with NOT FOUND on the first line, then say what a better "
+                "command would look for")
+        follow = (f"Answer the question using ONLY the extract below. Quote the names and "
+                  f"line numbers you rely on. If the extract does not answer it, {miss}.\n\n"
+                  f"Question: {a.request}\n\nFrom {q(os.path.relpath(target, root))} "
+                  f"({join(args)}):\n{extract}")
+        reply = chat(follow, max_tokens=1200)
+        if last or not reply.lstrip().upper().startswith("NOT FOUND"):
+            print(reply)
+            return 0
+
+        # The miss and the model's own hint go back into the card, so the new
+        # plan meets the same allow-list and the same --path containment.
+        tries += 1
+        log("[tiiny-duckeye] the extract did not answer; asking for another command")
+        files = list_files(root, a.max_files)
+        hint = " ".join(reply.split())[:400]
+        retry = (f"{a.request}\n\nThis command was already tried and did not answer it: "
+                 f"{join(args)} on {q(os.path.relpath(target, root))}. The reader said: "
+                 f"{hint}\nChoose a DIFFERENT command.")
+        prompt = open(a.card).read() \
+            .replace("{{files}}", "\n".join("  " + f for f in files)) \
+            .replace("{{input}}", retry)
+        plan = parse_plan(chat(prompt, max_tokens=300))
+        target, args = validate(plan, root, a.allow_where)
+        argv = [duckeye] + args + [target]
+        why = plan.get("why")
+        if why:
+            log("[tiiny-duckeye] " + q(" ".join(str(why).split())[:120]))
 
 
 if __name__ == "__main__":
