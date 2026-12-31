@@ -183,7 +183,8 @@ def package_shape(tmp):
           [n for n in member if os.path.basename(n) in left_out])
     check("launcher, wine, litinf, deploy and tests are left out; of docs only tutorial.md ships",
           not [n for n in member if re.match(r"(usr/lib/ttt/)?(launcher|wine|litinf|deploy|tests)(/|$)", n)]
-          and sorted(n for n in member if re.match(r"(usr/lib/ttt/)?docs/.", n)) == ["usr/lib/ttt/docs/tutorial.md"], list(member)[:40])
+          and sorted(n for n in member if re.match(r"(usr/lib/ttt/)?docs/.", n)) == ["usr/lib/ttt/docs/tutorial.md"],
+          sorted(n for n in member if re.match(r"(usr/lib/ttt/)?docs/", n)))
     check("no __pycache__, no .git, no virtualenv", not [n for n in member if re.search(r"__pycache__|\.git|\.venv|\.pyc$", n)])
     bad = [n for n, (mode, owner) in member.items()
            if owner != "root/root" or (mode[0] == "-" and mode[1:] not in ("rwxr-xr-x", "rw-r--r--")) or (mode[0] == "d" and mode[1:] != "rwxr-xr-x")]
@@ -193,7 +194,7 @@ def package_shape(tmp):
     wrong = [n for n, x in execbit.items() if n in member and (member[n][0] == "-rwxr-xr-x") != x]
     check("a file is executable exactly when git says so, and bin/ttt is", not wrong and member["usr/lib/ttt/bin/ttt"][0] == "-rwxr-xr-x", wrong)
     gone = [n for n in execbit if n not in member and os.path.basename(n) not in left_out]
-    check("every tracked file under bin/ and share/ is in the package unless it is named in the left-out list", not gone, gone)
+    check("every tracked file under bin/, share/, examples/duckeye-card.md and docs/tutorial.md is in the package unless it is named in the left-out list", not gone, gone)
     check("the package holds no file that git does not track there", not [n for n in member if n.startswith("usr/lib/ttt/") and not n.endswith("/") and member[n][0][0] == "-" and n not in execbit], [n for n in member if n.startswith("usr/lib/ttt/") and member[n][0][0] == "-" and n not in execbit])
     check("no member is named like a login, token or vendor config file",
           not [n for n in member if re.search(r"auth|token|\.json$|\.env$|\.toml$|credential", os.path.basename(n))], list(member))
