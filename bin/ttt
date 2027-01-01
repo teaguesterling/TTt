@@ -513,14 +513,18 @@ import os, tiinylib as t
 with os.fdopen(3, encoding="utf-8", errors="surrogateescape") as _f:
     FULL = _f.read()
 
+def show(answer):
+    # A batch reads each answer from a file and records it whole (TTT_ITEM_RAW); it does not show it.
+    print(answer if os.environ.get("TTT_ITEM_RAW") else t.printable(answer, lines=True))
+
 def go():
     d = t.resolve()
     think = os.environ.get("THINK") == "1"     # --think, or the setting chat.think
     limit = t.max_tokens(int(os.environ["MAXTOK"] or (16384 if think else 1200)))
     if t.tools_on():     # -M, or an agent with tools: the same question, through the tool loop
         d.require_chat_model()
-        return print(t.printable(t.tools_answer([{"role": "user", "content": t.with_pictures(FULL)}], limit, think), lines=True))
-    print(t.printable(d.ask(t.with_pictures(FULL), d.require_chat_model(), limit, think=think), lines=True))
+        return show(t.tools_answer([{"role": "user", "content": t.with_pictures(FULL)}], limit, think))
+    show(d.ask(t.with_pictures(FULL), d.require_chat_model(), limit, think=think))
 
 t.run(os.environ["WHO"], go)
 PYEOF
@@ -2743,7 +2747,7 @@ item_run() {
     fi
     OUT_ARG="${ITEM_OUT:-$OUT_ARG}"
     if [ -n "$RECORD" ]; then JSON=0; [ "$cmd" != options ] || JSON=1; fi
-    [ "$KEEP_WHY" = 0 ] || export TTT_STATUS_FILE="$ITEMS_DIR/$1.status"
+    [ "$KEEP_WHY" = 0 ] || { export TTT_STATUS_FILE="$ITEMS_DIR/$1.status"; export TTT_ITEM_RAW=1; }
     [ -z "$RESTORE_SET" ] || export TTT_RESTORE=0
     run_cmd )
 }
