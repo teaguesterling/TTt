@@ -106,7 +106,7 @@ front_scan() {
            front+=("$w")
            if [ -n "${FLAG_VAL[$k]:-}" ] && [ "$k" = "$w" ] && [ $# -gt 1 ]; then shift; fi   # the value is not the word
            shift;;
-      *) fam="${WORD_FAM[$w]:-task}"
+      *) fam=task; [ -z "$w" ] || fam="${WORD_FAM[$w]:-task}"   # an empty word is no key
          case "$fam" in dev|mod|config|api)
            for f in ${front[@]+"${front[@]}"}; do
              k="${f%%=*}"
@@ -218,7 +218,7 @@ done
 #flags:end global
 if [ ${#_late[@]} -gt 0 ]; then
   [ ${#_args[@]} -gt 0 ] || { echo "ttt: ${_late_raw[0]} needs a command behind it" >&2; exit 2; }
-  case "${WORD_VENDOR[${_args[0]}]:-}" in
+  case "${_args[0]:+${WORD_VENDOR[${_args[0]}]:-}}" in
     1) _args=("${_args[0]}" "${_late_raw[@]}" "${_args[@]:1}");;
     *)
       # These leave before ttt's flag parser and have no such flag: refuse here.
@@ -920,7 +920,7 @@ while [ $# -gt 0 ]; do
   # status, top and models hand their words to the vendor CLI. The flags that
   # came with `ttt options` (+vendor in flags.tsv) are not ours there: the word stays,
   # and its value follows as the next word.
-  if [ -n "${WORD_VENDOR[$cmd]:-}" ] && [ -n "${FLAG_VENDOR[${1%%=*}]:-}" ]; then ARGS+=("$1"); shift; continue; fi
+  if [ -n "$cmd" ] && [ -n "${WORD_VENDOR[$cmd]:-}" ] && [ -n "${FLAG_VENDOR[${1%%=*}]:-}" ]; then ARGS+=("$1"); shift; continue; fi
   case "$1" in
     --dialog) DIALOG=1; shift;;
     --json) JSON=1; shift;;
@@ -1165,7 +1165,7 @@ fill_template() {
   printf '%s' "$full"
 }
 [ -n "$TEMPLATE_ARG" ] || TEMPLATE_ARG="$AGENT_TEMPLATE"   # -T wins over the agent's template:
-[ -n "${WORD_VENDOR[$cmd]:-}" ] || { template_path; TEMPLATE_ARG="$TEMPLATE_FILE"; }
+{ [ -n "$cmd" ] && [ -n "${WORD_VENDOR[$cmd]:-}" ]; } || { template_path; TEMPLATE_ARG="$TEMPLATE_FILE"; }
 
 # Where a person picks one option: --via, or the first that works (zenity,
 # tkinter, the terminal). This runs before the device is asked anything.

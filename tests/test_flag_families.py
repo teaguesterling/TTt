@@ -131,6 +131,12 @@ def runs(rows):
         x = h2.ttt(*argv, env=h2.env())
         check("ttt %s: the vendor CLI gets %s" % (" ".join(argv), " ".join(want)),
               h2.vendor_argv()[-len(want):] == want, (x, h2.vendor_argv()))
+    # An empty word is an unknown command, as on main: exit 2, no shell error.
+    for argv in ((""), ("-m", "fast", ""), ("-q", "")):
+        argv = (argv,) if isinstance(argv, str) else argv
+        x = h.ttt(*argv, env=env)
+        check("ttt %s: exit 2, unknown command, no shell error" % " ".join(repr(w) for w in argv),
+              x[0] == 2 and "unknown command:" in x[2] and "bad array subscript" not in x[2], x)
     x = h.ttt("--", "nosuchcmd", env=env)
     check("`--` before the word still ends the flags: the word is the command", x[0] == 2 and "unknown command: nosuchcmd" in x[2], x)
 
