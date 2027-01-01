@@ -55,21 +55,27 @@ NO_CHAT_MODEL = "no chat model loaded — run 'ttt load fast'"
 # What each role means, best first: the first one installed on the device wins.
 # The Qwen3-30B family comes last: it has failed to serve on a unit.
 _Q36, _Q36T = "Qwen/Qwen3.6-35B-A3B", "Qwen/Qwen3.6-35B-A3B-Turbo"
+_Q4 = "Qwen/Qwen4-35B-A3B"
 _GEMMA = "google/gemma-4-26B-A4B-it"
+# The small models, best first: `fast` loads the first one installed, and uses one that is
+# loaded. The general instruct defaults: `fast` uses one that is loaded, and `default` names it.
+SMALL = ("Qwen/Qwen3-8B", "Qwen/Qwen3-4B-Instruct-2507")
+DEFAULTS = (_Q4, _Q36T, _GEMMA)
 ROLES = {
-    "fast": (_Q36T, _GEMMA, "openai/gpt-oss-20b", "Qwen/Qwen3-8B",
-             "zai-org/GLM-4.7-Flash", "Qwen/Qwen3-4B-Instruct-2507",
-             "Qwen/Qwen3-30B-A3B-Instruct"),
+    # After the small models, the rest only serve a device that has none of them.
+    "fast": SMALL + DEFAULTS + ("openai/gpt-oss-20b", "zai-org/GLM-4.7-Flash",
+                                "Qwen/Qwen3-30B-A3B-Instruct"),
+    "default": DEFAULTS,  # `-m default` is the loaded one: see Device.resolve_model
     "smart": (_Q36, _Q36T, "Qwen/Qwen3.8-27B", _GEMMA, "openai/gpt-oss-20b",
               "Qwen/Qwen3-30B-A3B-Thinking"),
-    "coder": (_Q36T, "ornith-ai/Ornith-1.5-35B-A3B-Turbo", _Q36, "Qwen/Qwen3.8-27B",
+    "coder": (_Q4, _Q36T, "ornith-ai/Ornith-1.5-35B-A3B-Turbo", _Q36, "Qwen/Qwen3.8-27B",
               "Qwen/Qwen3-Coder-30B-A3B-Instruct-Turbo", "Qwen/Qwen3-Coder-30B-A3B-Instruct"),
     "embed": ("Qwen/Qwen3-Embedding-0.6B", "Qwen/Qwen3-Embedding-4b",
               "Qwen/Qwen3-Embedding-8b"),
     "rerank": ("Qwen/Qwen3-Reranker-0.6B", "Qwen/Qwen3-Reranker-4b",
                "Qwen/Qwen3-Reranker-8b", "tencent/R3-rerank-0.6b"),
     # Chat models that read images: `ocr` talks to them over the chat route.
-    "ocr": (_Q36T, _GEMMA, _Q36),
+    "ocr": (_Q4, _Q36T, _GEMMA, _Q36),
     "image": ("Tongyi-MAI/Z-Image-Turbo", "abenzerps/Qwen-Image-2.1-Uncensored-Quantized",
               "baidu/ERNIE-Image-Turbo", "black-forest-labs/FLUX.2-klein-4B"),
     "tts": ("Supertone/supertonic-3", "hexgrad/Kokoro-82M"),
@@ -80,7 +86,7 @@ ROLES = {
     "classify": ("vllm-sr/d3-lite", "vllm-sr/d3-edge", "vllm-sr/d3-flash", "vllm-sr/d3"),
     # Older alias names, kept so they still work.
     "35b": (_Q36, _Q36T),
-    "small": ("Qwen/Qwen3-8B", "Qwen/Qwen3-4B-Instruct-2507"),
+    "small": SMALL,
 }
 # The voices of Supertone/supertonic-3, the first choice for `tts`. Another TTS
 # model has its own; the device refuses a voice the loaded model does not have.
@@ -297,6 +303,91 @@ def printable(text):
     return re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", text)
 
 
+PICTURES = {"png": "png", "jpg": "jpeg", "jpeg": "jpeg", "webp": "webp", "gif": "gif", "bmp": "bmp"}
+
+
+def picture_kind(path):
+    """The image type that the ending of a file name means, or "": not a picture."""
+    return PICTURES.get(os.path.splitext(path)[1].lower().lstrip("."), "")
+
+
+def picture_matches(path, head):
+    """Do the first bytes of a file fit the picture type of its name?"""
+    kind = picture_kind(path)
+    if kind == "png":
+        return head.startswith(b"\x89PNG\r\n\x1a\n")
+    if kind == "jpeg":
+        return head.startswith(b"\xff\xd8\xff")
+    if kind == "gif":
+        return head.startswith((b"GIF87a", b"GIF89a"))
+    if kind == "webp":
+        return head[:4] == b"RIFF" and head[8:12] == b"WEBP"
+    if kind == "bmp":
+        return head.startswith(b"BM")
+    return True
+
+
+class Changed(Exception):
+    """A file that was checked is not that file now."""
+
+
+def identity(st):
+    """What the first read records of a file, and the second read compares: size, device, inode, mtime."""
+    return [st.st_size, st.st_dev, st.st_ino, st.st_mtime_ns]
+
+
+def open_regular(path, ident=None):
+    """The open file of a regular file, and its stat. O_NONBLOCK: a FIFO that took the file's place
+    cannot hang us. ident: what the check saw (identity); another file is Changed."""
+    import stat
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    except OSError as e:
+        if ident is None:
+            raise
+        raise Changed("%s changed since it was checked (%s)" % (printable(path), e.strerror)) from None
+    st = os.fstat(fd)
+    if ident is not None and (not stat.S_ISREG(st.st_mode) or identity(st) != list(ident)):
+        os.close(fd)
+        raise Changed("%s changed since it was checked" % printable(path))
+    if not stat.S_ISREG(st.st_mode):
+        os.close(fd)
+        raise OSError(22, "not a regular file")
+    return os.fdopen(fd, "rb"), st
+
+
+def data_url(path, kind="", ident=None):
+    """The data URL of a picture file. kind: the image type; by default the one of the file name.
+    ident: what the check saw; a file that is not that file now is Changed."""
+    import base64
+    f, _ = open_regular(path, ident)
+    with f:
+        data = base64.b64encode(f.read()).decode()
+    return "data:image/%s;base64,%s" % (kind or picture_kind(path), data)
+
+
+def attached_pictures():
+    """The pictures of --attach and @path for this call (bin/ttt checked them)."""
+    if os.environ.get("TTT_PICTURES") != "1":
+        return []
+    return [p for p in json.loads(os.environ.get("TTT_ATTACH") or "[]") if picture_kind(p)]
+
+
+def with_pictures(text):
+    """The content of a user message: the text, or the text and each attached picture."""
+    parts = []
+    sizes = dict(zip(json.loads(os.environ.get("TTT_ATTACH") or "[]"), json.loads(os.environ.get("TTT_ATTACH_SIZES") or "[]")))
+    for path in attached_pictures():
+        try:
+            parts.append({"type": "image_url", "image_url": {"url": data_url(path, ident=sizes.get(path))}})
+        except Changed as e:
+            print("ttt: --attach: %s" % e, file=sys.stderr)
+            sys.exit(2)
+        except OSError as e:
+            raise DeviceError("cannot read the picture %s: %s" % (printable(path), e.strerror), "config") from None
+    return [{"type": "text", "text": text}] + parts if parts else text
+
+
 def is_service_model(model):
     return bool(SERVICE_RE.search(model))
 DEVICES_TOML = "ttt/devices.toml"
@@ -466,17 +557,25 @@ def _vendor_key(path):
     raise DeviceError("cannot get the device key: %s failed (%s)" % (shown, why), "config")
 
 
-def _registry():
+def _registry_entries():
+    """Each [[device]] entry of devices.toml, as written: none when the file is missing; DeviceError when it cannot be read."""
     path = os.path.join(config_home(), DEVICES_TOML)
     if not os.path.exists(path):
-        return {}
+        return []
     try:
         import tomllib
         with open(path, "rb") as f:
             data = tomllib.load(f)
     except (ImportError, OSError, ValueError) as e:  # tomllib is 3.11+
         raise DeviceError("cannot read %s: %s" % (path, e), "config") from None
-    return {d["name"]: d for d in data.get("device", []) if d.get("name")}
+    entries = data.get("device", [])
+    if not isinstance(entries, list) or not all(isinstance(d, dict) for d in entries):
+        raise DeviceError("cannot read %s: device must be [[device]] tables" % path, "config")
+    return entries
+
+
+def _registry():
+    return {d["name"]: d for d in _registry_entries() if d.get("name")}
 
 
 def _vendor_units():
@@ -561,7 +660,12 @@ class Device:
     def auth_base(self):
         if self.direct:
             return self.base + "/api/v1"
-        return "http://%s/api/v1" % (os.environ.get("TIINY_AUTH_HOST") or "auth.api.tiiny")
+        if os.environ.get("TIINY_AUTH_HOST"):
+            return "http://%s/api/v1" % os.environ["TIINY_AUTH_HOST"]
+        # Same guard as mgmt: a host that is not the bridge serves /api/v1 itself.
+        if not host_only(self.addr).endswith(".tiiny"):
+            return self.base + "/api/v1"
+        return "http://auth.api.tiiny/api/v1"
 
     @property
     def auth_headers(self):
@@ -573,7 +677,9 @@ class Device:
     @property
     def direct_8800(self):
         """The model service's own port, for the routes the gateway cuts or 404s."""
-        host = host_only(self.addr) if self.direct else _vendor_address(_expand(VENDOR_DEFAULT))
+        # A host that is not the bridge is the unit itself, as in mgmt.
+        own = self.direct or not host_only(self.addr).endswith(".tiiny")
+        host = host_only(self.addr) if own else _vendor_address(_expand(VENDOR_DEFAULT))
         return "http://%s:8800" % url_host(check_address(host_only(host))) if host else ""
 
     # --- requests -------------------------------------------------------------
@@ -727,6 +833,8 @@ class Device:
         `image`, `music` and others can take the chat model out for a while and load
         it again, all under the lock. So no model is only final once we had our turn.
         """
+        if role is None and os.environ.get("TTT_PICTURES") == "1":
+            return self.require_picture_model()
         want = os.environ.get("TTT_CHAT_MODEL")     # --model on a chat command
         if want:
             return self._named_chat_model(want)
@@ -752,6 +860,27 @@ class Device:
                             % (model, role)))
             self._start_and_wait(model, lambda: model in self.chat_models())
         return model
+
+    def require_picture_model(self):
+        """The chat model for a message with a picture: --model or the agent's model,
+        else a loaded model that reads pictures, else the setting ocr.model, else the
+        role ocr. A text-only model that is loaded goes, as with `ttt ocr`; one line says so."""
+        want = os.environ.get("TTT_CHAT_MODEL")
+        if want:
+            return self._named_chat_model(want)
+        target = self.resolve_model(os.environ.get("TTT_OCR_MODEL") or "ocr")
+        loaded = self.chat_models()
+        for model in loaded:
+            if model == target or model in ROLES["ocr"]:
+                return model
+        self.require_installed(target)
+        if loaded:
+            note(printable("ttt: a picture needs a model that reads pictures; loading %s in place of %s "
+                           "(about a minute)…" % (target, ", ".join(loaded))))
+        else:
+            note(printable("no chat model loaded; loading %s (ocr) on the device…" % target))
+        self.ensure_chat_model(target)
+        return target
 
     def _named_chat_model(self, name):
         """The chat model that --model names: an id, an alias or a role. If it is
@@ -807,10 +936,30 @@ class Device:
         """The model `role` means on this device, or "" when none is installed."""
         return user_alias(role) or next((m for m in self.roles(role) if m in installed), "")
 
+    def _loaded_choice(self, role):
+        """The loaded chat model that `fast` or `default` means, or "". `default` with none
+        loaded is an error: it loads nothing. Any other role asks the device nothing."""
+        if role not in ("fast", "default"):
+            return ""
+        try:
+            loaded = self.chat_models()
+        except DeviceError:  # a failed lookup is "none loaded": the real call fails later as before
+            loaded = []
+        small = next((m for m in loaded if m in SMALL), "") if role == "fast" else ""
+        model = small or next((m for m in loaded if m in DEFAULTS), "")
+        if not model and role == "default":
+            raise DeviceError("no default chat model is loaded on %s" % self.label, "no-model")
+        return model
+
     def resolve_model(self, name):
         """A model id for a user's alias, a role name, or (unchanged) a model id."""
         if user_alias(name) or not is_role(name):
             return user_alias(name) or name
+        model = self._loaded_choice(SAME_AS.get(name, name))
+        if model:
+            _HOW[model] = "role %s (loaded)" % name
+            trace("role %s -> %s (loaded)" % (name, model))
+            return model
         model = self.pick(name, self.installed())
         if not model:
             first = self.roles(name)[0]
@@ -1319,10 +1468,15 @@ def _from_vendor_file(path, name=""):
     return Device(addr, key, source, name, vendor_config=path, selected=True)
 
 
+def is_config_path(value):
+    """Is a TTT_SELECT_CONFIG value a path (it has a separator or ends in .json), not a device name?"""
+    return bool(value) and (os.sep in value or value.endswith(".json"))
+
+
 def selected_vendor_config():
     """The vendor config file for the selected device; "" when nothing is selected."""
     sel, name = os.environ.get("TTT_SELECT_CONFIG"), os.environ.get("TTT_DEVICE")
-    if sel and (os.sep in sel or sel.endswith(".json")):
+    if is_config_path(sel):
         path = os.path.abspath(_expand(sel))
         if not os.path.isfile(path):
             raise DeviceError("--config: no such file: %s" % path, "config")

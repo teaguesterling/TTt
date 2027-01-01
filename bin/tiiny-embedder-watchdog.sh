@@ -89,9 +89,9 @@ fi
 # curl helper that never leaks the token into logs or the process list
 _curl() {
   if [ -n "$TIINY_TOKEN" ]; then
-    curl -s -H @<(printf 'Authorization: Bearer %s\n' "$TIINY_TOKEN") "$@"
+    curl -s --noproxy '*' -H @<(printf 'Authorization: Bearer %s\n' "$TIINY_TOKEN") "$@"
   else
-    curl -s "$@"
+    curl -s --noproxy '*' "$@"
   fi
 }
 

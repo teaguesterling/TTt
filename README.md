@@ -16,6 +16,8 @@ git clone https://github.com/teaguesterling/TTt.git ~/tiiny-tools
 ~/tiiny-tools/bin/ttt doctor     # checks every hop and names the one that failed
 ```
 
+Later, `ttt update` brings the checkout up to date (fast-forward only), and `ttt install` links `ttt` into `~/.local/bin`.
+
 **Nothing else to configure if you have used the vendor `tiiny` CLI.** It runs
 natively on Linux, and `tiiny scan && tiiny connect && tiiny login` writes the
 vendor config, `~/.local/tiiny/config.json`. `ttt` takes the device's address
@@ -93,6 +95,7 @@ details. `ttt do` will move to a plugin, so the help no longer lists it.
 | `-T NAME\|FILE` | Put the text in a template, at `{{input}}`. | text commands |
 | `-A NAME\|FILE` | Use an agent: a markdown file whose text is the system prompt. | the nine chat commands |
 | `-M NAME\|FILE` | Give the model tools from an MCP file. | the nine chat commands |
+| `-a FILE`, `--attach FILE` | Send a text file or a picture with the text. `@./path` in the text does the same. | `ask`, `prompt`, `dialog` |
 | `--text`, `--file`, `--batch FILE` | Give more than one input. | text commands |
 | `--json`, `--yaml` | One record for each input. | where there is one result for each input |
 | `-R` | Afterwards, load again the models that the device unloaded. | commands that load a model |

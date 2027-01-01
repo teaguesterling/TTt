@@ -30,6 +30,14 @@ CUTOFF = ("-x, --cutoff ok|warn|error|fail", "What an answer that the limit cut 
           "warn: a warning. error (the default): the warning and exit code 4; the answer is "
           "still printed. fail: as error, and no answer. -q hides the warning. The setting "
           "chat.cutoff gives the default.")
+ATTACH = ("-a, --attach FILE", "Send FILE with the text. A text file goes into the message "
+          "with its name. A picture (png, jpg, jpeg, webp, gif, bmp) goes to a model that reads "
+          "pictures; when a text-only model is loaded, ttt loads a picture model in its "
+          "place and says so. Give it more than once for more files. A word of the typed "
+          "text that starts with @./ attaches that file too (@path): a file in the current "
+          "folder or below it, no part of the path starting with a dot. Use -a for another "
+          "file. Text from stdin, --text, --file or a template, and the words after --, are "
+          "never searched for @path.")
 JSON = ("--json", "Machine-readable output.")
 OUT = ("--out FILE", "Where to write the result.")
 PLAY = ("--play", "Play the audio when it is ready.")
@@ -114,10 +122,10 @@ HELP = {
                 ("--chars N", "With --librarian: longest passage."),
                 ("--corpus FILE", "With --librarian: tiibrarian's paths file."),
                 ("--raw", "With --librarian: show the passages only."),
-                CHATMODEL, SMART, MAXTOKENS, CUTOFF, AS]),
+                ATTACH, CHATMODEL, SMART, MAXTOKENS, CUTOFF, AS]),
     "prompt": (["ttt prompt [TEXT]"],
                "Text in, text out, for pipes. Reads stdin when there is no argument." + FAST, [
-                   TEMPLATE,
+                   TEMPLATE, ATTACH,
                    ("--dialog", "Ask and answer as ttt dialog does, with its --as and --via."),
                    AS,
                    ("--as plain|rich", "With --dialog: see ttt dialog."),
@@ -168,7 +176,7 @@ HELP = {
                "the model wrote it, so a dialog also works in a pipe." + FAST, [
                    ("--out FILE", "Also write the answer to FILE. Stdout then gets it only "
                                   "with --via terminal."),
-                   TEMPLATE,
+                   TEMPLATE, ATTACH,
                    ("--as plain|rich", "plain (the default) shows the answer as written. rich "
                     "lays it out: headings, lists, tables, code. The layout comes from "
                     "duckeye, else from the Python rich module."),
@@ -381,6 +389,21 @@ HELP = {
                      ("N", "Show step N."),
                      ("--mock", "Start the mock device in a shell, with the tutorial in it. "
                                 "In the git checkout only.")]),
+    "update": (["ttt update [--check] [-v]"],
+               "Bring this git checkout up to origin/main, by fast-forward only. It prints "
+               "the old and new commit and the new subjects. It refuses, with exit 1, if "
+               "tracked files changed, the branch has commits main lacks, there is no origin "
+               "or no branch, or the fetch fails. Untracked files are never touched. On a "
+               "package install it prints how to update the package. Needs no unit and no key. "
+               "Exit codes: 0 done or current, 1 refused, 5 behind (--check).", [
+                   ("--check", "Fetch and report. Change nothing. Exit 5 if behind."),
+                   ("-v", "Show git's own text when the fetch fails.")]),
+    "install": (["ttt install [--dir DIR] [--force]"],
+                "Make ~/.local/bin/ttt a link to this checkout's bin/ttt. It says if the "
+                "folder is not in your PATH. It does not use sudo, the network or your "
+                "shell profile. Needs no unit and no key.", [
+                    ("--dir DIR", "Link in DIR, which must exist."),
+                    ("--force", "Replace a file or link that is there. Not a folder.")]),
     "doctor": (["ttt doctor"],
                "Check the whole path to the device, and that a chat model is loaded. Says "
                "what is wrong. The first lines name the account (from the vendor CLI), the "
@@ -416,6 +439,35 @@ EXAMPLES = {
 }
 
 
+def flag_table():
+    """The rows of flags.tsv: ([flag rows], {word: family}). A row is a dict of its six fields."""
+    rows, words = [], {}
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "flags.tsv")) as f:
+        for line in f:
+            if not line.strip() or line.startswith("#") or line.startswith("family\t"):
+                continue
+            fam, letter, long_, value, verbs, text = line.rstrip("\n").split("\t", 5)
+            if letter == "=":
+                words[long_] = fam
+            else:
+                rows.append(dict(family=fam, letter=letter, long=long_, value=value, verbs=verbs, help=text))
+    return rows, words
+
+
+def family_letters(cmd):
+    """The lines of the short flags of the family that `cmd` is in, from flags.tsv."""
+    rows, words = flag_table()
+    fam = words.get(cmd, "task")
+    out = []
+    for r in rows:
+        verbs = r["verbs"].split(",")
+        if r["family"] in (fam, "global") and r["letter"] != "-" and (r["family"] == "global" or "*" in verbs or cmd in verbs):
+            val = "" if r["value"] == "-" else " " + r["value"]
+            out.append(("%s, %s%s" % (r["letter"], r["long"].split("|")[0], val), r["help"]))
+    return fam, out
+
+
 def render(cmd, width):
     usage, text, flags = HELP[cmd]
     width = max(width, 20)
@@ -430,6 +482,10 @@ def render(cmd, width):
     out += wrap(text, "  ")
     for flag, desc in flags:
         out += [""] + wrap(flag) + wrap(desc, "  ")
+    fam, letters = family_letters(cmd)
+    out += ["", "Short flags (%s family)" % fam]
+    for flag, desc in letters:
+        out += wrap(flag, "  ") + wrap(desc, "    ")
     if cmd in EXAMPLES:
         out += ["", "Examples"] + ["  " + ex for ex in EXAMPLES[cmd]]
     out += [""] + wrap(COMMON)
@@ -484,7 +540,7 @@ def template_names():
 # The flags come from HELP, so help and completion cannot disagree.
 
 GLOBAL = ["-C", "--config", "--device", "-R", "--restore", "--keep", "--why", "-q", "--quiet",
-          "-v", "--verbose"]
+          "-v", "--verbose", "--version"]
 PICKS = {"--engine": ["tiiny", "rapidocr"], "--batch-format": ["lines", "jsonl", "yaml"]}
 LISTS = {"--model": "--model-list", "--voice": "--voice-list", "--engine": "--engine-list",
          "--agent": "--agent-list"}
@@ -592,11 +648,14 @@ def complete(words):
     """Candidates for the last of `words`, the one being typed. Local files only."""
     cur, before = (words[-1], words[:-1]) if words else ("", [])
     cmd, skip = None, False
+    rows, _ = flag_table()
+    takes = {sp for r in rows if r["value"] != "-" and "+front" in r["verbs"].split(",")
+             for sp in [r["letter"]] + r["long"].split("|") if sp != "-"}
     for w in before:
         if skip:
             skip = False
-        elif w in ("-C", "--config", "--device"):
-            skip = True
+        elif w in takes:
+            skip = True                     # the value of a flag before the command is not the command
         elif not w.startswith("-"):
             cmd = w
             break
@@ -610,6 +669,10 @@ def complete(words):
         if rest[0] in ("get", "set", "unset") and len(rest) == 1:
             with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config-keys.tsv")) as f:
                 return [ln.split("\t")[0] for ln in f if ln.strip() and not ln.startswith("#")]
+    if cmd == "update":
+        return ["--check", "-v"]
+    if cmd == "install":
+        return ["--dir", "--force"]
     if cmd == "tutorial":
         return ["next", "prev", "explain", "restart", "--mock"]
     if prev == "--device":

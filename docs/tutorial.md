@@ -122,6 +122,33 @@ ttt: POST /v1/chat/completions 200 1 ms
 
 `-q` hides the progress lines. The times and the model id are your unit's own, and a real unit takes longer to answer than the mock device. `ttt ask` has no memory: each call is a new question. Step 14 has the command that continues.
 
+`prompt` does the same job in a pipe. Step 4 says how the two differ.
+
+### Send a file with the question
+
+`ttt ask` can send a text file with the question. Make a small file, then give it with `-a`:
+
+```bash
+printf 'Lentil soup\n- 1 onion\n- 1 carrot\n- 200 g lentils\nCook for 30 minutes.\n' > recipe.txt
+ttt ask -a recipe.txt "how long does the recipe take?"
+```
+
+```text
+Cook the lentils with an onion and a carrot for 30 minutes. Add salt.
+```
+
+ttt puts the file after your question, as a block with its name. You can also write the file in the question, as `@./recipe.txt`:
+
+```bash
+ttt ask "is @./recipe.txt good for a Monday?"
+```
+
+```text
+Cook the lentils with an onion and a carrot for 30 minutes. Add salt.
+```
+
+A file that is not text, or is not there, is exit 2. The manual has [the rules and the pictures](manual.md#attachments-attach-and-path).
+
 ## 4. Put it in a pipe
 
 `prompt` is the form for pipes: text in, text out. A bare argument is the text, `-` or a pipe is stdin, and `--file` names a file.
@@ -135,6 +162,24 @@ printf '%s\n' "The watchdog restarts the embedder." "It checks every 60 seconds.
 - The watchdog restarts the embedder.
 - It checks every 60 seconds.
 ```
+
+**`ask` or `prompt`?** For a plain text, the two send the same request. The text is one user message, and neither keeps a history. Both print only the answer. This `ask` call does the same task as the pipe above:
+
+```bash
+ttt ask "Summarise in two bullets: $(cat notes.md)"
+```
+
+```text
+- The watchdog restarts the embedder.
+- It checks every 60 seconds.
+```
+
+The difference is in what each command adds:
+
+- `ask` is for a question that you type. It can also read more than the text you give: `--code` lets the model read a folder, and `--librarian` lets it read a document corpus. Use `ask` for a question, or when you want one of these.
+- `prompt` is for a step in a pipe. It can show the answer in a window (`--dialog`). Use `prompt` when the text comes from another command, or when a template and a pipe do the work.
+- Both read stdin when you give no text. When you give a text, they ignore stdin.
+- Both take `-T`, `-A`, `-m`, `-a`, `--file` and `--batch`. A template is the text before your input, and an agent is the system message.
 
 ## 5. Keep an instruction in a template
 
@@ -242,7 +287,26 @@ On the mock device, that line prints the fixed sentence two times. `--yaml` give
 
 `-M FILE` gives the model tools on the chat commands. The tools come from an MCP file, and each server in it is a program that `ttt` starts. An agent can name such a file with a line `mcp:`.
 
-This step has no command here: `-M` needs the `fastmcp` package, which is an extra install, so it does not run on a bare mock device. Read [Tools](manual.md#tools-m-and-an-mcp-file) in the manual before you use `-M`.
+`-M` needs the `fastmcp` package, which is an extra install: `pip install fastmcp`. The example server is `duckdb_mcp`, a DuckDB extension that gives the model SQL tools. You need the `duckdb` program, and a network the first time, because the extension is installed then. In the mock shell, the file `duckdb` names the server, so one command runs the step:
+
+```bash
+ttt -v ask -M duckdb "Run this: SELECT 6 * 7 AS answer"
+```
+
+```text
+The tool said: [{"answer":42}]
+[stderr]
+ttt: device - at <unit-ip>, key from TIINY_AUTH_KEY
+ttt: GET /v1/models 200 2 ms
+ttt: GET /v1/models 200 1 ms
+ttt: tools: database_info list_tables export describe query
+ttt: model Qwen/Qwen3-8B (the loaded chat model)
+ttt: POST /v1/chat/completions 200 1 ms
+ttt: tool query 0.0 s
+ttt: POST /v1/chat/completions 200 1 ms
+```
+
+On the mock device, the canned model calls `query` for a text with a SELECT, and the answer holds what the tool gave back. A real model writes the SQL itself. The mock shell makes `duckdb` for you. On your own unit, copy `examples/mcp-duckdb.json` to `$cfg/mcp/duckdb.json`: the example file is in a git checkout, not in the package. Then read [Tools](manual.md#tools-m-and-an-mcp-file) in the manual.
 
 ## 9. Let the model lay out choices
 
@@ -319,7 +383,7 @@ A real unit gives its own scores and its own reason. `--criteria TEXT` names wha
 
 ## 11. Pick the model, and keep the set of loaded models
 
-`-m` names the chat model: an id, or a role such as `fast` or `smart`. `--model-list` prints the installed chat models. If the named model is not loaded, `ttt` loads it and says so.
+`-m` names the chat model: an id, or a role such as `fast` or `smart`. `--model-list` prints the installed chat models. If the named model is not loaded, `ttt` loads it and says so. The role `fast` is the exception: it uses a small or default chat model that is already loaded, and loads a small model only when none is loaded. `-m default` names the loaded default model, and loads nothing.
 
 ```bash
 ttt ask --model-list
@@ -374,6 +438,73 @@ saved 5 models to <state-dir>/ttt/kitchen.models
 ```
 
 `ttt models` shows what is loaded, and `ttt fits NAME` says if a model would fit. `ttt load NAME` and `ttt unload NAME` change one model. On the mock device, `models`, `load` and `unload` reach only the `tiiny` stand-in, which does nothing.
+
+### Set what a role means
+
+A role is a list of models, best first. The first model on the list that your unit has installed wins. The role `fast` looks first at the models that are loaded: a small one, else a default one. `ttt models --aliases` shows the choice from the installed models, for each role on your unit. Here it shows the first three roles:
+
+```bash
+ttt models --aliases | head -3
+```
+
+```text
+fast    Qwen/Qwen3-8B
+smart   Qwen/Qwen3-30B-A3B-Thinking
+coder   Qwen/Qwen3-Coder-30B-A3B-Instruct
+```
+
+To change a choice, put a line `name = model id` in the file `models` in the ttt config directory. `name` is a role, or a name of your own. A role that you name takes the model that you give. A new name works after `-m` and as the `model` setting. Here `coder` gets another model, and `deep` is a new name:
+
+```bash
+cat > "$cfg/models" <<'EOF'
+deep  = Qwen/Qwen3-30B-A3B-Thinking
+coder = Qwen/Qwen3-30B-A3B-Instruct
+EOF
+ttt models --aliases | head -3
+```
+
+```text
+fast    Qwen/Qwen3-8B
+smart   Qwen/Qwen3-30B-A3B-Thinking
+coder   Qwen/Qwen3-30B-A3B-Instruct
+```
+
+`models --aliases` lists the roles only, so `deep` is not in it. Use the name with `-m`:
+
+```bash
+ttt -v -m deep ask "why is the sky blue?"
+```
+
+```text
+Rayleigh scattering: air scatters blue light more than red light.
+[stderr]
+ttt: device kitchen at <unit-ip>, key from TIINY_AUTH_KEY
+ttt: GET /v1/models 200 4 ms
+ttt: model Qwen/Qwen3-30B-A3B-Thinking (--model)
+ttt: POST /v1/chat/completions 200 1 ms
+```
+
+To use the name for every call, make it the `model` setting. `--model-list` names first the model that a call would use. `config unset` takes the setting away again:
+
+```bash
+ttt config set model deep
+ttt ask --model-list 2>/dev/null | head -1
+ttt config unset model
+ttt ask --model-list 2>/dev/null | head -1
+```
+
+```text
+Qwen/Qwen3-30B-A3B-Thinking
+Qwen/Qwen3-8B
+[stderr]
+model = deep  (<config-dir>/ttt/config)
+```
+
+- `fast` runs with reasoning off. `--think` turns it on. The setting `chat.think` does not turn it on when you name `fast`.
+- `ttt load fast` names the model that `fast` means now, so it loads no other model when a small or default model is loaded.
+- `-m` on one call wins over the setting. An agent's `model:` line wins over the setting too.
+- To undo the example, remove the two lines from `models`. `TTT_MODELS` names another file for it.
+- On a real unit, the roles show your own models, and a model that is not loaded makes `ttt` load it, as above. Use model ids that `ttt ask --model-list` or `ttt models --all` shows.
 
 ## 12. Limit and shape an answer
 

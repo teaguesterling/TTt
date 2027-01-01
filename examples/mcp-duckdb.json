@@ -1,0 +1,1 @@
+{"mcpServers": {"duckdb": {"command": "duckdb", "args": ["-no-agent", "-c", "INSTALL duckdb_mcp FROM community; LOAD duckdb_mcp; SET enable_external_access=false; SET lock_configuration=true; SELECT mcp_server_start('stdio');"]}}}

@@ -110,7 +110,7 @@ of an MCP file. `-q` hides the progress lines and `-v` shows each request. The
 
 **Model names.** `load`, `unload` and `--model` take a model id, or a role:
 `fast`, `smart`, `coder`, `embed`, `rerank`, `ocr`, `image`, `tts`, `asr`,
-`music` (also `35b`, `small`; `instruct`, `thinking`, `voice`, `speech`). A role
+`music` (also `35b`, `small`, `default`; `instruct`, `thinking`, `voice`, `speech`). The role `fast` picks in this order: a small model that is loaded (`Qwen/Qwen3-8B`, then `Qwen/Qwen3-4B-Instruct-2507`); else a loaded general instruct default (`Qwen/Qwen4-35B-A3B`, `Qwen/Qwen3.6-35B-A3B-Turbo`, `google/gemma-4-26B-A4B-it`); else the first small model that is installed, which `ttt` loads. `fast` runs with reasoning off, as with `--no-think`; `--think` on the command line wins over that, and the setting `chat.think` does not apply to `fast`. `-m default` names the loaded default chat model. If none is loaded, it fails with one line and loads nothing. Any other role
 means the first model in its preference list that the device has installed;
 `ttt models --aliases` shows which. A line in `ttt/models` in your config
 directory (`alias = model id`) wins. See
@@ -188,7 +188,7 @@ loads them again afterwards.
 **Which models stay loaded.** A model that a command loads stays loaded, in every
 command. `-R` (`--restore`) on one command, or `TTT_RESTORE=1` for all of them,
 unloads it afterwards and loads again what the device unloaded for it. A chat
-command with no chat model loaded loads one: `fast`, or `coder` for `code` and
+command with no chat model loaded loads one: `fast` (the first small model installed), or `coder` for `code` and
 `review`, or `smart` with `--think`. `ttt state save` writes the set of loaded
 models to a file for the device, and `ttt state load` returns to it.
 
@@ -285,8 +285,8 @@ venv-beside-script → venv-one-level-up → system `python3`.
   chat model** (NPU memory, not a one-model limit — the device holds several
   models at once, but a second chat model of that size does not fit beside
   the first) and it needs a device token.
-  Default model `Qwen/Qwen3.6-35B-A3B-turbo` (vision-enabled; MoE, 3B active →
-  fast). Override per-call with `--model ID`. Not every vision-capable model
+  Default model `Qwen/Qwen4-35B-A3B` (Image-Text-to-Text; on-device vision is not
+  tested here — `Qwen/Qwen3.6-35B-A3B-turbo` is the tested one). Override per-call with `--model ID`. Not every vision-capable model
   serves images here — `google/gemma-4-26B-A4B-it` does not — so stay on the
   default unless you have tested the one you want.
 - **`--engine rapidocr`** — host CPU (RapidOCR/ONNX): ~1s, free, no device, no

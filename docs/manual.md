@@ -88,6 +88,8 @@ ttt config default mytiiny
 
 With a default set, `TIINY_IP` and `TIINY_HOST` are ignored, as they are with `-C`. If a unit's address changes, run `ttt -C NAME tiiny scan` and `connect` again.
 
+`TIINY_AUTH_HOST` names the host for the unlock call. For a device that is not direct, the key goes to that host, so set it only to a host you trust.
+
 These commands are tested on a fake device only; none is captured from a unit here.
 
 The help index fits a phone screen (40 columns).
@@ -269,7 +271,7 @@ def merge(intervals):
 
 Nine commands ask a chat model: `ask`, `prompt`, `dialog`, `options`, `judge`, `decide`, `code`, `review` and `chat`. Each takes the same options.
 
-**`--think` and `--no-think`.** `--think` lets the model reason before it answers. `--no-think` turns reasoning off for one call. The setting `chat.think` (1, true, yes or on) makes `--think` the default; `--no-think` still wins for its call. `--smart` is the older name of `--think` and works as before. `--fast` is the opposite bundle: no reasoning, the normal limit and, when no chat model is loaded, the fast model. It wins over the settings `model` and `chat.think`; `--model` and an agent's model still win over it. On `code` and `review`, `--fast` replaces the coder role with the fast model. When another chat model is loaded, `--fast` does not swap it and says so in one line. Of `--think`, `--no-think` and `--fast`, the last one wins. On a command that asks no chat model, each of these flags is an error (exit 2).
+**`--think` and `--no-think`.** `--think` lets the model reason before it answers. `--no-think` turns reasoning off for one call. The setting `chat.think` (1, true, yes or on) makes `--think` the default; `--no-think` still wins for its call. `--smart` is the older name of `--think` and works as before. `--fast` is the opposite bundle: no reasoning, the normal limit and, when no chat model is loaded, the fast model (see the role `fast` under Model names). It wins over the settings `model` and `chat.think`; `--model` and an agent's model still win over it. On `code` and `review`, `--fast` replaces the coder role with the fast model. When another chat model is loaded, `--fast` does not swap it and says so in one line. Of `--think`, `--no-think` and `--fast`, the last one wins. On a command that asks no chat model, each of these flags is an error (exit 2).
 
 ```bash
 ttt ask --think "which of these two plans has the smaller risk?" --file plans.md
@@ -522,6 +524,82 @@ ttt chat: secret values removed from the text: OPENAI_API_KEY
 - An empty answer from the device is an error. ttt does not store that turn.
 - ttt does not read a thread file of more than 64 MiB.
 - `ttt chat fg` and `ttt chat bg` are kept for a later version. They do nothing now.
+
+### Attachments: `--attach` and `@path`
+
+`ask`, `prompt` and `dialog` can send a file with the text. Give the file with `-a FILE` or `--attach FILE`, or write `@path` in the text.
+
+- **A text file** goes after your text as a fenced block. The first line of the fence holds the file name. The fence is longer than each run of backticks in the file.
+- **A picture** is a file that ends in `.png`, `.jpg`, `.jpeg`, `.webp`, `.gif` or `.bmp`. It goes to a model that reads pictures. When a text-only model is loaded, ttt loads a picture model in its place and says so on stderr; `-q` hides that line. The picture model stays loaded. If a picture model is already loaded, `ask -a` keeps it, even when it is not the one that `ttt ocr` would pick; `ttt ocr` swaps to its own model.
+- **Any other file** is exit 2. For a document, use `ttt duckeye FILE | ttt ask …`.
+- **The text of all attachments in one message** is at most 1 MiB. A larger total is exit 2, before the device is asked, with one line on stderr. A picture does not count.
+- **`-a` can be given again.** The blocks follow in the order given.
+- **`@path`** is a word of the typed text that starts with `@./`, `@../`, `@/` or `@~/`. ttt replaces the word with the file name and attaches the file. Only `@./` words are read: a file in the current folder or below it, with no part of the path that starts with a dot. So `@./notes.md` and `@./src/a.py` work. `@~/…`, `@/…`, `@../…`, `@./.env` and `@./.ssh/x` are exit 2; use `-a FILE` for such a file. A mark at the end of the word (one of `. , ; : ! ? ) ] } ' "`) is cut when no file has the name with the mark, so `@./a.md?` attaches `a.md`. When a file has the mark in its name, that file is used. A word such as `@name` or `me@example.com` stays text.
+- **`@path` does not follow a link to a file.** A link as the last part of the path is exit 2, even when it points inside the folder. A link to a folder in the middle of the path is followed when its real path stays inside the current folder (and has no part that starts with a dot). The real path of the file must be inside the current folder. `@path` is exit 2 when the current folder is `/` or your home folder.
+- **`-a` may reach outside the current folder**, and follows links. Both `-a` and `@path` refuse a file on the deny list, checked on the real path after links. A home entry that is itself a link counts too: a file under `~/.ssh`, `~/.config`, `~/.codex`, `~/.pi`, `~/.gnupg`, `~/.claude`, `~/.aws`, `~/.kube`, `~/.docker`, `~/.local/tiiny`, `~/.local/share/tiiny-pcsvr`, `/root`, `/etc/borgmatic.d`, `/proc` or `/sys`; the files `~/.netrc`, `~/.git-credentials`, `~/.npmrc`, `~/.pypirc`, `~/.claude.json` (and `~/.claude.json*` backups, also when the entry is a link to another file) and `/etc/shadow`; a file under the folder that `$XDG_CONFIG_HOME`, `$TIINY_AUTH_DIR` or `$PCSVR_DIR` names, or the file that `$TIINY_TOKEN_FILE` names, the file that `$TTT_CONFIG` names, or the file that `$TTT_SELECT_CONFIG` names when its value is a path, when each is set (a value is a path when it holds a `/` or ends in `.json`; any other value is a device name); every vendor config that `devices.toml` names in `config =` (each `[[device]]` entry counts, also one with no name or a repeated name), and the one that the selected device uses; a name that ends in `.env`, `.pem`, `.key`, `.p12`, `.pfx`, `.kdbx`, `.tfvars`, `.jks`, `.keystore` or `.ppk`; a name that starts with `.env`, `id_rsa`, `id_ed25519`, `id_ecdsa` or `id_dsa`; a name that holds `token`, `secret` or `service-account` (or `service_account`) anywhere, in any case; the folders `~/.azure` and `~/.password-store`; the files `~/.vault-token`, `~/.dockercfg`, `~/.s3cfg`, `~/.boto`, `~/.terraform.d/credentials.tfrc.json`, `/etc/shadow-`, `/etc/gshadow`, `/etc/ssh/ssh_host_*_key` and the file `config` or `config.worktree` when a folder of its path is `.git` or has a name that ends in `.git` (a checkout, a bare repository, a worktree, a submodule); and the names `auth.json`, `models.json`, `credentials`, `credentials.json`, `kubeconfig`, `.pgpass`, `.my.cnf`, `.htpasswd` and `oauth.json`. That is exit 2, and the message names the rule. The check fails closed: a `devices.toml` that exists but cannot be read or parsed, one whose `device` is not a list of `[[device]]` tables, one whose `config` is not a string, or a `TTT_DEVICE` or `TTT_SELECT_CONFIG` that names no known device, is exit 2 for `-a` and `@path`, and the message names the cause. A missing `devices.toml` is not an error. A config file that does not exist is skipped, since it holds no secret: a registry device with `ip` and no vendor config works for `-a` as it does for `ask`.
+- **A file must be the same file at the second read.** ttt reads an attachment once to check it and again to send it. The identity is taken from the file that was checked, not from a new look at the name. The deny list is checked again on the open file, and once more when the message is built. The second read must find a regular file with the same size, device, inode and modification time. Else it is exit 2. So the second read finds a swapped file, or a change of size or time. It does not find an edit that keeps both. A hard link to a denied file is read by its own name, and the deny list does not see that it is the same file.
+- **A picture is checked by its first bytes.** The bytes must fit the ending of the name (PNG, JPEG, GIF, WebP or BMP). A picture that cannot be read is exit 2, before the device is asked. A picture is at most 32 MiB; a larger one is exit 2, and the file is not read.
+- **ttt reads `@path` only in the words you type as arguments.** Text that a command substitution gives (`ttt ask "$(cmd)"`) is typed text to ttt, and it is scanned like any typed word. So `@path` is limited to the current folder. Text from stdin, the value of `--text`, `--file`, `--batch` and a template is never searched; use `-a` there. `--` stops the scan: the words after it stay text, as with `--text`.
+- **A missing file, a folder or a pipe** is exit 2, before the device is asked.
+- **With many inputs** (`--batch`, or more than one `--text`), each input gets each attachment.
+- **Not with `--code`, `--path`, `--librarian`, or `-A code` and `-A librarian`.** That is exit 2. These start a helper program, and the arguments of a program can be read by other users of the computer.
+- **Other commands** (`say`, `image`, `options`, `decide`, `classify` and the rest) give exit 2 with `-a`. `ttt chat` takes `--attach` in a later version.
+
+The transcripts below are from the mock device, so the answers are canned. The first line of each block is the command; `[exit N]` is the exit code. In a real run, ttt puts the file in the message.
+
+Send one text file:
+
+```text
+$ ttt ask -a recipe.txt "how long does the recipe take?"
+```
+
+```text
+Cook the lentils with an onion and a carrot for 30 minutes. Add salt.
+```
+
+*exit 0*
+
+Name two files in the text with `@path`. The words `@./recipe.txt` and `@./menu.md` become `recipe.txt` and `menu.md`, and both files are attached:
+
+```text
+$ ttt ask "is @./recipe.txt good for @./menu.md ?"
+```
+
+```text
+Cook the lentils with an onion and a carrot for 30 minutes. Add salt.
+```
+
+*exit 0*
+
+Text from a pipe is never searched. The word `@./recipe.txt` stays text, and no file is read:
+
+```text
+$ echo "see @./recipe.txt" | ttt ask -
+```
+
+```text
+Cook the lentils with an onion and a carrot for 30 minutes. Add salt.
+```
+
+*exit 0 (the canned answer comes from the word `recipe`; no file was attached)*
+
+A file that cannot go is exit 2, and the device is not asked:
+
+```text
+$ ttt ask -a missing.txt hi
+$ ttt ask -a /bin/true hi
+$ ttt ask --code -a recipe.txt hi
+$ ttt ask "read @~/recipe.txt"
+```
+
+```text
+ttt ask: --attach: no such file: missing.txt
+ttt ask: --attach: /bin/true is not text; for a document, try: ttt duckeye FILE | ttt ask …
+ttt ask: --attach and @path do not go with --code, --path or --librarian, or an agent that is one of them
+ttt ask: --attach: @~/recipe.txt is outside the current folder; use -a FILE for such a file
+```
+
+*each command: exit 2, the message on stderr*
 
 ## Files and code
 
@@ -1229,6 +1307,23 @@ You wrote that the beans go in after the last frost.
 - With `TTT_VIA_WOOLLAMA=1`, `-M` and `--max-steps` are refused on `code`, `review`, `judge` and `decide`.
 - `--max-steps` with no tools is exit 2. `ttt ask --code` and `ttt ask --librarian` have their own tools and take no `-M`.
 
+#### An example server: `duckdb_mcp`
+
+`duckdb_mcp` is a DuckDB community extension that serves SQL tools over MCP. It is the example server of this repository, and nothing of it is copied here. `examples/mcp-duckdb.json` starts it:
+
+```
+{"mcpServers": {"duckdb": {"command": "duckdb", "args": ["-no-agent", "-c", "INSTALL duckdb_mcp FROM community; LOAD duckdb_mcp; SET enable_external_access=false; SET lock_configuration=true; SELECT mcp_server_start('stdio');"]}}}
+```
+
+Run `ttt ask -M examples/mcp-duckdb.json "..."` from a git checkout, with `fastmcp` in a Python that `ttt` finds, and `duckdb` on `PATH`. The package does not ship `examples/`. On the mock device, `ttt ask -M duckdb "Run this: SELECT 6 * 7 AS answer"` runs it, and `tests/test_mcp_example.py` checks that.
+
+- Measured (M), on DuckDB 2.0.1 and `fastmcp` 4.2.12, with a new `HOME`: the entry above installs the extension and starts the server. A `fastmcp` client sees five tools: `database_info`, `list_tables`, `export`, `describe` and `query`. `query` with `SELECT 6*7 AS answer` gave `[{"answer":42}]`.
+- Measured (M): `ttt -v ask -M duckdb` on the mock device lists the same five tools, calls `query` one time, and prints the result. The mock chooses the call. A real model was not tried.
+- `INSTALL` needs a network the first time (M). Inferred (I): the extension is kept in `~/.duckdb` of the `HOME` that the server gets, and a later start finds it there.
+- The entry sets `enable_external_access=false` and `lock_configuration=true` after the extension loads, so the model's SQL cannot read or write local files, attach a database, or change those settings. Measured (M), with and without the two settings: through `query`, `read_text`, `read_csv`, `read_blob`, `glob`, `COPY`, `ATTACH`, `INSTALL`, `LOAD` and `SET` are refused. The extension refuses them by itself, and the settings are a second guard. A tool list of five does not include a tool that runs DDL. The `export` tool gave its result back and wrote no file on disk (M, one try). Inferred (I): the extension's own checks are not a complete guard, so keep the two settings.
+- The entry opens no database file, so the data is in memory and goes with the run. Read only data that you make in the query.
+- `-no-agent` is for DuckDB 2.0. It keeps the output the same when `AI_AGENT` or `CLAUDECODE` is set.
+
 ### Many inputs: `--text`, `--file`, `--batch`
 
 The commands that take a text take more than one. `--text` and `--file` can be given again, and `--batch FILE` gives one input for each line of a file.
@@ -1429,6 +1524,35 @@ Three kinds of line have no effect, and each gives a warning with the line numbe
 A key on two lines: the later line wins, with a warning that names both lines. Before this version, the first line won.
 
 A device name with a dot whose last part starts a setting, such as `kitchen.image`, cannot have device keys. `ttt` says so.
+
+### Updating ttt
+
+```text
+$ ttt update            # bring the git checkout up to origin/main
+$ ttt update --check    # only report; change nothing
+$ ttt install           # link ~/.local/bin/ttt to this checkout
+$ ttt --version         # 0.1.0 (8bb899e)
+```
+
+`ttt update` fetches `origin` and fast-forwards to `origin/main`. It prints the old and the new short commit, then the subject of each new commit (the first 20, then a count). It changes tracked files only. It never runs `reset`, `stash`, `clean` or a forced checkout, and it never touches an untracked file. It has no timer, and no other command calls it.
+
+It refuses, prints one line that says why, and exits 1 when:
+
+- tracked files have changes;
+- the branch has commits that `main` lacks (it is not a fast-forward);
+- the checkout has no `origin`, or `HEAD` is not on a branch;
+- the fetch fails (the line does not show the remote URL; `-v` shows git's own text);
+- the checkout is not yours.
+
+A change that you pull cannot run code during the update: every `git` call turns off hooks (also those of a global `core.hooksPath`), `fsmonitor`, submodule steps and `ext::` remotes. The new `bin/ttt` runs the next time you start it.
+
+When `ttt` runs from the Debian package, `ttt update` does not fetch. It prints the line that updates the package, and exits 0.
+
+`ttt install` makes `~/.local/bin/ttt` a link to this checkout's `bin/ttt`. If the link is already right, it says `already installed`. If another link or a file is there, it says what, and stops; `--force` replaces a file or link, not a folder. `--dir DIR` uses another folder, which must exist. It tells you if the folder is not in your `PATH`. It does not use `sudo`, the network or your shell profile.
+
+`ttt --version` prints the `VERSION` file and the short commit, with `-dirty` after the commit if tracked files have changes. For the package it prints the package version.
+
+Exit codes of `update`: 0 done or current, 1 refused or failed, 2 wrong usage, **5** (`--check` only) behind `origin/main`. Codes 3 and 4 are not used by these commands.
 
 ### Tab completion
 
@@ -1675,7 +1799,7 @@ A model that a command loads stays loaded. The second run of the same command lo
 - If the device unloaded other models to fit the new one, `ttt` names them on stderr, with the `ttt load` commands that bring them back.
 - `-R` (`--restore`) on one command puts them back when that command ends. It unloads the new model, then loads the others again. This is slower: two loads on every run.
 - `TTT_RESTORE=1`, in the environment or in the ttt config file, does that on every command.
-- A chat command with no chat model loaded loads one. `ask`, `prompt`, `dialog`, `judge`, `decide` and `duckeye` load `fast`. `code` and `review` load `coder`. With `--think`, each loads `smart`.
+- A chat command with no chat model loaded loads one. `ask`, `prompt`, `dialog`, `judge`, `decide` and `duckeye` load `fast` (the first small model that is installed). `code` and `review` load `coder`. With `--think`, each loads `smart`.
 - `--keep` on one command keeps the new model for that one run, even with `TTT_RESTORE=1`. Without that setting it changes nothing, because keeping is the default.
 - `TTT_RESTORE` takes `1`, `true`, `yes` or `on`, and `0`, `false`, `no` or `off`. Any other value is an error before a model loads.
 - `ocr` is the exception: with the device engine it makes a model that reads images the loaded chat model, and `-R` does not change it back.

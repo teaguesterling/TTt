@@ -27,6 +27,11 @@ case "${1:-}" in
   tutorial) exec "$PY" "$HERE/tiiny-tutorial.py" "${@:2}";;
   tn) exec "$PY" "$HERE/tiiny-tutorial.py" next;;
 esac
+# update, install and --version need no unit and no key either. A help request goes on to the help code.
+case "${1:-}" in
+  update|install|--version)
+    case " $* " in *" -h "*|*" --help "*) ;; *) exec "$PY" "$HERE/tiiny-update.py" "$@";; esac;;
+esac
 # Completion leaves first: the words of a half-typed command line are not flags
 # for this run, and a Tab press must not wait on a device or the vendor CLI.
 case "${1:-}" in
@@ -63,20 +68,64 @@ as_check() {   # as_check FORM: exit 2 for a form that --as does not have
 }
 # Global flags, accepted before or after the subcommand. Everything after a
 # `tiiny` subcommand belongs to the vendor CLI and is left untouched.
-_args=(); AGENT_ARG=""; AGENT_LIST=0; MCP_ARGS=(); STEPS_ARG=""; STEPS_SET=0; MAXTOK_ARG=""; MAXTOK_SET=0; CUTOFF_ARG=""; CUTOFF_SET=0; _late=(); _late_raw=()
+_args=(); ATTACH=(); AGENT_ARG=""; AGENT_LIST=0; MCP_ARGS=(); STEPS_ARG=""; STEPS_SET=0; MAXTOK_ARG=""; MAXTOK_SET=0; CUTOFF_ARG=""; CUTOFF_SET=0; _late=(); _late_raw=()
 # The TTT_ names that the environment had at the start, before a flag or the config
 # file set one. `ttt config list` tells an environment value from a file value by it.
 export TTT_ENV_AT_START="${!TTT_@}"
 # Marks that only the first start of `ttt chat` gives to the second one.
 [ "${TTT_CHAT_PLANNED:-}" = "$$" ] || unset TTT_CHAT_YES TTT_KEY_NO_ENV TTT_CHAT_MARKS
+# The flag table, flags.tsv: which flag takes a value, which flag may stand before the
+# command word, and which family a command word is in. A word that is in no family is a
+# task command. tests/test_flag_families.py checks the loops below against the table.
+declare -A FLAG_VAL=() FLAG_FRONT=() FLAG_LATE=() FLAG_VENDOR=() FLAG_LONG=() FLAG_IN=() WORD_FAM=() WORD_VENDOR=()
+while IFS=$'\t' read -r _tf _tl _tg _tv _tb _th; do
+  case "$_tf" in ''|'#'*|family) continue;; esac
+  if [ "$_tl" = = ]; then
+    WORD_FAM[$_tg]="$_tf"; [ "$_tb" != vendor ] || WORD_VENDOR[$_tg]=1; continue
+  fi
+  _tn=""; [ "$_tl" = - ] || _tn="$_tl"
+  for _t in $_tn ${_tg//|/ }; do
+    FLAG_IN[$_tf:$_t]=1; FLAG_LONG[$_t]="${_tg%%|*}"
+    [ "$_tv" = - ] || FLAG_VAL[$_t]=1
+    case ",$_tb," in *,+front,*) [ "$_tf" != global ] || FLAG_FRONT[$_t]=g; [ "$_tf" != task ] || FLAG_FRONT[$_t]=t;; esac
+    case ",$_tb," in *,+late,*) FLAG_LATE[$_t]=1;; esac
+    case ",$_tb," in *,+vendor,*) FLAG_VENDOR[$_t]=1;; esac
+  done
+done < "$HERE/flags.tsv"
+_vend() { [ -n "${_args[0]:-}" ] && [ -n "${WORD_VENDOR[${_args[0]}]:-}" ]; }   # status, top, models: the vendor CLI's words
+# Step 1 and 2: read the flags before the first word, then find the family of that word.
+# A task flag before a word of a group (dev, mod, config, api) is not read with that group's
+# letters: a flag that may move behind the word (+late) does, any other one is an error.
+front_scan() {
+  local w k f fam front=()
+  while [ $# -gt 0 ]; do
+    w="$1"; k="${w%%=*}"
+    case "$w" in
+      --) return 0;;
+      -?*) [ -n "${FLAG_FRONT[$k]:-}" ] || return 0     # not ours: it is the word, as before
+           front+=("$w")
+           if [ -n "${FLAG_VAL[$k]:-}" ] && [ "$k" = "$w" ] && [ $# -gt 1 ]; then shift; fi   # the value is not the word
+           shift;;
+      *) fam=task; [ -z "$w" ] || fam="${WORD_FAM[$w]:-task}"   # an empty word is no key
+         case "$fam" in dev|mod|config|api)
+           for f in ${front[@]+"${front[@]}"}; do
+             k="${f%%=*}"
+             [ "${FLAG_FRONT[$k]}" = t ] && [ -z "${FLAG_LATE[$k]:-}" ] && [ -z "${FLAG_IN[$fam:$k]:-}" ] || continue
+             echo "ttt $fam: $f before $w is ${FLAG_LONG[$k]} (a task flag); put $fam flags after the verb" >&2; exit 2
+           done;;
+         esac
+         return 0;;
+    esac
+  done
+}
+front_scan "$@"
+#flags:begin global
 while [ $# -gt 0 ]; do
   case "$1" in
     # An agent is read before the command's role is set, so its flag is global.
     # status, top and models hand their words to the vendor CLI: not ours there.
     -A|--agent|--agent=*|--agent-list)
-      case "${_args[0]:-}" in
-        status|top|models) _args+=("$1"); shift; continue;;
-      esac
+      if _vend; then _args+=("$1"); shift; continue; fi
       case "$1" in
         --agent-list) AGENT_LIST=1; shift;;
         --agent=*) AGENT_ARG="${1#*=}"; shift;;
@@ -86,9 +135,7 @@ while [ $# -gt 0 ]; do
     # Tools: -M names an MCP file (repeatable), --max-steps how often the model is
     # asked. Both are read here, so `decide`, which has its own parser, takes them too.
     -M|--mcp|--mcp=*|--max-steps|--max-steps=*)
-      case "${_args[0]:-}" in
-        status|top|models) _args+=("$1"); shift; continue;;
-      esac
+      if _vend; then _args+=("$1"); shift; continue; fi
       case "$1" in
         --mcp=*) MCP_ARGS+=("${1#*=}"); shift;;
         --max-steps=*) STEPS_ARG="${1#*=}"; STEPS_SET=1; shift;;
@@ -96,11 +143,17 @@ while [ $# -gt 0 ]; do
            if [ "$1" = --max-steps ]; then STEPS_ARG="$2"; STEPS_SET=1; else MCP_ARGS+=("$2"); fi
            shift 2;;
       esac;;
+    # A file for the message. Read here, so each command can say that it takes none.
+    -a|--attach|--attach=*)
+      if _vend; then _args+=("$1"); shift; continue; fi
+      case "$1" in
+        --attach=*) ATTACH+=("${1#*=}"); shift;;
+        *) [ -n "${2:-}" ] || { echo "ttt: $1 needs a value" >&2; exit 2; }
+           ATTACH+=("$2"); shift 2;;
+      esac;;
     # The limit of an answer. Read here, so `decide`, which has its own parser, takes it too.
     --max-tokens|--max-tokens=*)
-      case "${_args[0]:-}" in
-        status|top|models) _args+=("$1"); shift; continue;;
-      esac
+      if _vend; then _args+=("$1"); shift; continue; fi
       case "$1" in
         --max-tokens=*) MAXTOK_ARG="${1#*=}"; shift;;
         *) [ $# -ge 2 ] || { echo "ttt: --max-tokens needs a value" >&2; exit 2; }
@@ -109,9 +162,7 @@ while [ $# -gt 0 ]; do
       MAXTOK_SET=1;;
     # What a cut answer does. Read here for the same reason.
     -x|--cutoff|--cutoff=*)
-      case "${_args[0]:-}" in
-        status|top|models) _args+=("$1"); shift; continue;;
-      esac
+      if _vend; then _args+=("$1"); shift; continue; fi
       case "$1" in
         --cutoff=*) CUTOFF_ARG="${1#*=}"; shift;;
         *) [ $# -ge 2 ] || { echo "ttt: $1 needs a value" >&2; exit 2; }
@@ -124,9 +175,7 @@ while [ $# -gt 0 ]; do
     # -m is written as --model here, so no parser needs to learn it. The words of
     # status, top and models are the vendor CLI's and stay as typed.
     -m|--model|--model=*|--model-list|-T|--template|--template=*|--smart|--think|--no-think|--fast)
-      case "${_args[0]:-}" in
-        status|top|models) _args+=("$1"); shift; continue;;
-      esac
+      if _vend; then _args+=("$1"); shift; continue; fi
       case "$1" in
         -m|--model|-T|--template)
           [ $# -ge 2 ] || { echo "ttt: $1 needs a value" >&2; exit 2; }
@@ -151,10 +200,9 @@ while [ $# -gt 0 ]; do
     # status, top and models hand their extra arguments to the vendor CLI, which
     # has a --verbose of its own: after one of those names, these two are not ours.
     -q|--quiet|-v|--verbose)
-      case "${_args[0]:-}" in
-        status|top|models) _args+=("$1");;
-        *) case "$1" in -q|--quiet) export TTT_QUIET=1;; *) export TTT_VERBOSE=1;; esac;;
-      esac
+      if _vend; then _args+=("$1")
+      else case "$1" in -q|--quiet) export TTT_QUIET=1;; *) export TTT_VERBOSE=1;; esac
+      fi
       shift;;
     # The rest is the command's, whatever it looks like. The mark stays in, so the
     # command's own parser also stops there; before the command it has no work left.
@@ -167,10 +215,11 @@ while [ $# -gt 0 ]; do
     *) _args+=("$1"); shift;;
   esac
 done
+#flags:end global
 if [ ${#_late[@]} -gt 0 ]; then
   [ ${#_args[@]} -gt 0 ] || { echo "ttt: ${_late_raw[0]} needs a command behind it" >&2; exit 2; }
-  case "${_args[0]}" in
-    status|top|models) _args=("${_args[0]}" "${_late_raw[@]}" "${_args[@]:1}");;
+  case "${_args[0]:+${WORD_VENDOR[${_args[0]}]:-}}" in
+    1) _args=("${_args[0]}" "${_late_raw[@]}" "${_args[@]:1}");;
     *)
       # These leave before ttt's flag parser and have no such flag: refuse here.
       for _w in "${_late[@]}"; do
@@ -457,8 +506,12 @@ missing() { echo "ttt $cmd: needs $1 — $2" >&2; exit 3; }
 # One chat round trip: device_chat "<text>" [<caller>] [<max_tokens>] -> answer.
 # Thinking is off, and an empty reply is an error rather than an empty answer.
 device_chat() {
-  FULL="$1" WHO="${2:-prompt}" MAXTOK="${3:-}" THINK="$SMART" tlx - <<'PYEOF'
+  # The Python body is stdin, so the message goes in on fd 3, a pipe: no file, and
+  # no environment string, which Linux caps at 128 KiB.
+  WHO="${2:-prompt}" MAXTOK="${3:-}" THINK="$SMART" tlx - 3< <(printf '%s' "$1") <<'PYEOF'
 import os, tiinylib as t
+with os.fdopen(3, encoding="utf-8", errors="surrogateescape") as _f:
+    FULL = _f.read()
 
 def go():
     d = t.resolve()
@@ -466,8 +519,8 @@ def go():
     limit = t.max_tokens(int(os.environ["MAXTOK"] or (16384 if think else 1200)))
     if t.tools_on():     # -M, or an agent with tools: the same question, through the tool loop
         d.require_chat_model()
-        return print(t.tools_answer([{"role": "user", "content": os.environ["FULL"]}], limit, think))
-    print(d.ask(os.environ["FULL"], d.require_chat_model(), limit, think=think))
+        return print(t.tools_answer([{"role": "user", "content": t.with_pictures(FULL)}], limit, think))
+    print(d.ask(t.with_pictures(FULL), d.require_chat_model(), limit, think=think))
 
 t.run(os.environ["WHO"], go)
 PYEOF
@@ -580,6 +633,8 @@ Device
   tiiny ARGS    run the vendor CLI
   completion    Tab completion, bash
   tutorial      a guided first session
+  update        update ttt (git or deb)
+  install       link ttt into your PATH
 
 Options
   -C, --config NAME|FILE
@@ -618,6 +673,7 @@ Environment
 Exit codes
   0 ok          1 failed
   2 bad usage   3 something missing
+  5 update --check: behind
 
 Examples
   ttt ask "why is the sky blue?"
@@ -776,7 +832,10 @@ except ValueError as e:
 fi
 steps_need_tools() { echo "ttt $cmd: --max-steps is for a command that runs tools (-M, an agent with tools, or ask --code)" >&2; exit 2; }
 
-# These take their own flags, so they leave before ttt's flag parser.
+# These take their own flags, so they leave before ttt's flag parser. They take no file either.
+case "$cmd" in decide|classify)    # the flag parser above has read -a; its text after -- is not a flag
+  [ ${#ATTACH[@]} -eq 0 ] || { echo "ttt $cmd: --attach (-a) is for ask, prompt and dialog" >&2; exit 2; };;
+esac
 if [ "$cmd" = tiiny ]; then tlx "$HERE/tiinylib.py" tiiny "$@"; fi
 if [ "$cmd" = decide ]; then
   [ "$STEPS_SET" = 0 ] || [ ${#MCP_FILES[@]} -gt 0 ] || steps_need_tools
@@ -838,7 +897,8 @@ ERRORS=0; N_ARG=""; POST_ARG=""; SESSION_ARG=""; VOICE_ARG=""; LANG_ARG=""; PLAY
 CHOICES=(); PICK_OTHER=0; PICK=0
 TEXT_ARGS=(); FILE_ARGS=(); BATCH_ARG=""; BATCH_FORMAT=""; YAML=0
 AS_ARG=""; VIA_ARG=""; OPEN=0; LIBRARIAN=0; TOPK_ARG=""; RAW=0; CHARS_ARG=""; CORPUS_ARG=""; CODE=0; PATH_SET=0; JSON=0; ALIASES=0
-THREAD_ARG=""; THREAD_SET=0; DASH_FIRST=0
+THREAD_ARG=""; THREAD_SET=0; DASH_FIRST=0; SCAN_N=-1
+#flags:begin command
 while [ $# -gt 0 ]; do
   # -t names the thread of ttt chat: a number, +, +NAME, -, a name or a path.
   case "$cmd:$1" in
@@ -858,15 +918,9 @@ while [ $# -gt 0 ]; do
       [ "$TTT_CHAT_TRUST" != all ] || export TTT_CHAT_YES=1; shift 2; continue;;
   esac
   # status, top and models hand their words to the vendor CLI. The flags that
-  # came with `ttt options` are not ours there: the word stays, and its value
-  # follows as the next word.
-  case "$cmd:$1" in
-    status:-T|top:-T|models:-T|status:--template*|top:--template*|models:--template*|\
-    status:--choices*|top:--choices*|models:--choices*|\
-    status:--other|top:--other|models:--other|status:--pick|top:--pick|models:--pick|\
-    status:--batch*|top:--batch*|models:--batch*|status:--yaml|top:--yaml|models:--yaml)
-      ARGS+=("$1"); shift; continue;;
-  esac
+  # came with `ttt options` (+vendor in flags.tsv) are not ours there: the word stays,
+  # and its value follows as the next word.
+  if [ -n "$cmd" ] && [ -n "${WORD_VENDOR[$cmd]:-}" ] && [ -n "${1%%=*}" ] && [ -n "${FLAG_VENDOR[${1%%=*}]:-}" ]; then ARGS+=("$1"); shift; continue; fi
   case "$1" in
     --dialog) DIALOG=1; shift;;
     --json) JSON=1; shift;;
@@ -943,10 +997,48 @@ while [ $# -gt 0 ]; do
     --model-list) LIST_ARG=model; shift;;
     --engine-list) LIST_ARG=engine; shift;;
     --) shift; [ ${#ARGS[@]} -gt 0 ] || DASH_FIRST=1
+        SCAN_N=${#ARGS[@]}         # the words after -- are text: no @path in them
         ARGS+=("$@"); break;;      # the rest is text, also a word like --play
     *) ARGS+=("$1"); shift;;
   esac
 done
+#flags:end command
+# --attach FILE and the @path words of the typed text. The files are checked
+# here, before the device is asked; each message gets them from attach_text.
+# Only ARGS is searched for @path: text from stdin, --text, --file, --batch or a
+# template never names a file to read.
+unset TTT_ATTACH TTT_ATTACH_SIZES TTT_PICTURES
+case "$cmd" in
+  ask|prompt|dialog)
+    _a=(); for _w in ${ATTACH[@]+"${ATTACH[@]}"}; do _a+=("--attach=$_w"); done
+    _scan=(); [ "$SCAN_N" -lt 0 ] || _scan=("--scan=$SCAN_N")
+    _a+=(${_scan[@]+"${_scan[@]}"})
+    _out="$("$PY" "$HERE/tiiny-attach.py" files "$cmd" ${_a[@]+"${_a[@]}"} -- ${ARGS[@]+"${ARGS[@]}"})" || exit $?
+    { IFS= read -r TTT_ATTACH; IFS= read -r _n; IFS= read -r TTT_ATTACH_SIZES; } <<<"$_out"
+    export TTT_ATTACH_SIZES
+    # A picture goes to a model that reads pictures (tiinylib.require_picture_model).
+    [ "${_n:-0}" = 0 ] || export TTT_PICTURES=1
+    # The helpers of these three get the question on their command line, which
+    # other users of the machine can read. No content of a file goes there.
+    if [ "$TTT_ATTACH" != "[]" ] && [ "$cmd" = ask ] \
+       && { [ "$CODE" = 1 ] || [ "$PATH_SET" = 1 ] || [ "$LIBRARIAN" = 1 ] || [ -n "$AGENT_BUILTIN" ]; }; then
+      echo "ttt ask: --attach and @path do not go with --code, --path or --librarian, or an agent that is one of them" >&2; exit 2
+    fi
+    if [ "$TTT_ATTACH" != "[]" ] && [ ${#ARGS[@]} -gt 0 ]; then
+      exec {_wfd}< <("$PY" "$HERE/tiiny-attach.py" words ${_scan[@]+"${_scan[@]}"} "${ARGS[@]}"); _wpid=$!
+      mapfile -d '' -t ARGS <&"$_wfd"; exec {_wfd}<&-
+      wait "$_wpid" || exit 2             # the helper has said why; words are never cut and sent
+    fi
+    export TTT_ATTACH;;
+  chat) [ ${#ATTACH[@]} -eq 0 ] || { echo "ttt chat: --attach (-a) is not built for ttt chat yet" >&2; exit 2; };;
+  status|top|models) ;;
+  *) [ ${#ATTACH[@]} -eq 0 ] || { echo "ttt $cmd: --attach (-a) is for ask, prompt and dialog" >&2; exit 2; };;
+esac
+# The text of a message, with the attached files after it.
+attach_text() {
+  if [ "${TTT_ATTACH:-[]}" = "[]" ]; then printf '%s' "$1"; return 0; fi
+  printf '%s' "$1" | "$PY" "$HERE/tiiny-attach.py" blocks
+}
 # --think and --no-think belong to the commands that ask a chat model. On another
 # command the flag was once taken without a word, so say it.
 if [ -n "$THINK_FLAG" ] && [ "$CHAT_CMD" = 0 ]; then
@@ -1026,7 +1118,10 @@ if [ "$cmd" = chat ] && [ "${TTT_CHAT_PLANNED:-}" != "$$" ] && [ -z "$LIST_ARG" 
   exec "$0" "${_again[@]}"
 fi
 # The setting chat.think turns reasoning on when no flag of the call said yes or no.
-if [ -z "$THINK_FLAG" ] && [ "$CHAT_CMD" = 1 ] && [ "${TTT_CHAT_THINK:-0}" = 1 ]; then SMART=1; fi
+# The role fast runs with reasoning off, so the setting does not turn it on there; --think does.
+_named="${MODEL_ARG:-${TTT_CHAT_MODEL:-${TTT_DEFAULT_MODEL:-}}}"
+if [ -z "$THINK_FLAG" ] && [ "$CHAT_CMD" = 1 ] && [ "${TTT_CHAT_THINK:-0}" = 1 ] \
+    && [ "$_named" != fast ] && [ "$_named" != instruct ]; then SMART=1; fi
 # All the words of a chat call are one message.
 if [ "$cmd" = chat ] && [ ${#ARGS[@]} -gt 1 ]; then ARGS=("${ARGS[*]}"); fi
 
@@ -1070,7 +1165,7 @@ fill_template() {
   printf '%s' "$full"
 }
 [ -n "$TEMPLATE_ARG" ] || TEMPLATE_ARG="$AGENT_TEMPLATE"   # -T wins over the agent's template:
-case "$cmd" in status|top|models) ;; *) template_path; TEMPLATE_ARG="$TEMPLATE_FILE";; esac
+{ [ -n "$cmd" ] && [ -n "${WORD_VENDOR[$cmd]:-}" ]; } || { template_path; TEMPLATE_ARG="$TEMPLATE_FILE"; }
 
 # Where a person picks one option: --via, or the first that works (zenity,
 # tkinter, the terminal). This runs before the device is asked anything.
@@ -1158,7 +1253,8 @@ fi
 # woollama it has no effect: the route names the model there.
 if [ "$CHAT_CMD" = 1 ]; then
   if [ -n "$MODEL_ARG" ]; then export TTT_CHAT_MODEL="$MODEL_ARG"
-  elif [ -z "${TTT_CHAT_MODEL:-}" ] && [ "$SMART" != 1 ] && [ "$FAST" != 1 ] && [ -n "${TTT_DEFAULT_MODEL:-}" ] \
+  elif [ -z "${TTT_CHAT_MODEL:-}" ] && [ "$SMART" != 1 ] && [ "$FAST" != 1 ] && [ "${TTT_PICTURES:-0}" != 1 ] \
+      && [ -n "${TTT_DEFAULT_MODEL:-}" ] \
       && ! { [ "${TTT_VIA_WOOLLAMA:-0}" = 1 ] && case "$cmd" in code|review|judge) true;; *) false;; esac; }; then
     export TTT_CHAT_MODEL="$TTT_DEFAULT_MODEL" TTT_MODEL_SOURCE="${TTT_DEFAULT_MODEL_SOURCE:-}"
   fi
@@ -1224,7 +1320,7 @@ esac
 if [ "$SMART" = 1 ] && [ -n "${TTT_CHAT_ROLE:-}" ]; then export TTT_CHAT_ROLE=smart; fi
 if [ "$FAST" = 1 ] && [ -n "${TTT_CHAT_ROLE:-}" ]; then export TTT_CHAT_ROLE=fast; fi
 # --fast stops no model, as --think stops none: a swap takes minutes. It says so.
-if [ "$FAST" = 1 ] && [ -n "$KEY" ] && [ -z "${TTT_CHAT_MODEL:-}" ]; then
+if [ "$FAST" = 1 ] && [ -n "$KEY" ] && [ -z "${TTT_CHAT_MODEL:-}" ] && [ "${TTT_PICTURES:-0}" != 1 ]; then
   case "$cmd" in
     ask|code|review)
       LM="$(require_model "$cmd")" || exit 1
@@ -1256,6 +1352,7 @@ case "$cmd" in
   ask)
     ASK_Q="$(payload_text 'ttt ask "<question>" | FILE | -   [--code [DIR]] [--librarian] [--smart]')"
     ASK_Q="$(fill_template "$ASK_Q")"
+    ASK_Q="$(attach_text "$ASK_Q")" || exit 2
     ARGS=("$ASK_Q")
     # --librarian answers from a tiibrarian corpus instead of from code. LOOSE:
     # the retrieval is exact (NPU embeddings, two-stage vector search) but the
@@ -1716,14 +1813,12 @@ PYEOF
         need_device
         OCR_MODEL="$(resolve_model "${MODEL_ARG:-${TTT_OCR_MODEL:-ocr}}")" || exit 1
         IMG="$IMG" MODEL="$OCR_MODEL" OUT="$OUT_ARG" tlx - <<'PYEOF'
-import os,sys,base64, tiinylib as t
+import os,sys, tiinylib as t
 img=os.environ["IMG"]; out=os.environ.get("OUT",""); model=os.environ["MODEL"]
-ext=os.path.splitext(img)[1].lower().lstrip(".")
-mime={"jpg":"jpeg","jpeg":"jpeg","png":"png","webp":"webp","gif":"gif","bmp":"bmp"}.get(ext,"png")
-b=base64.b64encode(open(img,"rb").read()).decode()
+url=t.data_url(img, t.picture_kind(img) or "png")      # the same table and URL as --attach
 messages=[{"role":"user","content":[
     {"type":"text","text":"Transcribe ALL text in this image exactly, preserving line breaks and reading order. Output only the transcribed text, nothing else."},
-    {"type":"image_url","image_url":{"url":f"data:image/{mime};base64,{b}"}}]}]
+    {"type":"image_url","image_url":{"url":url}}]}]
 
 def go():
     d=t.resolve()
@@ -2353,6 +2448,7 @@ PYEOF
     fi
     if [ -z "$QTEXT" ]; then echo "ttt prompt: nothing to ask" >&2; exit 1; fi
     FULL="$(fill_template "$QTEXT")"
+    FULL="$(attach_text "$FULL")" || exit 2
     PMODEL="$(require_model "$cmd")" || exit 1
     # Same round trip as a general `ttt ask` — see device_chat, which also
     # refuses to pass off an empty reply from a thinking model as an answer.
@@ -2407,7 +2503,7 @@ PYEOF
       # No fixed address is tried: the key goes only to the resolved device.
       # For the USB link, set TIINY_LOGS_BASE.
       logs_code() {
-        code="$(curl -s -m 6 --connect-timeout 2 -o /dev/null -w '%{http_code}' "$1/model-logs/sessions" \
+        code="$(curl -s --noproxy '*' -m 6 --connect-timeout 2 -o /dev/null -w '%{http_code}' "$1/model-logs/sessions" \
                 -H @<(bearer) 2>/dev/null || true)"
         if [ "$code" = "401" ]; then refused=2; fi
         [ "$code" = "200" ]
@@ -2430,7 +2526,7 @@ PYEOF
       echo "ttt logs: no route to the device's log API (tried TIINY_LOGS_BASE and ${MGMT}, and the device's :8800 if that answered 404)" >&2
       exit 1
     fi
-    SID="${SESSION_ARG:-$(curl -s -m 15 "${LOGS}/model-logs/sessions" -H @<(bearer) 2>/dev/null \
+    SID="${SESSION_ARG:-$(curl -s --noproxy '*' -m 15 "${LOGS}/model-logs/sessions" -H @<(bearer) 2>/dev/null \
       | "$PY" -c "
 import json,sys
 try: items=json.load(sys.stdin).get('items') or []
@@ -2456,7 +2552,7 @@ print(run[0]['session_id'] if run else '')" 2>/dev/null)}"
     URL="${LOGS}/model-logs/sessions/${SID}/entries?order=desc&limit=${N_ARG:-40}"
     if [ -n "$Q" ]; then URL="$URL&q=$("$PY" -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1]))" "$Q")"; fi
     if [ "$ERRORS" = 1 ]; then URL="$URL&level=error"; fi
-    curl -s -m 30 "$URL" -H @<(bearer) | "$PY" -c "
+    curl -s --noproxy '*' -m 30 "$URL" -H @<(bearer) | "$PY" -c "
 import json,sys
 try: d=json.load(sys.stdin)
 except Exception: sys.exit('ttt logs: unparseable response from the device')
