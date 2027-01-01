@@ -143,6 +143,15 @@ def records():
     check("a --json record shows no C1 character, bidi or line-separator mark (F1)",
           r[0] == 0 and not [ch for ch in r[1] if ch in BAD + "\u2028"], (r[0], bad_in(r[1]), r[1][:200]))
     check("and it reads back as the same text", [x.get("result") for x in rows] == [raw, raw], rows)
+    for text in ("a\x9bb", "a\u202eb", "a\u200bb", "a\u2066b", "a\ufeffb"):
+        y = tc.Chat(reply=[text, "B"])
+        r = y.ttt("ask", "--text", "a", "--text", "b", "--yaml")
+        back = tc.Chat(reply=["X", "Y"])
+        r2 = back.ttt("ask", "--batch", "-", "--batch-format", "yaml", stdin=r[1])
+        check("a --yaml record of %s shows no such character and reads back the same" % ascii(text),
+              r[0] == 0 and not [ch for ch in r[1] if ch in BAD + "\u2028"] and r2[0] == 0
+              and [m["content"] for q in back.sent()[:1] for m in [{"content": x[1]} for x in q]] == [text],
+              (r, r2, back.sent()))
 
 
 def errors():
