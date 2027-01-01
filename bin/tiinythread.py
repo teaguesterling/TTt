@@ -29,7 +29,7 @@ class ChatError(Exception):
     """A message for the person. `code` is 2 for a usage error, else 1."""
 
     def __init__(self, message, code=1):
-        super().__init__(message)
+        super().__init__(tiinylib.printable(str(message), lines=True))   # it may carry a path or a name
         self.code = code
 
 

@@ -21,7 +21,7 @@ import tiinythread as th  # noqa: E402
 
 
 def shown(thread):
-    return thread.path if thread.is_file else thread.name
+    return t.printable(thread.path if thread.is_file else thread.name)
 
 
 def given():
@@ -119,7 +119,7 @@ UNSET = {"agent": "agent", "model": "model", "smart": "smart", "think": "smart",
 def status(thread):
     _, settings, messages = thread.read()
     turns = sum(1 for m in messages if m["role"] == "user")
-    out = ["thread: %s" % shown(thread), "file: %s" % thread.path]
+    out = ["thread: %s" % shown(thread), "file: %s" % t.printable(thread.path)]
     for key in th.KEYS:
         if settings.get(key):
             value = settings[key]
@@ -180,9 +180,9 @@ def listed(root, scope, words):
     if words not in ([], ["--all"]):
         raise words_error("list", "--all and nothing else", words)
     for row in th.listing(root, scope, every=bool(words)):
-        print("%s %s  %d turn%s%s" % ("*" if row["current"] else " ", row["name"], row["turns"],
+        print("%s %s  %d turn%s%s" % ("*" if row["current"] else " ", t.printable(row["name"]), row["turns"],
                                      "" if row["turns"] == 1 else "s",
-                                     "  (%s)" % row["scope"] if words else ""))
+                                     "  (%s)" % t.printable(str(row["scope"])) if words else ""))
 
 
 def save(root, scope, words):
@@ -246,7 +246,7 @@ def delete(root, scope, words):
         raise words_error("delete", "one thread at most", words)
     thread = named(root, scope, words[0] if words else None)
     if thread.is_file:
-        raise th.ChatError("%s is a file of yours, not a thread in ttt's store; rm removes it" % thread.path, 2)
+        raise th.ChatError("%s is a file of yours, not a thread in ttt's store; rm removes it" % t.printable(thread.path), 2)
     os.unlink(thread.path)
     th.forget(root, scope, thread)
     t.note("ttt chat: deleted the thread %s" % thread.name)

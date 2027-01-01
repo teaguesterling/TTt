@@ -285,9 +285,52 @@ def fill_template(text):
     return full if full != template else template + "\n\n" + text
 
 
-def printable(text):
-    """Replace control characters, so device or model text cannot drive the terminal."""
-    return re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", text)
+# Characters that turn the text direction, hide text or split lines. ZWNJ and ZWJ (U+200C,
+# U+200D) stay: emoji sequences and Persian or Indic words are spelled with them.
+MARKS = re.compile("[\u061c\u200b\u200e\u200f\u202a-\u202e\u2028\u2029\u2066-\u2069\ufeff]")
+# An escape sequence in full: OSC (to BEL or ESC \), CSI, DCS/SOS/PM/APC (to ESC \), two-byte.
+ESCAPES = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]"
+                     r"|\x1b[PX^_][^\x1b]*\x1b\\|\x1b[ -/]*[0-OQ-WYZ\\`-~]")
+# The start of a sequence that more text can still finish.
+UNFINISHED = re.compile(r"\x1b(?:\][^\x07\x1b]*\x1b?|\[[0-?]*[ -/]*|[PX^_][^\x1b]*\x1b?|[ -/]*)")
+HOLD = 256      # a sequence longer than this is not held back: its ESC goes, the rest is plain text
+
+
+def printable(text, lines=False):
+    """Text that cannot drive the terminal. One line (the default): control characters
+    become a space. `lines=True`, for model text: escape sequences go whole, newline and
+    tab stay, the other controls (and CR) go. Both drop bidi and zero-width marks."""
+    if not lines:
+        return MARKS.sub("", re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", text))
+    cleaner = Clean()
+    return cleaner.feed(text) + cleaner.flush()
+
+
+class Clean:
+    """`printable(lines=True)` for text that comes in pieces: `feed` each piece, `flush` at the
+    end. The start of a sequence that the next piece may finish is held back until it does."""
+
+    def __init__(self):
+        self.held = ""
+
+    def feed(self, piece):
+        text, self.held = self.held + piece, ""
+        at = text.find("\x1b")
+        while at >= 0:
+            found = ESCAPES.match(text, at)
+            if found:
+                at = text.find("\x1b", found.end())
+            elif len(text) - at <= HOLD and UNFINISHED.fullmatch(text, at):
+                text, self.held = text[:at], text[at:]
+                break
+            else:
+                at = text.find("\x1b", at + 1)
+        text = ESCAPES.sub("", text)
+        return MARKS.sub("", re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", text))
+
+    def flush(self):
+        self.held = ""      # a sequence that never ended is dropped
+        return ""
 
 
 PICTURES = {"png": "png", "jpg": "jpeg", "jpeg": "jpeg", "webp": "webp", "gif": "gif", "bmp": "bmp"}
@@ -1367,7 +1410,7 @@ def stream_reply(messages, max_tokens, route="", smart=False, into=None):
     gets the text of the answer, for a caller that keeps it.
     """
     if tools_on() and not route:
-        answer = tools_answer(messages, max_tokens, None if smart else False)
+        answer = printable(tools_answer(messages, max_tokens, None if smart else False), lines=True)
         print(answer)
         if into is not None:
             into.append(answer)
@@ -1377,11 +1420,12 @@ def stream_reply(messages, max_tokens, route="", smart=False, into=None):
     got = []
 
     hold = cutoff() == "fail"      # nothing is shown before the end says that the answer is whole
+    cleaner = Clean()
 
     def show(piece):
         got.append(piece)
         if not hold:
-            sys.stdout.write(piece)
+            sys.stdout.write(cleaner.feed(piece))
             sys.stdout.flush()
 
     try:
@@ -1392,11 +1436,11 @@ def stream_reply(messages, max_tokens, route="", smart=False, into=None):
             print()  # keep the error off the end of the partial reply
         raise
     if hold and finish != "length":
-        sys.stdout.write("".join(got))
+        sys.stdout.write(printable("".join(got), lines=True))
     if not hold or finish != "length":
         print()
     if into is not None:
-        into.append("".join(got))
+        into.append(printable("".join(got), lines=True))
     return finish
 
 

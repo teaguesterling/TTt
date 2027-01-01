@@ -16,6 +16,7 @@ Stdlib only, and no tiinylib: this starts for a second input, before the device.
 import argparse
 import json
 import os
+import re
 import sys
 
 
@@ -131,9 +132,18 @@ def from_record(doc):
     return of_record(row)
 
 
+def hidden():
+    """The characters that a record escapes: C1 (and DEL) and the marks of tiinylib.MARKS."""
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    import tiinylib
+    return re.compile("[\x7f-\x9f]|" + tiinylib.MARKS.pattern)
+
+
 def as_block(text):
     """Can a YAML block scalar hold `text` and give it back the same?"""
     if not text or text != text.strip("\n"):
+        return False
+    if hidden().search(text):       # a block would print it raw; JSON text escapes it
         return False
     for ln in text.split("\n"):
         if ln != ln.rstrip(" \t"):
@@ -152,7 +162,9 @@ def yaml_value(value):
 
 def record_text(form, row):
     if form == "json":
-        return json.dumps(row, ensure_ascii=False)
+        # The record keeps the answer whole, but a line of it must not drive a terminal:
+        # the characters of hidden() go out as \\uXXXX, which JSON reads back.
+        return hidden().sub(lambda m: "\\u%04x" % ord(m.group()), json.dumps(row, ensure_ascii=False))
     return "\n".join("%s: %s" % (k, row[k] if k == "n" else json.dumps(row[k]) if k == "label"
                                  else yaml_value(row[k])) for k in KEYS if k in row)
 
