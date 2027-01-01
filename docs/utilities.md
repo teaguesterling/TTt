@@ -148,7 +148,8 @@ chat model, so the device unloads models to load it. `ttt image` says so first,
 and after the picture is written it names every model the device unloaded. The
 image model stays loaded. With `-R` (`--restore`), `ttt` unloads the image model
 and loads the others again; if that fails, the picture is still written, and the
-error says where. The vendor `tiiny` CLI renders the picture with the key in its vendor
+error says where. If the device drops the image model before the picture is
+done, `ttt` loads it again and tries once more. The vendor `tiiny` CLI renders the picture with the key in its vendor
 config file, so `TIINY_AUTH_KEY` does not reach it.
 
 **`say` and `listen`.** Speech synthesis needs a TTS model resident — the

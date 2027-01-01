@@ -907,6 +907,11 @@ class Device:
         except DeviceError:
             return None
 
+    def dropped(self, model):
+        """True when the device says that `model` is not loaded; False when it cannot say."""
+        up = self._running_or_none()
+        return up is not None and model not in up
+
     def installed(self):
         """Ids of every model downloaded to the device."""
         d = self.api("/models/", timeout=15)
