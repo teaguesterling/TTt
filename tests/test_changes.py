@@ -205,6 +205,19 @@ def broken():
         n = e
     check("20 writers at once give 20 whole lines", n == 20, n)
 
+    # The race behind a lost line: two writers both see no `claims` folder, then both make it.
+    # Here the folder is there already, and the first look says it is not.
+    h = Home()
+    os.makedirs(h.root + "/log/claims")
+    code = ("import os, sys; sys.path.insert(0, %r); import tiinychanges as c\n"
+            "real = os.path.isdir\n"
+            "os.path.isdir = lambda p: False if p.endswith('claims') else real(p)\n"
+            "c.claim('load', 'm', 'u', 'a')" % BIN)
+    r = subprocess.run([sys.executable, "-c", code], env=h.env(TTT_CHANGES_DIR=h.root + "/log"),
+                       capture_output=True, text=True)
+    check("a writer that loses the race to make the folder still writes its line",
+          len(claims(h)) == 1 and "could not record" not in r.stderr, (r.stderr, claims(h)))
+
 
 def shown():
     print("== ttt changes ==")

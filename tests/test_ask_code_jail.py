@@ -11,6 +11,7 @@ run are counted as skipped.
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import socket
@@ -377,16 +378,38 @@ def holder(pids):
             return pid
 
 
+TEMPFILE_NAME = re.compile(r"tmp[a-z0-9_]{8}")
+
+
 def names(tmp):
     """Our entries in /dev/shm, and everything directly in `tmp`."""
     found = {os.path.join(tmp, n) for n in os.listdir(tmp)}
     for e in os.scandir("/dev/shm"):
         try:
-            if e.stat(follow_symlinks=False).st_uid == os.getuid():
+            # /dev/shm belongs to the whole machine: other jobs of this user put their own
+            # folders there. Only a name that tempfile makes can be ours.
+            if TEMPFILE_NAME.fullmatch(e.name) and e.stat(follow_symlinks=False).st_uid == os.getuid():
                 found.add(e.path)
         except OSError:
             pass
     return found
+
+
+def foreign_shm_names():
+    print("== the leftover check ignores what other jobs put in /dev/shm ==")
+    tmp = tempfile.mkdtemp(dir=os.environ.get("TMPDIR"))
+    mine, theirs = "/dev/shm/tmpab12cd_9", "/dev/shm/job-%d" % os.getpid()
+    try:
+        open(theirs, "w").close()  # what another job's folder looks like to us
+        open(mine, "w").close()  # what a copy that was not freed looks like
+        found = names(tmp)
+        check("a name from another job is not ours", theirs not in found, sorted(found))
+        check("a name that tempfile makes is ours", mine in found, sorted(found))
+    finally:
+        for x in (mine, theirs):
+            if os.path.exists(x):
+                os.remove(x)
+        shutil.rmtree(tmp)
 
 
 def kill_mid_run(label, victim):
@@ -444,7 +467,7 @@ def killed():
 def tmpdir_fallback():
     print("== /dev/shm not writable: the copy is an unnamed file under TMPDIR ==")
     h, proj, outside = setup()
-    tmp = os.path.join(h.root, "tmp")
+    tmp = os.path.join(os.path.realpath(h.root), "tmp")  # /proc names the real path, not a symlinked one
     os.makedirs(tmp)
     p = in_ask(WHERE, h, proj, mounts=[("/dev/shm", "ro")], TMPDIR=tmp)
     try:
@@ -466,7 +489,7 @@ def shm_full():
     h, proj, outside = setup()
     with open(os.path.join(proj, "big.py"), "w") as f:
         f.write("#" * 1000000)
-    tmp = os.path.join(h.root, "tmp")
+    tmp = os.path.join(os.path.realpath(h.root), "tmp")
     os.makedirs(tmp)
     p = in_ask(WHERE, h, proj, mounts=[("/dev/shm", "size=64k")], TMPDIR=tmp)
     try:
@@ -695,7 +718,7 @@ def no_deprecation():
 
 GROUPS = {g.__name__: g for g in (dotenv, planted_db, linked_db, init_sql, absolute_find,
                                   no_jail, walls, copy_rules, tmpdir_fallback, shm_full,
-                                  copy_bounds, killed,
+                                  copy_bounds, foreign_shm_names, killed,
                                   killed_wrapper, no_size, work_full, tar_limit,
                                   pack_errors, no_temp_dir, home_is_work, read_error,
                                   no_deprecation)}

@@ -73,8 +73,10 @@ def claim(action, model, unit, addr):
         # One file for each host: appends from two hosts to one NFS file can overwrite each other.
         # TTT_CHANGES_DIR itself must exist: a missing one may be a share that is not mounted.
         where = os.path.join(where, "claims")
-        if not os.path.isdir(where):
+        try:
             os.mkdir(where, 0o750)
+        except FileExistsError:  # another writer made it first
+            pass
         fd = os.open(os.path.join(where, host + ".jsonl"),
                      os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o640)
         try:
