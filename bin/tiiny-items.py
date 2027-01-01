@@ -16,6 +16,7 @@ Stdlib only, and no tiinylib: this starts for a second input, before the device.
 import argparse
 import json
 import os
+import re
 import sys
 
 
@@ -152,7 +153,12 @@ def yaml_value(value):
 
 def record_text(form, row):
     if form == "json":
-        return json.dumps(row, ensure_ascii=False)
+        # The record keeps the answer whole, but a line of it must not drive a terminal:
+        # C1 characters and the marks of tiinylib.MARKS go out as \\uXXXX, which JSON reads back.
+        sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+        import tiinylib
+        shown = re.compile("[\x7f-\x9f]|" + tiinylib.MARKS.pattern)
+        return shown.sub(lambda m: "\\u%04x" % ord(m.group()), json.dumps(row, ensure_ascii=False))
     return "\n".join("%s: %s" % (k, row[k] if k == "n" else json.dumps(row[k]) if k == "label"
                                  else yaml_value(row[k])) for k in KEYS if k in row)
 

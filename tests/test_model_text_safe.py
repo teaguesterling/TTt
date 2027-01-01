@@ -134,7 +134,38 @@ def batch_route():
           r[0] == 0 and not bad_in(r[1]) and r[1].count(CLEAN) == 2, (r[0], bad_in(r[1]), r[1]))
 
 
-GROUPS = {g.__name__: g for g in (helper, chat_route, ask_route, batch_route, names)}
+def records():
+    import test_chat as tc
+    raw = DIRTY + "\u2028H"
+    c = tc.Chat(reply=[raw, raw])
+    r = c.ttt("ask", "--text", "a", "--text", "b", "--json")
+    rows = [json.loads(x) for x in r[1].split("\n") if x]
+    check("a --json record shows no C1 character, bidi or line-separator mark (F1)",
+          r[0] == 0 and not [ch for ch in r[1] if ch in BAD + "\u2028"], (r[0], bad_in(r[1]), r[1][:200]))
+    check("and it reads back as the same text", [x.get("result") for x in rows] == [raw, raw], rows)
+
+
+def errors():
+    import test_chat as tc
+    c = tc.Chat()
+    dirty = "a\x1b[31mb\u202ec"
+    bad = os.path.join(c.cwd, dirty + ".jsonl")
+    with open(bad, "w") as f:
+        f.write("not json\n")
+    r = c.ttt("chat", "-t", bad, "hi")
+    check("a thread file with a bad header: the error shows the path clean (F2)",
+          r[0] != 0 and "not" in r[2] and not bad_in(r[1] + r[2]), r)
+    r = c.ttt("chat", "-t", os.path.join(c.cwd, dirty, "x.jsonl"), "hi")
+    check("a file in a missing folder: the error shows the path clean (F2)",
+          r[0] != 0 and r[2] and not bad_in(r[1] + r[2]), r)
+    c.ttt("chat", "-t", "+one", "hi")
+    r = c.ttt("chat", "rename", dirty)
+    r2 = c.ttt("chat", "rename", "one", dirty)
+    check("rename with a name that is not a name: the error shows it clean (F2)",
+          not bad_in(r[1] + r[2] + r2[1] + r2[2]), (r, r2))
+
+
+GROUPS = {g.__name__: g for g in (helper, chat_route, ask_route, batch_route, names, records, errors)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
