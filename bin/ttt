@@ -1719,6 +1719,12 @@ def go():
                                                      "" if size or steps else " (about 30s)"))
                 code=subprocess.run(argv, stdout=sys.stderr, stdin=subprocess.DEVNULL,
                                     timeout=300).returncode
+                if code and d.dropped(model):   # the device unloaded the model mid-picture: once more
+                    t.note("the device dropped %s before the picture was done; trying once more…" % model)
+                    if os.path.isfile(shot): os.remove(shot)   # no stale file may pass the size check
+                    d.ensure_service_model(model)
+                    code=subprocess.run(argv, stdout=sys.stderr, stdin=subprocess.DEVNULL,
+                                        timeout=300).returncode
                 if not code and os.path.isfile(shot) and os.path.getsize(shot):
                     shutil.move(shot,out)
                     shot=out
