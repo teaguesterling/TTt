@@ -17,13 +17,13 @@ global	-q	--quiet	-	*,+front	Less output.
 global	-v	--verbose	-	*,+front	More output.
 global	-h	--help	-	*,+front	Print help for the command.
 global	-	--version	-	*,+front	Print the version.
-task	-A	--agent	NAME|FILE	*,+front	Use an agent.
-task	-	--agent-list	-	*,+front	List the agents.
-task	-M	--mcp	NAME|FILE	*,+front	Give the model the tools of an MCP file.
-task	-	--max-steps	N	*,+front	With tools: ask the model at most N times.
-task	-a	--attach	FILE	*,+front	Send FILE with the text.
-task	-	--max-tokens	N	*,+front	The limit of the answer, in tokens.
-task	-x	--cutoff	WORD	*,+front	What an answer that the limit cut does.
+task	-A	--agent	NAME|FILE	ask,prompt,dialog,options,judge,decide,code,review,chat,+front	Use an agent.
+task	-	--agent-list	-	ask,prompt,dialog,options,judge,decide,code,review,chat,+front	List the agents.
+task	-M	--mcp	NAME|FILE	ask,prompt,dialog,options,judge,decide,code,review,chat,+front	Give the model the tools of an MCP file.
+task	-	--max-steps	N	ask,prompt,dialog,options,judge,decide,code,review,chat,+front	With tools: ask the model at most N times.
+task	-a	--attach	FILE	ask,prompt,dialog,+front	Send FILE with the text.
+task	-	--max-tokens	N	ask,prompt,dialog,options,judge,decide,code,review,chat,+front	The limit of the answer, in tokens.
+task	-x	--cutoff	WORD	ask,prompt,dialog,options,judge,decide,code,review,chat,+front	What an answer that the limit cut does.
 task	-m	--model	ID	*,+front,+late	The model, or the role.
 task	-	--model-list	-	*,+front,+late	List the models for this command.
 task	-T	--template	NAME|FILE	*,+front,+late,+vendor	A template for the text.

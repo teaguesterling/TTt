@@ -144,7 +144,7 @@ def help_and_completion():
           x[0] == 0 and "Short flags (mod family)" in x[1] and "-R, --restore" in x[1] and "--attach" not in x[1], x)
     x = h.ttt("ask", "--help", env=env)
     check("ttt ask --help lists the letters of the task family",
-          x[0] == 0 and "Short flags (task family)" in x[1] and "-a, --attach" in x[1] and "-t, --thread" in x[1], x[1][-400:])
+          x[0] == 0 and "Short flags (task family)" in x[1] and "-a, --attach" in x[1] and "-t, --thread" not in x[1], x[1][-400:])
     for words, want in ((["-m", "fast", "models", "--"], "--aliases"), (["-m", "fast", "chat", "--"], "--thread"),
                         (["-C", "unit", "-m", "fast", "models", "--"], "--all")):
         x = h.ttt("__complete", *words, env=env)

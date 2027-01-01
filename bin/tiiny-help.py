@@ -458,7 +458,8 @@ def family_letters(cmd):
     fam = words.get(cmd, "task")
     out = []
     for r in rows:
-        if r["family"] in (fam, "global") and r["letter"] != "-":
+        verbs = r["verbs"].split(",")
+        if r["family"] in (fam, "global") and r["letter"] != "-" and (r["family"] == "global" or "*" in verbs or cmd in verbs):
             val = "" if r["value"] == "-" else " " + r["value"]
             out.append(("%s, %s%s" % (r["letter"], r["long"].split("|")[0], val), r["help"]))
     return fam, out
