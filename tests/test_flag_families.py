@@ -131,6 +131,29 @@ def runs(rows):
         x = h2.ttt(*argv, env=h2.env())
         check("ttt %s: the vendor CLI gets %s" % (" ".join(argv), " ".join(want)),
               h2.vendor_argv()[-len(want):] == want, (x, h2.vendor_argv()))
+    # An empty key never reaches an array: after a vendor word, "" and a bare "=" go to the vendor, as on main.
+    for argv in (("status", ""), ("models", ""), ("status", "="), ("top", "="), ("top", "", "=x")):
+        h2 = Home()
+        x = h2.ttt(*argv, env=h2.env())
+        got = h2.vendor_argv()
+        check("ttt %s: no shell error, the vendor CLI gets %s" % (" ".join(repr(w) for w in argv), argv[0]),
+              "bad array subscript" not in x[2] and {"models": "ls"}.get(argv[0], argv[0]) in got, (x, got))
+    # --batch-format after a vendor word is the vendor's, as on main (+vendor in the table).
+    for argv in (("status", "--batch-format", "jsonl"), ("top", "--batch-format=jsonl"), ("models", "--batch-format", "yaml")):
+        h2 = Home()
+        x = h2.ttt(*argv, env=h2.env())
+        got = h2.vendor_argv()
+        check("ttt %s: the vendor CLI gets the flag, ttt does not read it" % " ".join(argv),
+              x[0] == 0 and argv[1] in got and "--batch-format needs" not in x[2], (x, got))
+    # flags.tsv is found through a link (`ttt install` links into PATH), and the package list has it.
+    lnk = os.path.join(h.root, "linkdir")
+    os.makedirs(lnk)
+    os.symlink(td.TTT, os.path.join(lnk, "ttt"))
+    x = subprocess.run([os.path.join(lnk, "ttt"), "-a", "x", "models"], capture_output=True, text=True, env=env, cwd=h.root)
+    check("a link to bin/ttt finds flags.tsv beside the real file", x.returncode == 2 and "ttt mod: -a before models" in x.stderr, x)
+    deb = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "packaging", "build-deb.sh")).read()
+    check("the deb builder ships all of bin/ and does not leave flags.tsv out",
+          "pathspec=(bin " in deb and "flags.tsv" not in deb.split("EXCLUDE=(")[1].split(")")[0])
     # An empty word is an unknown command, as on main: exit 2, no shell error.
     for argv in ((""), ("-m", "fast", ""), ("-q", "")):
         argv = (argv,) if isinstance(argv, str) else argv

@@ -45,7 +45,7 @@ task	-	--full	-	*	The whole output.
 task	-	--text	TEXT	*	One input. Give it again for more.
 task	-	--file	FILE	*	One input from a file. Give it again for more.
 task	-	--batch	FILE	*,+vendor	Each line of FILE is an input.
-task	-	--batch-format	NAME	*	lines, jsonl or yaml.
+task	-	--batch-format	NAME	*,+vendor	lines, jsonl or yaml.
 task	-	--yaml	-	*,+vendor	One YAML document for each input.
 task	-	--voice	NAME	say	The voice.
 task	-	--voice-list	-	say	List the voices.

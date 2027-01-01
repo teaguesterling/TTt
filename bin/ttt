@@ -920,7 +920,7 @@ while [ $# -gt 0 ]; do
   # status, top and models hand their words to the vendor CLI. The flags that
   # came with `ttt options` (+vendor in flags.tsv) are not ours there: the word stays,
   # and its value follows as the next word.
-  if [ -n "$cmd" ] && [ -n "${WORD_VENDOR[$cmd]:-}" ] && [ -n "${FLAG_VENDOR[${1%%=*}]:-}" ]; then ARGS+=("$1"); shift; continue; fi
+  if [ -n "$cmd" ] && [ -n "${WORD_VENDOR[$cmd]:-}" ] && [ -n "${1%%=*}" ] && [ -n "${FLAG_VENDOR[${1%%=*}]:-}" ]; then ARGS+=("$1"); shift; continue; fi
   case "$1" in
     --dialog) DIALOG=1; shift;;
     --json) JSON=1; shift;;
