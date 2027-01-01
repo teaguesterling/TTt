@@ -126,7 +126,15 @@ def names():
     check("list --all prints none of those bytes", not bad_in(r[1] + r[2]), (bad_in(r[1] + r[2]), r[1]))
 
 
-GROUPS = {g.__name__: g for g in (helper, chat_route, ask_route, names)}
+def batch_route():
+    import test_chat as tc
+    c = tc.Chat(reply=[DIRTY, DIRTY])
+    r = c.ttt("ask", "--text", "a", "--text", "b")
+    check("a plain batch of ttt ask prints each reply without those bytes",
+          r[0] == 0 and not bad_in(r[1]) and r[1].count(CLEAN) == 2, (r[0], bad_in(r[1]), r[1]))
+
+
+GROUPS = {g.__name__: g for g in (helper, chat_route, ask_route, batch_route, names)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:
