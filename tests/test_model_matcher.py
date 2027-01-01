@@ -10,6 +10,7 @@ pattern is never a regex. Text from a device cannot drive the terminal.
 import json
 import os
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "bin"))
@@ -188,6 +189,34 @@ def output():
     check("an escape sequence is removed whole, not left as `[31m`", "[31m" not in mm.format_long(nasty, tty=False))
 
 
+def round2():
+    print("== round 2: full ids are exact, long globs are refused, bad input has a clean error ==")
+    base = [M("Qwen/Qwen3-8B-Base", "installed")]
+    r = mm.resolve_one("Qwen/Qwen3-8B", base)
+    check("F1: a full id that is not installed is not turned into a longer id",
+          isinstance(r, mm.Resolved) and r.id == "Qwen/Qwen3-8B", r)
+    both = base + [M("Qwen/Qwen3-8B-Instruct", "installed")]
+    r = mm.resolve_one("Qwen/Qwen3-8B", both)
+    check("F1: two longer ids do not make it ambiguous (main gives exit 1 later, from require-installed)",
+          isinstance(r, mm.Resolved) and r.id == "Qwen/Qwen3-8B" and r.exit_code == 0, r)
+    check("F1: a full id that is installed resolves to itself, even beside longer ones",
+          mm.resolve_one("Qwen/Qwen3-8B", both + [M("Qwen/Qwen3-8B")]).id == "Qwen/Qwen3-8B")
+    check("F1: a full id glob still matches by glob", isinstance(mm.resolve_one("Qwen/Qwen3-8B*", both), mm.Ambiguous))
+    check("F1: a bare name still matches by substring", mm.resolve_one("8B-Base", both).id == "Qwen/Qwen3-8B-Base")
+    big = "[a-" * 30000
+    t0 = time.time()
+    check("F2: a 90 KB glob is a usage error", raises(lambda: mm.match_models(big, ZOO), mm.UsageError, 2))
+    check("F2: and it returns in under 1 s", time.time() - t0 < 1, time.time() - t0)
+    check("F2: resolve_one refuses it the same way", raises(lambda: mm.resolve_one(big, ZOO), mm.UsageError, 2))
+    check("F2: a pattern of 256 characters is still accepted", mm.match_models("a" * 256, ZOO) == [])
+    check("F2: 257 characters is refused", raises(lambda: mm.match_models("a" * 257, ZOO), mm.UsageError))
+    check("F4: a None pattern is a usage error", raises(lambda: mm.match_models(None, ZOO), mm.UsageError, 2))
+    check("F4: a None search is a usage error", raises(lambda: mm.search(None, ZOO), mm.UsageError, 2))
+    check("F4: resolve_one(None) is a usage error", raises(lambda: mm.resolve_one(None, ZOO), mm.UsageError, 2))
+    check("F4: a non-string id is a usage error", raises(lambda: mm.match_models("x", [{"id": 5}]), mm.UsageError, 2))
+    check("F4: a non-string id in search is a usage error", raises(lambda: mm.search("x", [{"id": None}]), mm.UsageError, 2))
+
+
 def raises(fn, kind, code=None):
     try:
         fn()
@@ -197,7 +226,7 @@ def raises(fn, kind, code=None):
 
 
 if __name__ == "__main__":
-    for f in (matching, regression, resolving, filters, searching, output):
+    for f in (matching, regression, resolving, filters, searching, output, round2):
         f()
     print("\n%d cases: %d passed, %d failed, 0 skipped" % (passed + failed, passed, failed))
     sys.exit(1 if failed or not passed else 0)

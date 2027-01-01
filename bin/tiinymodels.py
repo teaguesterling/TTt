@@ -21,6 +21,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tiinylib as lib  # noqa: E402
 
+MAX_PATTERN = 256  # longest pattern accepted: fnmatch.translate is quadratic on a long `[a-` run
 SCOPES = ("loaded", "installed", "repo", "missing", "all")
 
 # The role each verb uses, as bin/ttt sets it: TTT_CHAT_ROLE (code, review: coder;
@@ -91,13 +92,29 @@ def display(text):
 # --- the matcher --------------------------------------------------------------
 
 def _names(model):
-    mid = model.get("id") or ""
+    mid = model.get("id", "")
+    if not isinstance(mid, str):
+        raise UsageError("a model id must be text, not %s" % type(mid).__name__)
     return mid, mid.rsplit("/", 1)[-1]
+
+
+def _text(value, what="pattern"):
+    """`value` if it is text, else the library's usage error."""
+    if not isinstance(value, str):
+        raise UsageError("the %s must be text, not %s" % (what, type(value).__name__))
+    return value
+
+
+def _pattern(value):
+    """A pattern that is text and not longer than MAX_PATTERN."""
+    if len(_text(value)) > MAX_PATTERN:
+        raise UsageError("the pattern is longer than %d characters" % MAX_PATTERN)
+    return value
 
 
 def match_models(pattern, models):
     """Every model whose id, or whose part after the last `/`, matches. List order."""
-    pat = pattern.lower()
+    pat = _pattern(pattern).lower()
     glob = any(c in pattern for c in "*?[")
     out = []
     for m in models:
@@ -130,10 +147,11 @@ def resolve_one(pattern, models):
     """For load, unload and fits. Order, as on main: a user alias; a role; then the matcher.
 
     One match: Resolved. Several: Ambiguous (the caller exits 2). None: NotFound (exit 1).
-    Two cases keep main's behaviour: an exact id or exact short name wins over a longer
-    substring match; a full id with no glob character that is not in the list passes
-    through, so the command gives the real "not installed" answer.
+    Two cases keep main's behaviour: an exact short name wins over a longer substring match;
+    a full id (a name with `/` and no glob character) is exact and never another model: it
+    passes through, so the command gives the real "not installed" answer.
     """
+    _pattern(pattern)
     alias = lib.user_alias(pattern) if pattern else ""
     if alias:
         return Resolved(alias, "alias")
@@ -144,6 +162,10 @@ def resolve_one(pattern, models):
         return NotFound(pattern, "no %s model is installed" % pattern)
     if not pattern:
         return NotFound(pattern, "no model name given")
+    if "/" in pattern and not any(c in pattern for c in "*?["):
+        # A full id is exact, as on main: it is never another model. Not installed is the
+        # caller's answer (require-installed), not a substring match on a longer id.
+        return Resolved(pattern, "id")
     exact = [m for m in models if pattern in _names(m)]
     if len(exact) == 1:
         return Resolved(exact[0]["id"], "exact")
@@ -152,8 +174,6 @@ def resolve_one(pattern, models):
         return Resolved(found[0]["id"], "match")
     if found:
         return Ambiguous(pattern, [m["id"] for m in found])
-    if "/" in pattern and not any(c in pattern for c in "*?["):
-        return Resolved(pattern, "id")
     return NotFound(pattern)
 
 
@@ -192,9 +212,9 @@ def for_verb(verb, models):
 
 def search(text, models):
     """The models where `text` occurs, ignoring case, in the id, name, roles, source or size."""
-    needle = text.lower()
+    needle = _text(text, "search text").lower()
     return [m for m in models
-            if needle in " \n".join([m.get("id") or "", m.get("name") or "", " ".join(m.get("roles") or []),
+            if needle in " \n".join([_names(m)[0], m.get("name") or "", " ".join(m.get("roles") or []),
                                      m.get("source") or "", m.get("size") or ""]).lower()]
 
 
