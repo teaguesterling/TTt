@@ -436,6 +436,35 @@ EXAMPLES = {
 }
 
 
+def flag_table():
+    """The rows of flags.tsv: ([flag rows], {word: family}). A row is a dict of its six fields."""
+    rows, words = [], {}
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, "flags.tsv")) as f:
+        for line in f:
+            if not line.strip() or line.startswith("#") or line.startswith("family\t"):
+                continue
+            fam, letter, long_, value, verbs, text = line.rstrip("\n").split("\t", 5)
+            if letter == "=":
+                words[long_] = fam
+            else:
+                rows.append(dict(family=fam, letter=letter, long=long_, value=value, verbs=verbs, help=text))
+    return rows, words
+
+
+def family_letters(cmd):
+    """The lines of the short flags of the family that `cmd` is in, from flags.tsv."""
+    rows, words = flag_table()
+    fam = words.get(cmd, "task")
+    out = []
+    for r in rows:
+        verbs = r["verbs"].split(",")
+        if r["family"] in (fam, "global") and r["letter"] != "-" and (r["family"] == "global" or "*" in verbs or cmd in verbs):
+            val = "" if r["value"] == "-" else " " + r["value"]
+            out.append(("%s, %s%s" % (r["letter"], r["long"].split("|")[0], val), r["help"]))
+    return fam, out
+
+
 def render(cmd, width):
     usage, text, flags = HELP[cmd]
     width = max(width, 20)
@@ -450,6 +479,10 @@ def render(cmd, width):
     out += wrap(text, "  ")
     for flag, desc in flags:
         out += [""] + wrap(flag) + wrap(desc, "  ")
+    fam, letters = family_letters(cmd)
+    out += ["", "Short flags (%s family)" % fam]
+    for flag, desc in letters:
+        out += wrap(flag, "  ") + wrap(desc, "    ")
     if cmd in EXAMPLES:
         out += ["", "Examples"] + ["  " + ex for ex in EXAMPLES[cmd]]
     out += [""] + wrap(COMMON)
@@ -612,11 +645,14 @@ def complete(words):
     """Candidates for the last of `words`, the one being typed. Local files only."""
     cur, before = (words[-1], words[:-1]) if words else ("", [])
     cmd, skip = None, False
+    rows, _ = flag_table()
+    takes = {sp for r in rows if r["value"] != "-" and "+front" in r["verbs"].split(",")
+             for sp in [r["letter"]] + r["long"].split("|") if sp != "-"}
     for w in before:
         if skip:
             skip = False
-        elif w in ("-C", "--config", "--device"):
-            skip = True
+        elif w in takes:
+            skip = True                     # the value of a flag before the command is not the command
         elif not w.startswith("-"):
             cmd = w
             break

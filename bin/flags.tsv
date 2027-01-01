@@ -1,0 +1,110 @@
+# Flag table of ttt. Read by bin/ttt, bin/tiiny-help.py and tests/test_flag_families.py.
+# Fields are separated by one TAB; an empty field is written -.
+# family: global (every command), task (the task commands), dev, mod, config, api, self.
+# letter: the short flag, or - . A letter row with `=` is a word of the family (long = the word).
+# long: the long names, with | between the older spellings. value: the word for the value, or - .
+# verbs: * or a list of verbs, plus tokens: +front (read before the command word, as the global loop does),
+#   +late (before a vendor word it moves behind it), +vendor (after a vendor word it goes on to the vendor CLI).
+# On a word row: vendor = the words after it go to the vendor CLI.
+# Config, self and plugin flags are read by their own helpers and are not in the table yet.
+family	letter	long	value	verbs	help
+global	-C	--config	NAME|FILE	*,+front	Pick the device by name, or a vendor config file.
+global	-	--device	NAME	*,+front	Pick the device by name (as TTT_DEVICE).
+global	-	--why	TEXT	*,+front	The reason, for the change log.
+global	-R	--restore	-	*,+front	Afterwards, load again what the device unloaded.
+global	-	--keep	-	*,+front	Do not restore, against TTT_RESTORE=1.
+global	-q	--quiet	-	*,+front	Less output.
+global	-v	--verbose	-	*,+front	More output.
+global	-h	--help	-	*,+front	Print help for the command.
+global	-	--version	-	*,+front	Print the version.
+task	-A	--agent	NAME|FILE	ask,prompt,dialog,options,judge,decide,code,review,chat,+front	Use an agent.
+task	-	--agent-list	-	ask,prompt,dialog,options,judge,decide,code,review,chat,+front	List the agents.
+task	-M	--mcp	NAME|FILE	ask,prompt,dialog,options,judge,decide,code,review,chat,+front	Give the model the tools of an MCP file.
+task	-	--max-steps	N	ask,prompt,dialog,options,judge,decide,code,review,chat,+front	With tools: ask the model at most N times.
+task	-a	--attach	FILE	ask,prompt,dialog,+front	Send FILE with the text.
+task	-	--max-tokens	N	ask,prompt,dialog,options,judge,decide,code,review,chat,+front	The limit of the answer, in tokens.
+task	-x	--cutoff	WORD	ask,prompt,dialog,options,judge,decide,code,review,chat,+front	What an answer that the limit cut does.
+task	-m	--model	ID	*,+front,+late	The model, or the role.
+task	-	--model-list	-	*,+front,+late	List the models for this command.
+task	-T	--template	NAME|FILE	*,+front,+late,+vendor	A template for the text.
+task	-	--smart	-	*,+front,+late	Reason before the answer (older name of --think).
+task	-	--think	-	*,+front,+late	Reason before the answer.
+task	-	--no-think	-	*,+front,+late	No reasoning for this call.
+task	-	--fast	-	*,+front,+late	The fast model, no reasoning.
+task	-	--dialog	-	prompt	Show the answer in a dialog.
+task	-	--json	-	*	Machine-readable output.
+task	-	--librarian	-	ask	Ask a tiibrarian corpus.
+task	-	--topk	N	ask	With --librarian: passages to retrieve.
+task	-	--raw	-	ask	With --librarian: show the passages only.
+task	-	--chars	N	ask	With --librarian: longest passage.
+task	-	--corpus	FILE	ask	With --librarian: the paths file.
+task	-	--dry-run	-	duckeye	Show the command; do not run it.
+task	-	--answer	-	duckeye	Answer from the command's output.
+task	-	--allow-where	-	duckeye	Let the command filter rows.
+task	-	--full	-	*	The whole output.
+task	-	--text	TEXT	*	One input. Give it again for more.
+task	-	--file	FILE	*	One input from a file. Give it again for more.
+task	-	--batch	FILE	*,+vendor	Each line of FILE is an input.
+task	-	--batch-format	NAME	*,+vendor	lines, jsonl or yaml.
+task	-	--yaml	-	*,+vendor	One YAML document for each input.
+task	-	--voice	NAME	say	The voice.
+task	-	--voice-list	-	say	List the voices.
+task	-	--lang|--language	CODE	say	The language.
+task	-	--play	-	say,music	Play the audio when it is ready.
+task	-	--volume	N	say,music	How loud, 0 to 100.
+task	-s	--seconds	N	*	How many seconds.
+task	-n	--lines	N	options	How many choices.
+task	-	--path	DIR	ask,duckeye,do	Work in DIR.
+task	-	--code	-	ask	Ask about the code in a folder.
+task	-	--transparent	-	image	Transparent background.
+task	-	--out	FILE	*	Where to write the result.
+task	-	--sprite	N	image	Make a sprite of N pixels.
+task	-	--px	N	image	Older name of --sprite.
+task	-	--size	N|WxH	image	The picture size.
+task	-	--steps	N	image	Sampling steps.
+task	-	--tmp	-	image	Write to a temporary file only.
+task	-	--all|--available	-	chat	With list: the threads of every terminal.
+task	-	--timestamps	-	asr	Include times.
+task	-	--engine	NAME	ocr	The engine.
+task	-	--engine-list	-	ocr	List the engines.
+task	-	--as	FORM	*	plain, rich, html or json.
+task	-	--via	NAME	*	How to show the result.
+task	-	--open	-	image	Open the picture.
+task	-	--choices	TEXT	dialog,+vendor	A choice for a dialog. Give it more than once.
+task	-	--other	-	dialog,options,+vendor	Also take an answer that you type.
+task	-	--pick	-	options,+vendor	Show the choices and ask for one.
+task	-t	--thread	THREAD	chat	The thread.
+task	-Y	--trusted	-	chat	Let the settings of a transcript file act.
+task	-U	--untrusted	-	chat	Go on without those settings.
+task	-	--trust	VALUE	chat	The trust policy.
+task	-	--post	DATA	api	Send DATA as a POST body.
+dev	-	--json	-	disk,usage,apps,changes,doctor	Machine-readable output.
+dev	-n	--lines	N	logs,changes	The last N lines.
+dev	-	--errors	-	logs	Errors only.
+dev	-	--session	NAME	logs	One session.
+mod	-	--json	-	models,fits,load,unload,state	Machine-readable output.
+mod	-	--all|--available	-	models,unload	models: every model on the device. unload: every model.
+mod	-	--aliases	-	models	What each role name means.
+mod	-R	--restore	-	load	Load again what the device unloaded.
+dev	=	status	-	vendor	A word of this family.
+dev	=	top	-	vendor	A word of this family.
+dev	=	unlock	-	-	A word of this family.
+dev	=	doctor	-	-	A word of this family.
+dev	=	logs	-	-	A word of this family.
+dev	=	disk	-	-	A word of this family.
+dev	=	usage	-	-	A word of this family.
+dev	=	apps	-	-	A word of this family.
+dev	=	tiiny	-	-	A word of this family.
+dev	=	changes	-	-	A word of this family.
+mod	=	models	-	vendor	A word of this family.
+mod	=	load	-	-	A word of this family.
+mod	=	unload	-	-	A word of this family.
+mod	=	fits	-	-	A word of this family.
+mod	=	state	-	-	A word of this family.
+config	=	config	-	-	A word of this family.
+api	=	api	-	-	A word of this family.
+self	=	update	-	-	A word of this family.
+self	=	install	-	-	A word of this family.
+self	=	completion	-	-	A word of this family.
+self	=	tutorial	-	-	A word of this family.
+self	=	tn	-	-	A word of this family.

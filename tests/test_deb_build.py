@@ -174,7 +174,7 @@ def package_shape(tmp):
     check("the link is relative, so an unpacked tree runs from anywhere",
           any(re.search(r"usr/bin/ttt -> \.\./lib/ttt/bin/ttt$", ln) for ln in listing(deb)), listing(deb)[:6])
     need = ["usr/lib/ttt/bin/ttt", "usr/lib/ttt/bin/pysafe.sh", "usr/lib/ttt/bin/tiinylib.py", "usr/lib/ttt/bin/tiiny-help.py",
-            "usr/lib/ttt/bin/config-keys.tsv", "usr/lib/ttt/share/agents/code.md", "usr/lib/ttt/share/agents/librarian.md",
+            "usr/lib/ttt/bin/config-keys.tsv", "usr/lib/ttt/bin/flags.tsv", "usr/lib/ttt/share/agents/code.md", "usr/lib/ttt/share/agents/librarian.md",
             "usr/lib/ttt/examples/duckeye-card.md", "usr/share/doc/ttt/copyright"]
     check("the core scripts, the agents and the card are in", all(n in member for n in need), [n for n in need if n not in member])
     left_out = ("device-watch.sh", "pick-device-ip.sh", "woollamad-run.sh", "tiiny-embedder-watchdog.sh",
