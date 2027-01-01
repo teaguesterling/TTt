@@ -335,7 +335,8 @@ HELP = {
         MODEL, PLAY, VOLUME, OUT, RESTORE]),
     "config": (["ttt config", "ttt config add NAME", "ttt config default [NAME]",
                 "ttt config remove NAME", "ttt config list", "ttt config keys",
-                "ttt config get KEY", "ttt config set KEY VALUE", "ttt config unset KEY"],
+                "ttt config get KEY", "ttt config set KEY VALUE", "ttt config unset KEY",
+                "ttt config dir [--all]"],
                "The devices this computer knows, and which one ttt uses by default. Alone, "
                "it lists them. add names the device tiiny is logged in to now; do it once "
                "for each device, then pick one with -C NAME. default sets the one to use "
@@ -343,10 +344,12 @@ HELP = {
                "that are set, each with its source; keys prints every setting. get prints "
                "one value (exit 1 if it has none). set and unset change the ttt config "
                "file; with -C NAME or --device NAME they change the setting of that "
-               "device only. None of these contacts a device.", [
+               "device only. dir prints the folder of the config file, even if it does not exist "
+               "yet. None of these contacts a device.", [
                    ("--from FILE", "With add: name the device in this vendor config file."),
                    ("--force", "With add: replace a name that exists."),
-                   ("--none", "With default: go back to the device tiiny is logged in to.")]),
+                   ("--none", "With default: go back to the device tiiny is logged in to."),
+                   ("--all", "With dir: label every place ttt keeps files: config, devices, models, state.")]),
     "status": (["ttt status"], "Device health. " + VENDOR, [JSON]),
     "top": (["ttt top"], "NPU use and loaded models. " + VENDOR, [JSON]),
     "models": (["ttt models"], "The models loaded now. " + VENDOR, [
@@ -660,7 +663,9 @@ def complete(words):
     if cmd == "config":
         rest = [w for w in before[before.index("config") + 1:] if not w.startswith("-")]
         if not rest:
-            return ["add", "default", "remove", "list", "keys", "get", "set", "unset"]
+            return ["add", "default", "remove", "list", "keys", "get", "set", "unset", "dir"]
+        if rest[0] == "dir":
+            return ["--all"]
         if rest[0] in ("get", "set", "unset") and len(rest) == 1:
             with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "config-keys.tsv")) as f:
                 return [ln.split("\t")[0] for ln in f if ln.strip() and not ln.startswith("#")]

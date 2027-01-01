@@ -119,6 +119,7 @@ are yours to redefine — see [`deploy/ttt.models.example`](deploy/ttt.models.ex
 Settings such as the default voice or OCR engine go in one file, also for one
 device: `ttt config keys` lists them, and
 [`deploy/ttt.config.example`](deploy/ttt.config.example) is a start.
+`ttt config dir` prints the folder that holds the file.
 
 **These are plumbing.** One payload rule everywhere: a bare argument is the
 payload (text for text commands, a path for file ones), `-` is stdin, and
