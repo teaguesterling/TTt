@@ -19,11 +19,11 @@ from test_device import Home, check  # noqa: E402
 from test_phase2b import QIMG, vendor_painter  # noqa: E402
 
 
-def image(bad, *extra, drop=True, running=(CHAT,)):
+def image(bad, *extra, drop=True, running=(CHAT,), unloading=0):
     """`ttt image` on a unit whose first `bad` renders fail, by default because the
     device drops the image model. -> (device, result, picture written, renders)"""
     h = Home()
-    dev = FakeDevice(running=list(running), installed=[CHAT, EMB, QIMG], npu=TIGHT).start()
+    dev = FakeDevice(running=list(running), installed=[CHAT, EMB, QIMG], npu=TIGHT, unloading=unloading).start()
     h.unit("unit-a", dev)
     vendor_painter(h)
     painter = os.path.join(h.bin, "tiiny")
@@ -42,7 +42,8 @@ case " $* " in *" run image "*)
 exec %s.paint "$@"
 ''' % (count, count, bad, stop if drop else ":", painter))
     out = os.path.join(h.root, "apple.png")
-    r = h.ttt("-C", "unit-a", "image", "a red apple", "--out", out, *extra)
+    r = h.ttt("-C", "unit-a", "image", "a red apple", "--out", out, *extra,
+              env=h.env(TTT_UNLOAD_WAIT="2"))
     with open(count) as f:
         renders = len(f.readlines())
     made = os.path.exists(out)
@@ -72,6 +73,17 @@ def twice():
     check("with -R the chat model is back", r[0] != 0 and dev.running == [CHAT], (dev.running, r))
 
 
+def unloading():
+    print("== the device is still unloading the image model when ttt loads it again ==")
+    dev, r, made, renders = image(1, unloading=2)
+    check("the retry waits for the unload, then the picture is written",
+          r[0] == 0 and made and renders == 2 and not dev.busy.get(QIMG), (renders, dev.busy, r))
+    dev, r, made, renders = image(1, "-R", unloading=1000)
+    check("past the wait limit: an error that names the unload, no picture, the chat model back",
+          r[0] != 0 and not made and "still unloading" in r[2] and dev.running == [CHAT]
+          and "Traceback" not in r[2], (dev.running, r))
+
+
 def other():
     print("== a render that fails for another reason ==")
     dev, r, made, renders = image(1, drop=False)
@@ -81,7 +93,7 @@ def other():
     check("a render that works runs once", r[0] == 0 and made and renders == 1, (renders, r))
 
 
-GROUPS = {g.__name__: g for g in (dropped, twice, other)}
+GROUPS = {g.__name__: g for g in (dropped, twice, unloading, other)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:

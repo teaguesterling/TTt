@@ -11,6 +11,7 @@ stream closes after the first piece), `delay` (seconds per chat reply),
 /models/running polls a started model spends in `pending` first), `npu` ({model:
 percent of the NPU}; unlisted models take 10), `refuse` (models whose start gets
 an error), `music` (False: the music routes 404; "fail": they report an error),
+`unloading` (after a stop, that many starts of the model get HTTP 409 "still unloading"),
 `logs` (serve the model-log API), `mgmt` (False: /api/v1/models/* 404), `port` (default ephemeral),
 `errors` ({path suffix: after}: HTTP 500 for that path once a request whose path ends in `after` came; "" is always),
 `nth` ({path suffix: {n: status}}: the n-th request for that path, counted from 1, gets that HTTP status),
@@ -53,7 +54,9 @@ class FakeDevice:
                  locked=False, cut=False, delay=0.0, ipv6=False, gone=False, installed=None,
                  pending=0, npu=None, refuse=(), music=True, logs=False, port=0, mgmt=True,
                  replies=None, finish="stop", slow=None, info=True, bad_states=(), strict_chat=False,
-                 errors=None, nth=None):
+                 errors=None, nth=None, unloading=0):
+        self.unloading = unloading  # after a stop, this many starts of that model get the real 409 "still unloading"
+        self.busy = {}  # {model: starts still refused}
         self.nth = nth or {}  # {path suffix: {n: status}}: that status for the n-th request of the path
         self.errors = errors or {}  # {path suffix: after}: a 500, once a request for `after` came ("": always)
         self.strict_chat = strict_chat  # True: chat for a model that is not loaded is a 404, as on a real unit
@@ -307,6 +310,10 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             model, _, verb = path[len("/api/v1/models/"):].rpartition("/")
             model = urllib.parse.unquote(model)
             if verb == "start":
+                if d.busy.get(model):
+                    d.busy[model] -= 1
+                    return self.send(409, {"error": "CONFLICT: Model %s is still unloading. Try again "
+                                           "after the previous unload finishes." % model})
                 if model in d.refuse:
                     return self.send(500, b"Internal Server Error", "text/plain")
                 # The real device answers 200 even for a model it does not have.
@@ -321,6 +328,8 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if verb == "stop":
                 if model in d.running:
                     d.running.remove(model)
+                    if d.unloading:
+                        d.busy[model] = d.unloading
                 return self.send(200, {})
         if path == "/api/v1/boom":
             return self.send(500, b"Internal Server Error", "text/plain")

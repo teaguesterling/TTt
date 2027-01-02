@@ -380,6 +380,9 @@ def is_service_model(model):
 DEVICES_TOML = "ttt/devices.toml"
 
 
+UNLOAD_WAIT = 120  # seconds a start waits for the device to finish unloading that model
+
+
 class DeviceError(RuntimeError):
     """Anything that stops a request: configuration, key, lock, network, reply."""
 
@@ -989,11 +992,20 @@ class Device:
         self._verb(model, "stop", 60)
 
     def _start_and_wait(self, model, is_up):
-        try:
-            self._verb(model, "start", 180)
-        except DeviceError as e:
-            if e.kind != "timeout":  # a slow load is polled for below; a refusal is final
-                raise
+        # A start right after a stop gets 409 "still unloading" until the unload ends.
+        # Seen when `image` loads its model again after the device dropped it.
+        wait_end = time.monotonic() + float(os.environ.get("TTT_UNLOAD_WAIT") or UNLOAD_WAIT)
+        while True:
+            try:
+                self._verb(model, "start", 180)
+                break
+            except DeviceError as e:
+                if e.status == 409 and "still unloading" in str(e) and time.monotonic() < wait_end:
+                    time.sleep(float(os.environ.get("TTT_LOAD_POLL") or 3))
+                    continue
+                if e.kind != "timeout":  # a slow load is polled for below; a refusal is final
+                    raise
+                break
         limit = float(os.environ.get("TTT_LOAD_TIMEOUT") or 180)
         end = time.monotonic() + limit
         while True:
