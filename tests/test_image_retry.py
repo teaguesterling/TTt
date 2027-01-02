@@ -8,10 +8,12 @@ cases at another checkout.
 """
 import os
 import sys
+import time
 import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)  # `python3 -I` drops the script's directory
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "bin"))
 import test_device as td  # noqa: E402
 from fakedevice import CHAT, EMB, FakeDevice  # noqa: E402
 from test_2b_fix import TIGHT  # noqa: E402
@@ -93,7 +95,134 @@ def other():
     check("a render that works runs once", r[0] == 0 and made and renders == 1, (renders, r))
 
 
-GROUPS = {g.__name__: g for g in (dropped, twice, unloading, other)}
+class Clock:
+    """A clock for tiinylib: sleep() moves it, so a wait of 600 s costs no time."""
+
+    def __init__(self):
+        self.now, self.sleeps = 1000.0, []
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, s):
+        self.sleeps.append(s)
+        self.now += s
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+def start_on(dev, model, envs, is_up=lambda: False, **kw):
+    """`_start_and_wait` in this process on a fake clock, with `envs` set.
+    -> (error or None, the clock, starts of `model` the device saw)"""
+    import tiinylib as t
+    clock, saved = Clock(), dict(os.environ)
+    os.environ.update({"TTT_LOAD_TIMEOUT": "5", **envs})
+    real, t.time = t.time, clock
+    try:
+        err = None
+        try:
+            t.Device(dev.addr, "key-a", "test", "plain")._start_and_wait(model, is_up)
+        except t.DeviceError as e:
+            err = e
+        return err, clock, len([p for p in dev.paths("/start") if urllib.parse.quote(model, safe="") in p])
+    finally:
+        t.time = real
+        os.environ.clear()
+        os.environ.update(saved)
+
+
+def refusals():
+    print("== only the named 409 is waited for ==")
+    dev = FakeDevice(installed=[QIMG], errors={"/start": ""}).start()  # every start is a 500
+    err, clock, starts = start_on(dev, QIMG, {"TTT_UNLOAD_WAIT": "30"})
+    check("a 500 on start is not retried", err is not None and err.status == 500 and starts == 1, (err, starts))
+    dev.stop()
+    dev = FakeDevice(installed=[QIMG], nth={"/start": {1: 409}}).start()  # a 409 with another message
+    err, clock, starts = start_on(dev, QIMG, {"TTT_UNLOAD_WAIT": "30"})
+    check("a 409 that is not 'still unloading' fails at once: one start",
+          err is not None and err.status == 409 and starts == 1 and not clock.sleeps, (err, starts, clock.sleeps))
+    dev.stop()
+
+
+def bad_env():
+    print("== bad TTT_UNLOAD_WAIT and TTT_LOAD_POLL ==")
+    for var in ("TTT_UNLOAD_WAIT", "TTT_LOAD_POLL"):
+        for bad in ("abc", "-1", "0", "inf", "nan"):
+            dev = FakeDevice(installed=[QIMG], unloading=3000).start()
+            dev.busy[QIMG] = 3000
+            try:
+                err, clock, starts = start_on(dev, QIMG, {var: bad})
+            except Exception as e:  # a traceback
+                err, clock, starts = e, Clock(), 0
+            dev.stop()
+            waited = clock.now - 1000.0
+            check("%s=%s: an error, no traceback, bounded (%d starts, %.0f s)" % (var, bad, starts, waited),
+                  getattr(err, "status", None) == 409 and starts <= 700 and waited <= 1000
+                  and all(s >= 1 for s in clock.sleeps[:starts]), (err, starts, clock.sleeps[:3]))
+    dev = FakeDevice(installed=[QIMG]).start()
+    dev.busy[QIMG] = 3000
+    err, clock, starts = start_on(dev, QIMG, {"TTT_UNLOAD_WAIT": "inf"})
+    dev.stop()
+    check("TTT_UNLOAD_WAIT=inf does not wait for ever", starts <= 1, starts)
+    dev = FakeDevice(installed=[QIMG]).start()
+    dev.busy[QIMG] = 3000
+    err, clock, starts = start_on(dev, QIMG, {"TTT_UNLOAD_WAIT": "30", "TTT_LOAD_POLL": "0"})
+    dev.stop()
+    check("poll 0 is floored at 1 s: 30 s of wait is at most 31 starts", 2 <= starts <= 31, starts)
+
+
+def list_reply():
+    print("== /models/running answers a list ==")
+    import tiinylib as t
+    dev = FakeDevice(installed=[QIMG], replies={"/api/v1/models/running": []}).start()
+    try:
+        got = t.Device(dev.addr, "key-a", "test", "plain").running()
+    except t.DeviceError as e:
+        got = e
+    except Exception as e:
+        got = "traceback: %r" % e
+    dev.stop()
+    check("a list reply is a clear DeviceError or a list, not a traceback",
+          isinstance(got, (t.DeviceError, list)), got)
+
+
+def long_id():
+    print("== the 409 body is the real nested shape, and a long model id ==")
+    long_id = "vendor/" + "x" * 130
+    dev = FakeDevice(installed=[long_id], unloading=2).start()
+    dev.busy[long_id] = 2
+    err, clock, starts = start_on(dev, long_id, {"TTT_UNLOAD_WAIT": "30"}, is_up=lambda: True)
+    dev.stop()
+    check("a model id over 110 characters still gets the wait: 3 starts, no error",
+          err is None and starts == 3, (err, starts))
+
+
+def claims_and_note():
+    print("== one change-ledger load per load, and a line when the wait starts ==")
+    import io
+    import tiinylib as t
+    dev = FakeDevice(installed=[QIMG]).start()
+    dev.busy[QIMG] = 3
+    claims = []
+    h = Home()
+    real_claim = None
+    import tiinychanges
+    real_claim, tiinychanges.claim = tiinychanges.claim, lambda *a, **k: claims.append(a[:2])
+    err_out, sys.stderr = sys.stderr, io.StringIO()
+    try:
+        err, clock, starts = start_on(dev, QIMG, {"TTT_UNLOAD_WAIT": "30", "TTT_CHANGES_DIR": h.root},
+                                      is_up=lambda: True)
+        said = sys.stderr.getvalue()
+    finally:
+        sys.stderr = err_out
+        tiinychanges.claim = real_claim
+    dev.stop()
+    check("4 starts, 1 'load' claim", starts == 4 and claims == [("load", QIMG)], (starts, claims))
+    check("one line says it waits", said.count("waiting for") == 1 and "unloading" in said, said)
+
+
+GROUPS = {g.__name__: g for g in (dropped, twice, unloading, other, refusals, bad_env, list_reply, long_id, claims_and_note)}
 
 if __name__ == "__main__":
     for name in sys.argv[1:] or GROUPS:

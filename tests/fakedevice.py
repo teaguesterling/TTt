@@ -312,8 +312,9 @@ class _Handler(http.server.BaseHTTPRequestHandler):
             if verb == "start":
                 if d.busy.get(model):
                     d.busy[model] -= 1
-                    return self.send(409, {"error": "CONFLICT: Model %s is still unloading. Try again "
-                                           "after the previous unload finishes." % model})
+                    return self.send(409, {"error": {"code": "CONFLICT", "message":
+                                                     "Model %s is still unloading. Try again after the previous "
+                                                     "unload finishes." % model}})
                 if model in d.refuse:
                     return self.send(500, b"Internal Server Error", "text/plain")
                 # The real device answers 200 even for a model it does not have.
