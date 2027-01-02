@@ -1719,6 +1719,15 @@ def go():
                                                      "" if size or steps else " (about 30s)"))
                 code=subprocess.run(argv, stdout=sys.stderr, stdin=subprocess.DEVNULL,
                                     timeout=300).returncode
+                # After it makes room for the image model, a unit can report the model as
+                # loaded and then drop it, and the render fails. Seen on a real unit in 4
+                # of 20 pictures. The room is there now, so load it again and try once
+                # more. A render that fails with the model still loaded is not repeated.
+                if code and d.dropped(model):
+                    t.note("the device dropped %s before the picture was done; trying once more…" % model)
+                    d.ensure_service_model(model)
+                    code=subprocess.run(argv, stdout=sys.stderr, stdin=subprocess.DEVNULL,
+                                        timeout=300).returncode
                 if not code and os.path.isfile(shot) and os.path.getsize(shot):
                     shutil.move(shot,out)
                     shot=out

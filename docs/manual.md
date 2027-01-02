@@ -1488,6 +1488,8 @@ This transcript is from a test home with one named device and no real device beh
 | `opener` | `TTT_OPENER` | The program that opens a picture or a page. |
 | `timeout` | `TTT_TIMEOUT` | Seconds to wait for an answer. |
 | `load.timeout` | `TTT_LOAD_TIMEOUT` | Seconds to wait for a model to load. |
+| `load.unload-wait` | `TTT_UNLOAD_WAIT` | Seconds a start waits for the device to finish unloading that model. Default 120, at most 600; 0 is no wait. |
+| `load.poll` | `TTT_LOAD_POLL` | Seconds between two checks while a model loads. Default 3. A wait for an unload pauses at least 1 s. |
 | `ocr.engine` | `TTT_OCR_ENGINE` | tiiny (a vision model on the device) or rapidocr (this computer). Default tiiny. |
 | `ocr.model` | `TTT_OCR_MODEL` | The vision model for ttt ocr. |
 | `image.model` | `TTT_IMAGE_MODEL` | The model for ttt image. |

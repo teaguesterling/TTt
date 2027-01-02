@@ -380,12 +380,33 @@ def is_service_model(model):
 DEVICES_TOML = "ttt/devices.toml"
 
 
+UNLOAD_WAIT = 120  # seconds a start waits for the device to finish unloading that model
+UNLOAD_WAIT_MAX = 600  # the most TTT_UNLOAD_WAIT can ask for
+WAIT_POLL_MIN, WAIT_POLL_MAX = 1, 60  # seconds between two starts during that wait
+
+
+def env_seconds(name, default):
+    """A number of seconds from the environment. A bad value says so and gives `default`."""
+    raw = os.environ.get(name)
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        value = float("nan")
+    if value != value:  # nan, or text that is not a number
+        warn("ttt: %s=%s is not a number of seconds; using %s" % (name, printable(raw)[:40], default))
+        return default
+    return value
+
+
 class DeviceError(RuntimeError):
     """Anything that stops a request: configuration, key, lock, network, reply."""
 
-    def __init__(self, message, kind="device", status=None):
+    def __init__(self, message, kind="device", status=None, detail=""):
         super().__init__(message)
         self.kind, self.status = kind, status
+        self.detail = detail  # the reply body, not cut as the message is
 
 
 def runtime_dir(stable=False):
@@ -690,16 +711,17 @@ class Device:
             return DeviceError("device '%s' returned HTTP 502 %s" % (self.label, why),
                                "locked", 502)
         try:
-            detail = printable(e.read(400).decode("utf-8", "replace"))[:160]
+            full = printable(e.read(400).decode("utf-8", "replace"))
         except (OSError, http.client.HTTPException):
-            detail = ""
+            full = ""
+        detail = full[:160]
         if e.code == 404 and model and "model_not_found" in detail:
             return DeviceError(printable("%s is not loaded on %s (unloaded since ttt checked); "
                                          "run ttt load %s" % (model, self.label, model)),
                                "no-model", 404)
         return DeviceError("device HTTP %d from %s%s" % (e.code, urllib.parse.urlsplit(e.url).path,
                                                         ": " + detail if detail else ""),
-                           "http", e.code)
+                           "http", e.code, full)
 
     @contextlib.contextmanager
     def open(self, url, data=None, headers=None, timeout=15, method=None, auth=True):
@@ -899,13 +921,22 @@ class Device:
         return model
 
     def running(self):
-        return self.api("/models/running", timeout=10).get("running") or []
+        reply = self.api("/models/running", timeout=10)
+        if not isinstance(reply, dict):
+            raise DeviceError("%s answered /models/running with a %s, not an object"
+                              % (self.label, type(reply).__name__), "reply")
+        return reply.get("running") or []
 
     def _running_or_none(self):
         try:
             return self.running()
         except DeviceError:
             return None
+
+    def dropped(self, model):
+        """True when the device says that `model` is not loaded; False when it cannot say."""
+        up = self._running_or_none()
+        return up is not None and model not in up
 
     def installed(self):
         """Ids of every model downloaded to the device."""
@@ -974,8 +1005,8 @@ class Device:
                                  else "  (it is the model setting: %s)" % source if source else ""),
                               "not-installed")
 
-    def _verb(self, model, verb, timeout):
-        if os.environ.get("TTT_CHANGES_DIR"):
+    def _verb(self, model, verb, timeout, claim=True):
+        if claim and os.environ.get("TTT_CHANGES_DIR"):
             import tiinychanges
             tiinychanges.claim("load" if verb == "start" else "unload", model, self.name, self.addr)
         self.api("/models/%s/%s" % (urllib.parse.quote(model, safe=""), verb), {}, timeout=timeout)
@@ -984,11 +1015,29 @@ class Device:
         self._verb(model, "stop", 60)
 
     def _start_and_wait(self, model, is_up):
-        try:
-            self._verb(model, "start", 180)
-        except DeviceError as e:
-            if e.kind != "timeout":  # a slow load is polled for below; a refusal is final
-                raise
+        poll = env_seconds("TTT_LOAD_POLL", 3)
+        poll = min(max(poll, 0), WAIT_POLL_MAX)  # inf is the cap; below 0 is no pause
+        wait = env_seconds("TTT_UNLOAD_WAIT", UNLOAD_WAIT)
+        wait = min(wait, UNLOAD_WAIT_MAX) if 0 < wait < float("inf") else 0  # 0, below 0 and inf: no wait
+        # A start right after a stop gets 409 "still unloading" until the unload ends.
+        # Seen when `image` loads its model again after the device dropped it.
+        wait_end, said, claimed = time.monotonic() + wait, False, False
+        while True:
+            try:
+                self._verb(model, "start", 180, claim=not claimed)
+                break
+            except DeviceError as e:
+                claimed = True  # one change-ledger line per load, not per poll
+                if (e.status == 409 and "still unloading" in (e.detail or str(e))
+                        and time.monotonic() < wait_end):
+                    if not said:
+                        note(printable("waiting for %s to finish unloading (up to %d s)…" % (model, wait)))
+                        said = True
+                    time.sleep(max(poll, WAIT_POLL_MIN))
+                    continue
+                if e.kind != "timeout":  # a slow load is polled for below; a refusal is final
+                    raise
+                break
         limit = float(os.environ.get("TTT_LOAD_TIMEOUT") or 180)
         end = time.monotonic() + limit
         while True:
@@ -997,7 +1046,7 @@ class Device:
             if time.monotonic() >= end:
                 raise DeviceError("%s did not report loaded within %ds — check 'ttt models'"
                                   % (model, limit), "load")
-            time.sleep(float(os.environ.get("TTT_LOAD_POLL") or 3))
+            time.sleep(poll)
 
     def _no_room_notice(self, model):
         """Say what the device will unload to fit `model`, in the device's own figures."""

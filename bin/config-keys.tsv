@@ -12,6 +12,8 @@ say.lang	TTT_SAY_LANG	any	text	The language for ttt say.
 opener	TTT_OPENER	any	text	The program that opens a picture or a page.
 timeout	TTT_TIMEOUT	any	int	Seconds to wait for an answer.
 load.timeout	TTT_LOAD_TIMEOUT	any	int	Seconds to wait for a model to load.
+load.unload-wait	TTT_UNLOAD_WAIT	any	int	Seconds a start waits for the device to finish unloading that model. Default 120, at most 600; 0 is no wait.
+load.poll	TTT_LOAD_POLL	any	int	Seconds between two checks while a model loads. Default 3. A wait for an unload pauses at least 1 s.
 ocr.engine	TTT_OCR_ENGINE	any	text	tiiny (a vision model on the device) or rapidocr (this computer). Default tiiny.
 ocr.model	TTT_OCR_MODEL	any	text	The vision model for ttt ocr.
 image.model	TTT_IMAGE_MODEL	any	text	The model for ttt image.
